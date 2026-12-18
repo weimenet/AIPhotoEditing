@@ -2,6 +2,8 @@
 
 面向 Banana 3（Nano Banana 3）的图形化 AI 图层拆分 / 修图工作台：纯前端单页原型 + Tauri 2 跨平台桌面壳。
 
+**发布**：[Releases · v0.1.0](https://github.com/weimenet/AIPhotoEditing/releases/tag/v0.1.0) — Windows（便携 ZIP / MSI / NSIS，slim 与 full）、macOS arm64（dmg / pkg，slim 与 full）及 `SHA256SUMS.txt`。Docker 浏览器版：`ghcr.io/weimenet/aiphotoediting:latest`。
+
 ## 目录
 
 - [`prototype-v1/`](prototype-v1/index.html) —— 网页原型（`index.html`、`tools.js`、本机授权/识别代理 `auth_service.py`）

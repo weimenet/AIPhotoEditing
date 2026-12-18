@@ -163,6 +163,11 @@ sh scripts/build-macos.sh both
 - 手动 `workflow_dispatch`（选 `edition`）或推送 `desktop-v*` 标签。
 - `windows-latest`：setup-node + setup-python + rust-toolchain → `npm install` → `scripts/build-windows.ps1 -Edition <input> -SkipInstall` → 上传 `desktop/dist/*.exe`、`*.msi`、`*-portable.zip`。
 - `macos-latest`：同样步骤 → `sh scripts/build-macos.sh <input>` → 上传 `.dmg` / `.pkg`。
+- `publish-release` job（`needs: [windows, macos]`，`permissions: contents: write, actions: read`）：构建成功后**在 GitHub runner 内**用 `actions/download-artifact@v4` 下载同一 run 的产物（不经过本机）、生成 `SHA256SUMS.txt`、`gh release create/edit` + `gh release upload --clobber` 发布到 GitHub Releases。触发条件：
+  - 手动 `workflow_dispatch` 勾选 `publish_release`（boolean）并填 `release_tag`（如 `v0.1.0`；已存在则更新该 Release 并覆盖同名附件；`edition=both` 才会得到完整资产）；
+  - 推送 `desktop-v*` 标签：自动构建并发布，Release tag 取去掉 `desktop-` 前缀的 `v*`（如 `desktop-v0.1.0` → Release `v0.1.0`）。
+  - Release 说明取 `.github/release-notes/<tag>.md`（存在时），否则 `--generate-notes`。
+- `.github/workflows/release.yml` 仅作为手动补发旧 run 的工具（`workflow_dispatch` 输入 `run_id` / `tag` / `title`）；正常流程不需要它。
 - 未配置签名密钥；发布前需要补 codesign / notarize 与 Windows 代码签名（后续）。
 
 ## 6. 验证记录（2026-12-18，本机）

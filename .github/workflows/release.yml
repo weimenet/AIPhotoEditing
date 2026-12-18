@@ -1,7 +1,9 @@
 name: Publish GitHub Release
 
-# 把一次 Desktop installers 工作流运行的 artifacts 发布为 GitHub Release 附件。
-# 在 Actions 页面手动触发，或在 GitHub CLI / API 里 workflow_dispatch，例如：
+# 手动重发：把某一次 Desktop installers 历史运行的 artifacts 重新发布为 GitHub Release 附件。
+# 正常流程无需用它：desktop-build.yml 末尾的 publish-release job 会在构建成功后自动发布
+# （手动触发时勾选 publish_release 并填 release_tag，或推送 desktop-v* 标签）。
+# 只有想在不重新构建的情况下补发/修复旧 run 的附件时才手动触发：
 #   gh workflow run release.yml -f run_id=50272696188 -f tag=v0.1.0
 #
 # 用 runner 的 GITHUB_TOKEN 直接上传（比本地经代理上传快），带内容写权限即可。
