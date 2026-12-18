@@ -1,0 +1,81 @@
+name: Desktop installers (Windows + macOS)
+
+# 手动触发或在推送 desktop-v* 标签时构建。
+# 产物（每个平台两种）：
+#   windows：AIPhotoEditing-<ver>-windows-x64-slim-setup.exe / -full-setup.exe
+#   macos  ：AIPhotoEditing-<ver>-macos-<arch>-slim.dmg|.pkg / -full.dmg|.pkg
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: "构建版本：both（推荐） / slim（联网精简版） / full（完整版）"
+        required: false
+        default: both
+        type: choice
+        options: [both, slim, full]
+  push:
+    tags:
+      - "desktop-v*"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Install Tauri CLI
+        run: npm install
+      - name: Build Windows installers
+        run: pwsh -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Edition ${{ inputs.edition || 'both' }} -SkipInstall
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiphoto-windows-installers-${{ github.ref_name }}
+          path: desktop/dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Install Tauri CLI
+        run: npm install
+      - name: Build macOS installers
+        run: sh scripts/build-macos.sh ${{ inputs.edition || 'both' }}
+      - name: Upload macOS installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiphoto-macos-installers-${{ github.ref_name }}
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.pkg
+          if-no-files-found: error

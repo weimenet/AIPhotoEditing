@@ -1,0 +1,18 @@
+# 本地参考仓库 / 备份 / 工作日志 / 临时调研
+/yixiu/
+/backups/
+/.workbuddy/
+/.research*/
+__pycache__/
+*.pyc
+
+# 桌面版生成物（详见 desktop/.gitignore）
+desktop/node_modules/
+desktop/app/
+desktop/dist/
+desktop/.cache/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/resources/runtime/
+desktop/src-tauri/resources/backend/
+desktop/src-tauri/resources/installer/

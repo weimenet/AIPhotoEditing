@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "lockedAt": "2026-12-18",
+  "note": "每个桌面发行版锁定的运行时版本。sha256 来自各官方 GitHub Release 的 digest 字段；vendor 文件由本仓库固定版本下载后实测。联网精简版由安装器按此清单下载并校验；完整版构建时由 scripts/fetch-deps.py 预先下载进安装包。",
+  "vendor": {
+    "jszip": {
+      "version": "3.10.1",
+      "url": "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",
+      "sha256": "acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e",
+      "size": 97630,
+      "target": "jszip.min.js"
+    },
+    "ag-psd": {
+      "version": "34.2.6",
+      "url": "https://cdn.jsdelivr.net/npm/ag-psd@34.2.6/dist/bundle.js",
+      "sha256": "a7e41c610e289c457f7f03e61ea9340a9e2d9aeba571b3ab64c5202a1bac779c",
+      "size": 1010862,
+      "target": "ag-psd.js"
+    }
+  },
+  "targets": {
+    "windows-x64": {
+      "platform": "windows",
+      "arch": "x64",
+      "python": {
+        "version": "3.12.16+20261215",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "sha256": "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da",
+        "size": 22404750,
+        "archive": "tar.gz",
+        "layout": "python/"
+      },
+      "codex": {
+        "version": "rust-v0.179.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-x86_64-pc-windows-msvc.exe.tar.gz",
+        "sha256": "04ecc920a01c17b23a7adb8e2ea76699942ddcdf591006d2adadad55e9d7c489",
+        "size": 137803281,
+        "archive": "tar.gz",
+        "layout": "codex-x86_64-pc-windows-msvc.exe"
+      }
+    },
+    "windows-arm64": {
+      "platform": "windows",
+      "arch": "arm64",
+      "python": {
+        "version": "3.12.16+20261215",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "sha256": "64477f2573a4acc1c61310ea50e5d02320da04c0529a61e1f93bc52325b53fcc",
+        "size": 21431264,
+        "archive": "tar.gz",
+        "layout": "python/"
+      },
+      "codex": {
+        "version": "rust-v0.179.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-aarch64-pc-windows-msvc.exe.tar.gz",
+        "sha256": "a7bc15ab7b7d259768adf6568108bdae0c90e34b8644da2b4815d59b0529c421",
+        "size": 126571701,
+        "archive": "tar.gz",
+        "layout": "codex-aarch64-pc-windows-msvc.exe"
+      }
+    },
+    "macos-arm64": {
+      "platform": "macos",
+      "arch": "arm64",
+      "python": {
+        "version": "3.12.16+20261215",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255",
+        "size": 22754654,
+        "archive": "tar.gz",
+        "layout": "python/"
+      },
+      "codex": {
+        "version": "rust-v0.179.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-aarch64-apple-darwin.tar.gz",
+        "sha256": "284f2bc9c57035c21502ccbec64ffee0f3b10f869f84c639b2cfaf636c9bfb60",
+        "size": 119935290,
+        "archive": "tar.gz",
+        "layout": "codex"
+      }
+    },
+    "macos-x64": {
+      "platform": "macos",
+      "arch": "x64",
+      "python": {
+        "version": "3.12.16+20261215",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995",
+        "size": 22298272,
+        "archive": "tar.gz",
+        "layout": "python/"
+      },
+      "codex": {
+        "version": "rust-v0.179.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-x86_64-apple-darwin.tar.gz",
+        "sha256": "f5fc19594f8154963cb3f38eb9fd1f98c2f5288a6c7f2b3a6ae5b76aab0011ff",
+        "size": 130017036,
+        "archive": "tar.gz",
+        "layout": "codex"
+      }
+    }
+  }
+}

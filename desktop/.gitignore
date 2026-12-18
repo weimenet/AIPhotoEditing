@@ -1,0 +1,9 @@
+node_modules/
+app/
+dist/
+.cache/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/runtime/
+src-tauri/resources/backend/
+src-tauri/resources/installer/

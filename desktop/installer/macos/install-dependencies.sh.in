@@ -1,0 +1,99 @@
+#!/bin/sh
+# AI 图层工作台 · macOS 运行时下载脚本（联网精简版 / 安装后重试）
+#
+# 用法: install-dependencies.sh [安装目录]
+#   安装目录默认是 ~/Library/Application Support/com.aiphoto.workbench
+#   （与桌面壳 app_data_dir 一致；桌面壳会在这个目录的 runtime/ 下寻找 Python 与 Codex）
+#
+# 本文件由 prepare.js 从 desktop/installer/macos/install-dependencies.sh.in 生成：
+# 版本、URL 与 sha256 均取自 desktop/config/dependencies.json。
+# 行为与 Windows 版一致：逐项检查 → 需要时联网下载并校验 → 失败也继续 → 写报告并以退出码 2 告知调用方。
+
+set -u
+
+INSTALL_DIR="${1:-$HOME/Library/Application Support/com.aiphoto.workbench}"
+RUNTIME="$INSTALL_DIR/runtime"
+REPORT="$INSTALL_DIR/install-report.txt"
+PY_VERSION="@@PY_VERSION@@"
+CODEX_VERSION="@@CODEX_VERSION@@"
+
+case "$(uname -m)" in
+  arm64)
+    PY_URL="@@PY_ARM64_URL@@"; PY_SHA="@@PY_ARM64_SHA@@"
+    CODEX_URL="@@CODEX_ARM64_URL@@"; CODEX_SHA="@@CODEX_ARM64_SHA@@"
+    ;;
+  x86_64)
+    PY_URL="@@PY_X64_URL@@"; PY_SHA="@@PY_X64_SHA@@"
+    CODEX_URL="@@CODEX_X64_URL@@"; CODEX_SHA="@@CODEX_X64_SHA@@"
+    ;;
+  *)
+    echo "[aiphoto-install] unsupported architecture: $(uname -m)"
+    exit 2
+    ;;
+esac
+
+log() { printf '[aiphoto-install] %s\n' "$*"; }
+sha256() { shasum -a 256 "$1" | awk '{ print $1 }'; }
+mkdir -p "$RUNTIME"
+
+all_ok=1
+: > "$REPORT"
+
+record() {
+  # record <id> <ok|failed> <detail>
+  printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$REPORT"
+  if [ "$2" != "ok" ]; then all_ok=0; fi
+}
+
+# ── Python ────────────────────────────────────────────────────────────────
+if [ -x "$RUNTIME/python/bin/python3" ]; then
+  log "python already present"
+  record python ok "Python $PY_VERSION"
+else
+  log "downloading Python $PY_VERSION ..."
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/aiphoto-py.XXXXXX")"
+  if curl -fsSL --retry 3 --retry-delay 2 -o "$TMP/python.tar.gz" "$PY_URL" \
+     && [ "$(sha256 "$TMP/python.tar.gz")" = "$PY_SHA" ] \
+     && tar -xzf "$TMP/python.tar.gz" -C "$TMP" \
+     && [ -x "$TMP/python/bin/python3" ]; then
+    rm -rf "$RUNTIME/python"
+    mv "$TMP/python" "$RUNTIME/python"
+    record python ok "Python $PY_VERSION"
+  else
+    log "python download or verification failed"
+    record python failed "download or verification failed"
+  fi
+  rm -rf "$TMP"
+fi
+
+# ── Codex CLI ─────────────────────────────────────────────────────────────
+if [ -x "$RUNTIME/codex/codex" ]; then
+  log "codex already present"
+  record codex ok "Codex CLI $CODEX_VERSION"
+else
+  log "downloading Codex CLI $CODEX_VERSION ..."
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/aiphoto-codex.XXXXXX")"
+  if curl -fsSL --retry 3 --retry-delay 2 -o "$TMP/codex.tar.gz" "$CODEX_URL" \
+     && [ "$(sha256 "$TMP/codex.tar.gz")" = "$CODEX_SHA" ] \
+     && tar -xzf "$TMP/codex.tar.gz" -C "$TMP"; then
+    CODEX_BIN="$(find "$TMP" -type f -name codex -perm -u+x 2>/dev/null | head -n 1)"
+    if [ -z "$CODEX_BIN" ]; then CODEX_BIN="$(find "$TMP" -type f -name codex 2>/dev/null | head -n 1)"; fi
+    if [ -n "$CODEX_BIN" ]; then
+      mkdir -p "$RUNTIME/codex"
+      cp "$CODEX_BIN" "$RUNTIME/codex/codex"
+      chmod 755 "$RUNTIME/codex/codex"
+      xattr -dr com.apple.quarantine "$RUNTIME/codex" 2>/dev/null || true
+      record codex ok "Codex CLI $CODEX_VERSION"
+    else
+      log "codex binary not found in archive"
+      record codex failed "binary not found in archive"
+    fi
+  else
+    log "codex download or verification failed"
+    record codex failed "download or verification failed"
+  fi
+  rm -rf "$TMP"
+fi
+
+log "finished; report: $REPORT"
+if [ "$all_ok" = "1" ]; then exit 0; else exit 2; fi

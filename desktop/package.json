@@ -1,0 +1,20 @@
+{
+  "name": "aiphoto-workbench-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI 图层工作台 · Tauri 2 桌面壳与 Windows / macOS 安装包",
+  "license": "UNLICENSED",
+  "scripts": {
+    "prepare": "node prepare.js",
+    "test": "node tests/bridge.test.mjs",
+    "test:chrome": "node tests/chrome-integration.mjs",
+    "fetch:vendor": "python scripts/fetch-deps.py --vendor",
+    "fetch:full:win": "python scripts/fetch-deps.py --target windows-x64",
+    "fetch:full:mac": "python scripts/fetch-deps.py --target macos-arm64",
+    "dev": "node prepare.js && tauri dev",
+    "build": "node prepare.js && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

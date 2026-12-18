@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 图层工作台 · 初始设置</title>
+<link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<main class="wizard">
+  <header class="wizard-head">
+    <div class="brand">
+      <div class="brand-mark">AI</div>
+      <div>
+        <h1>AI 图层工作台</h1>
+        <p class="brand-sub">桌面版 · 初始设置</p>
+      </div>
+    </div>
+    <ol class="steps" id="stepNav">
+      <li data-step="env"><button type="button"><span>1</span>运行环境</button></li>
+      <li data-step="gpt"><button type="button"><span>2</span>GPT 授权</button></li>
+      <li data-step="image"><button type="button"><span>3</span>生图 API</button></li>
+      <li data-step="folder"><button type="button"><span>4</span>项目位置</button></li>
+      <li data-step="finish"><button type="button"><span>5</span>完成</button></li>
+    </ol>
+  </header>
+
+  <section class="wizard-body">
+    <!-- 1 运行环境 -->
+    <section class="panel" data-panel="env" hidden>
+      <h2>运行环境</h2>
+      <p class="lead">安装程序会联网补齐 Python 运行时与 Codex CLI；缺少组件不会阻止工作台打开，本地编辑、保存与导出可以直接使用。</p>
+      <div class="dep-list" id="depList"><p class="muted">正在检测…</p></div>
+      <div class="row gap">
+        <button type="button" class="btn" id="redetectBtn">重新检测</button>
+        <button type="button" class="btn primary" id="downloadDepsBtn">下载缺失组件</button>
+        <span class="status-line" id="depsMessage"></span>
+      </div>
+      <p class="hint" id="depsHint">如果下载失败，可按已安装组件不完整时的提示手动安装，然后点击「重新检测」，无需重装工作台。</p>
+    </section>
+
+    <!-- 2 GPT 授权 -->
+    <section class="panel" data-panel="gpt" hidden>
+      <h2>GPT 授权</h2>
+      <p class="lead">用于「AI 分析 / 重新识别」：把图片交给 GPT 生成元素列表与框选范围。生成图层仍使用下一步的生图 API。</p>
+      <div class="segmented">
+        <button type="button" class="btn selected" data-gpt-mode="local">用 ChatGPT 账号授权</button>
+        <button type="button" class="btn" data-gpt-mode="key">使用 OpenAI API Key</button>
+      </div>
+
+      <div id="gptAccountBox">
+        <div class="auth-card">
+          <span class="dot" id="gptDot"></span>
+          <div>
+            <div id="gptAuthStatus">尚未授权</div>
+            <div class="small" id="gptAuthDetail">点击下方按钮后会打开系统默认浏览器，在浏览器里完成 ChatGPT / Codex 登录。</div>
+          </div>
+        </div>
+        <div class="row gap">
+          <button type="button" class="btn primary" id="gptLoginBtn">用浏览器授权</button>
+          <button type="button" class="btn" id="gptRefreshBtn">刷新状态</button>
+          <span class="status-line" id="gptMessage"></span>
+        </div>
+        <p class="hint">需要本机有 Codex CLI。浏览器中完成登录后回到这里，状态通常会自动变成「已连接」。账号授权只用于识别与账号额度查询，不消耗生图 API Key。</p>
+      </div>
+
+      <div id="gptKeyBox" hidden>
+        <label class="field"><span>GPT 识别接口地址</span>
+          <input id="analysisUrl" type="url" placeholder="https://api.openai.com/v1/responses" autocomplete="off"></label>
+        <label class="field"><span>GPT API Key</span>
+          <input id="analysisKey" type="password" placeholder="sk-..." autocomplete="off"></label>
+        <label class="field"><span>识别模型</span>
+          <input id="analysisModel" type="text" placeholder="例如 gpt-6.2-sol（可留空）" autocomplete="off"></label>
+        <p class="hint">此项为可选的 OpenAI 兼容 Responses 接口；填写后也可在工作台「设置」里再改。</p>
+      </div>
+    </section>
+
+    <!-- 3 生图 API -->
+    <section class="panel" data-panel="image" hidden>
+      <h2>生图 API</h2>
+      <p class="lead">生图服务用于图层生成与局部重绘（例如 Banana 3 / Nano Banana）。这里填写你自己的 API Key。</p>
+      <label class="field"><span>常用服务商</span>
+        <select id="imageProvider">
+          <option value="grsai">Grsai</option>
+          <option value="custom">自定义接口</option>
+        </select></label>
+      <label class="field"><span>生图接口地址（Base URL）</span>
+        <input id="imageUrl" type="url" placeholder="https://example.com/v1/api/generate" autocomplete="off"></label>
+      <label class="field"><span>生图 API Key</span>
+        <input id="imageKey" type="password" placeholder="填写你的生图服务 API Key" autocomplete="off"></label>
+      <label class="field"><span>模型</span>
+        <input id="imageModel" type="text" placeholder="例如 nano-banana-3" autocomplete="off"></label>
+      <div class="row gap">
+        <button type="button" class="btn" id="testImageBtn">测试连接</button>
+        <span class="status-line" id="imageTestResult"></span>
+      </div>
+      <p class="hint">测试连接只读取可用模型，不会生成图片、不会消耗积分。也可以先跳过，进入工作台后在「设置」里继续配置。</p>
+    </section>
+
+    <!-- 4 项目位置 -->
+    <section class="panel" data-panel="folder" hidden>
+      <h2>项目保存位置</h2>
+      <p class="lead">新建项目会在该位置下创建独立的时间戳文件夹；<code>项目.aiphoto.json</code>、原图与生成素材都保存在其中。</p>
+      <div class="path-box">
+        <div class="small muted">当前项目保存位置</div>
+        <div class="path" id="rootPath">…</div>
+      </div>
+      <div class="row gap">
+        <button type="button" class="btn" id="chooseRootBtn">选择其他文件夹</button>
+        <button type="button" class="btn" id="resetRootBtn">恢复默认</button>
+        <span class="status-line" id="rootMessage"></span>
+      </div>
+      <p class="hint">默认位置是当前用户「图片」目录下的 <code>AIPhotoEditing</code> 文件夹（已自动创建）。进去后也可以在「设置 → 项目文件夹」修改；每台设备各自记忆自己的路径。</p>
+    </section>
+
+    <!-- 5 完成 -->
+    <section class="panel" data-panel="finish" hidden>
+      <h2>准备就绪</h2>
+      <p class="lead">下面是当前配置状态。未完成的项目可以稍后在「设置」里继续配置；本地编辑、保存与已就绪的导出不受影响。</p>
+      <ul class="summary" id="finishSummary"></ul>
+      <p class="hint">点击「完成并打开工作台」后，将进入主窗口。之后需要重新打开本向导时，可在终端执行 <code>aiphoto-workbench --setup</code>。</p>
+    </section>
+  </section>
+
+  <footer class="wizard-foot">
+    <button type="button" class="btn" id="backBtn">上一步</button>
+    <div class="spacer"></div>
+    <span class="step-count" id="stepCount"></span>
+    <button type="button" class="btn primary" id="nextBtn">下一步</button>
+  </footer>
+</main>
+<script src="setup.js"></script>
+</body>
+</html>
