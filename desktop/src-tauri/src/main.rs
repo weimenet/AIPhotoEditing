@@ -714,12 +714,13 @@ fn main() {
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 let state = app_handle.state::<RuntimeState>();
+                // 末尾分号让 MutexGuard 临时量在 state 之前析构（否则 E0597）。
                 if let Ok(mut guard) = state.backend.lock() {
                     if let Some(child) = guard.as_mut() {
                         let _ = child.kill();
                         let _ = child.wait();
                     }
-                }
+                };
             }
         });
 }
