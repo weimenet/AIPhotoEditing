@@ -38,6 +38,21 @@ sh scripts/build-macos.sh both
 
 或在 GitHub Actions 页面手动触发 **Desktop installers (Windows + macOS)**，下载 artifacts 中的 `.exe` / `.dmg` / `.pkg`。
 
+## Docker（浏览器版，GHCR）
+
+```bash
+docker pull ghcr.io/weimenet/aiphotoediting:latest
+docker run --rm -p 127.0.0.1:8766:8766 ghcr.io/weimenet/aiphotoediting:latest
+# 浏览器打开 http://localhost:8766/
+```
+
+或从源码构建：`docker compose up -d --build`。
+
+- 镜像 = 与桌面版同源的网页工作台（`prepare.js` 生成：CDN 依赖改为本地 vendor）+ 本机授权/识别代理 `auth_service.py`（仅 Python 标准库）。
+- 只映射到本机回环地址；通过环境变量 `AIPHOTO_HOST` / `AIPHOTO_PORT` 可改监听地址与端口（默认 `127.0.0.1:8766`）。
+- 配置（GPT 接入方式、API Key 等）保存在浏览器 localStorage；Docker 版推荐用 API Key 方式做 GPT 识别。不包含桌面壳的原生文件系统项目目录（仍使用浏览器版的项目保存方式）。
+- 由 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) 自动构建并推送 `ghcr.io/weimenet/aiphotoediting:latest` / `:0.1.0`。
+
 ## 技术要点
 
 - 图层拆分、组变换、剪切蒙版、调整层、生成历史、项目文件夹保存、项目 ZIP 导入导出均在 `prototype-v1/index.html`。

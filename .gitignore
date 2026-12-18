@@ -3,6 +3,7 @@
 /backups/
 /.workbuddy/
 /.research*/
+/artifacts/
 __pycache__/
 *.pyc
 

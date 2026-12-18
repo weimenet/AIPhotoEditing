@@ -25,8 +25,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-HOST = "127.0.0.1"
-PORT = 8766
+# 默认只监听本机回环地址（桌面版/本地网页版）。Docker 镜像通过环境变量改为 0.0.0.0。
+HOST = os.environ.get("AIPHOTO_HOST", "127.0.0.1").strip() or "127.0.0.1"
+try:
+    PORT = int(os.environ.get("AIPHOTO_PORT", "8766"))
+except ValueError:
+    PORT = 8766
 ALLOWED_ORIGINS = {
     "http://127.0.0.1:8765",
     "http://localhost:8765",
@@ -605,13 +609,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if path in {"/tools.js"}:
+        # 页面脚本与本地化的导出依赖（JSZip / ag-psd；由 desktop/prepare.js 复制到 vendor/）
+        if path in {"/tools.js", "/desktop-bridge.js", "/vendor/jszip.min.js", "/vendor/ag-psd.js"}:
             origin = self.headers.get("Origin")
             host = (self.headers.get("Host") or "").split(":")[0]
             if (origin and origin not in ALLOWED_ORIGINS) or host not in {"127.0.0.1", "localhost"}:
                 self.send_json(403, {"error": "请求来源不受信任。"})
                 return
-            asset_path = Path(__file__).with_name(path.lstrip("/"))
+            asset_path = Path(__file__).parent / path.lstrip("/")
             try:
                 body = asset_path.read_bytes()
             except OSError:

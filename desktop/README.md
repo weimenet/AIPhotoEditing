@@ -182,7 +182,19 @@ sh scripts/build-macos.sh both
   手动安装链接，并可用「重新下载缺失组件」重试（下载到 `app_data_dir()/runtime`，无需管理员权限）。
 - 网络需要代理时：可先设置 `HTTPS_PROXY` 环境变量再启动应用/安装器（Windows 安装脚本默认读它作为 `-ProxyUrl`）。
 
-## 8. 已知边界 / 建议的下一步
+## 8. Docker 版（浏览器工作台镜像）
+
+根目录 `Dockerfile` + `docker-compose.yml` + `.github/workflows/docker.yml`：把**同一份原型**封装成可访问 `http://localhost:8766/` 的容器镜像（浏览器版，不含 Tauri 窗口）。
+
+- 镜像构建：`node:22-bookworm-slim` 阶段运行 `desktop/prepare.js` → `python:3.12-slim` 阶段复制 `desktop/app/` 与 `prototype-v1/auth_service.py`；非 root 用户 `aiphoto`；`HEALTHCHECK` 探测 `/favicon.ico`。
+- Docker 下 `auth_service.py` 通过环境变量 `AIPHOTO_HOST=0.0.0.0`、`AIPHOTO_PORT=8766` 监听容器内所有网卡；`docker-compose.yml` 只映射 `127.0.0.1:8766:8766`（不暴露局域网）。默认（非 Docker）仍为 `127.0.0.1:8766`，行为不变。
+- `auth_service.py` 静态路由扩展：除 `/tools.js` 外还服务 `/desktop-bridge.js`、`/vendor/jszip.min.js`、`/vendor/ag-psd.js`（本地化导出依赖，页面不再依赖 CDN）。
+- 构建与发布：`.github/workflows/docker.yml` 在 main 变更（Dockerfile / prototype-v1 / desktop / 工作流）或手动触发时，用 `GITHUB_TOKEN` 登录 GHCR 构建推送 `ghcr.io/weimenet/aiphotoediting:latest` 与 `:0.1.0`。
+- 使用：`docker pull ghcr.io/weimenet/aiphotoediting:latest` → `docker run --rm -p 127.0.0.1:8766:8766 ghcr.io/weimenet/aiphotoediting:latest` → 浏览器打开 `http://localhost:8766/`；或 `docker compose up -d --build` 本地构建。
+- 边界：Docker 版没有 Tauri 原生目录/文件对话框，项目仍走浏览器版保存逻辑（IndexedDB 草稿 / 项目 ZIP）；配置保存在该浏览器 localStorage，GPT 识别推荐 API Key 模式；镜像内未安装 Codex CLI（账号授权在容器里需要额外配置登录，未内建）。
+- 验证：本机用 `AIPHOTO_PORT=8790` 启动同一 `auth_service.py` + prepare 后的 app 目录模拟镜像文件布局，`/`、`/tools.js`、`/desktop-bridge.js`、两个 vendor 脚本均 200 且内容正确，index 无 CDN 残留；未在本机跑 `docker build`（本机无 Docker），由 GHCR workflow 实际构建验证。
+
+## 9. 已知边界 / 建议的下一步
 
 1. **凭据存储**：目前完整的 API 配置（含 `analysisKey` / `imageKey`）在 `desktop-config.json`（每用户），
    localStorage 只留脱敏副本。下一步可换 `keyring`（Windows Credential Manager / macOS Keychain）。

@@ -1,0 +1,17 @@
+# AI 图层工作台 · Docker Compose
+#
+#   docker compose up -d --build      # 从源码构建并启动（首次会拉取 node/python 基础镜像）
+#   docker compose up -d              # 使用已有本地镜像 / 远端镜像
+#   docker compose pull && docker compose up -d   # 使用 GHCR 上 CI 构建的镜像
+#
+# 启动后浏览器打开 http://localhost:8766/ （只把端口映射到本机回环地址，不对局域网暴露）。
+services:
+  aiphoto:
+    image: ghcr.io/weimenet/aiphotoediting:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aiphoto-workbench
+    ports:
+      - "127.0.0.1:8766:8766"
+    restart: unless-stopped
