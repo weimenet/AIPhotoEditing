@@ -48,6 +48,9 @@
         "installerHooks": "../installer/windows/hooks.nsh",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": "zh-CN"
       }
     },
     "macOS": {
