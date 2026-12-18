@@ -1,0 +1,61 @@
+name: Publish GitHub Release
+
+# 把一次 Desktop installers 工作流运行的 artifacts 发布为 GitHub Release 附件。
+# 在 Actions 页面手动触发，或在 GitHub CLI / API 里 workflow_dispatch，例如：
+#   gh workflow run release.yml -f run_id=50272696188 -f tag=v0.1.0
+#
+# 用 runner 的 GITHUB_TOKEN 直接上传（比本地经代理上传快），带内容写权限即可。
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Desktop installers (Windows + macOS) 的运行 ID，其 artifacts 会作为 Release 附件"
+        required: true
+      tag:
+        description: "Release tag（不存在会自动创建）"
+        required: true
+        default: v0.1.0
+      title:
+        description: "Release 标题"
+        required: false
+        default: "AI 图层工作台 v0.1.0"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      RUN_ID: ${{ inputs.run_id }}
+      TITLE: ${{ inputs.title }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release-assets
+          merge-multiple: true
+      - name: Prepare checksums
+        run: |
+          cd release-assets
+          ls -la
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | LC_ALL=C sort | xargs -I{} sha256sum '{}' | sed 's#  \./#  #' > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update release and upload assets
+        run: |
+          NOTES=".github/release-notes/${TAG}.md"
+          if [ ! -f "$NOTES" ]; then echo "missing release notes: $NOTES" >&2; exit 1; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" --target "$(git rev-parse HEAD)" --title "$TITLE" --notes-file "$NOTES"
+          fi
+          gh release upload "$TAG" release-assets/* --clobber
+      - name: Show release summary
+        run: gh release view "$TAG" --json url,name,tagName,assets --jq '{url,name,tagName,assets:[.assets[]|{name,size}]}'
