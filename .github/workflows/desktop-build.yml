@@ -45,7 +45,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aiphoto-windows-installers-${{ github.ref_name }}
-          path: desktop/dist/*.exe
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.msi
+            desktop/dist/*-portable.zip
           if-no-files-found: error
 
   macos:

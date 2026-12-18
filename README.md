@@ -36,7 +36,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Edition both
 sh scripts/build-macos.sh both
 ```
 
-或在 GitHub Actions 页面手动触发 **Desktop installers (Windows + macOS)**，下载 artifacts 中的 `.exe` / `.dmg` / `.pkg`。
+或在 GitHub Actions 页面手动触发 **Desktop installers (Windows + macOS)**，下载 artifacts 中的 `.exe` / `.msi` / `-portable.zip` / `.dmg` / `.pkg`。
+
+> Windows 除 NSIS `setup.exe` 外，同一 CI 还会产出 **便携 ZIP**（解压后直接运行 `aiphoto-workbench.exe`，不经过任何安装器）与 **MSI**（Windows Installer）。
+> 如果安装时遇到 `NSIS Error: Error writing temporary file. Make sure your temp folder is valid.`，请改用便携 ZIP 或 MSI —— 那是用户电脑 `%TEMP%` 不可写导致的 NSIS 外壳报错，详见 [`desktop/README.md`](desktop/README.md) §4.1 / §7。
 
 ## Docker（浏览器版，GHCR）
 

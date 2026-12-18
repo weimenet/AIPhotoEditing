@@ -113,6 +113,19 @@ macOS `~/Library/Application Support/com.aiphoto.workbench/`）。结构：`{ "s
   `.dmg` 无法在安装时执行脚本 —— 精简版 `.dmg` 首次启动向导点「重新下载缺失组件」即可（同一份脚本，逻辑一致）；需要安装时联网请用 `.pkg`。
 - **未做**：代码签名 / 公证 / macOS 实机验证（见 §6）。
 
+### 4.1 Windows 分发形式与「NSIS Error: Error writing temporary file」
+
+每个版本（slim / full）现在产出 3 种 Windows 分发形式：
+
+| 形式 | 文件名 | 是否经过安装器 | 何时推荐 |
+|---|---|---|---|
+| 便携 ZIP | `…-<edition>-portable.zip` | 否：解压后直接运行 `aiphoto-workbench.exe` | **最推荐普通用户 / TEMP 不可写或被安全软件限制的电脑** |
+| MSI | `…-<edition>.msi` | Windows Installer 服务（WiX 构建） | 需要开始菜单、卸载项时 |
+| NSIS EXE | `…-<edition>-setup.exe` | NSIS，启动时自解压到 `%TEMP%` | 习惯双击 setup.exe 的用户 |
+
+- `NSIS Error: Error writing temporary file. Make sure your temp folder is valid.` 是 NSIS 外壳（exehead）启动时写 `%TEMP%` 失败——属于用户电脑的 TEMP 环境问题（目录不存在/无权限/磁盘满/被杀软或“受控文件夹访问”拦截），发生在安装脚本运行之前，**无法在 NSIS install script 里兜底**。因此同时发布 MSI 与便携 ZIP，并在发布说明里引导优先用它们；仍用 NSIS 的排障步骤见 §7。
+- 便携版 = 同一个 `aiphoto-workbench.exe` + `resources/`（backend、installer；full 版还有 runtime）。不用安装、不写注册表；配置写用户 app 配置目录，项目写「图片/AIPhotoEditing」，卸载只需删除文件夹；首次运行同样会进入配置向导。slim 便携版缺少的 Python/Codex 可在向导里点「重新下载缺失组件」。
+
 ## 5. 构建
 
 前置：Node.js 18+、Rust stable + 平台工具链（Windows：MSVC + Windows SDK；macOS：Xcode CLT）、Python 3.10+。
@@ -131,7 +144,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Edition both
 # 或 -Edition slim / -Edition full
 ```
 
-产物 → `desktop\dist\AIPhotoEditing-0.1.0-windows-x64-slim-setup.exe` / `...-full-setup.exe`（脚本会打印 sha256 与大小）。
+每个版本（slim / full）产出 3 个文件到 `desktop\dist\`（脚本会逐个打印 sha256 与大小）：
+
+- `AIPhotoEditing-0.1.0-windows-x64-<edition>-setup.exe`（NSIS）
+- `AIPhotoEditing-0.1.0-windows-x64-<edition>.msi`（WiX / Windows Installer）
+- `AIPhotoEditing-0.1.0-windows-x64-<edition>-portable.zip`（便携 ZIP，解压即用）
 
 ### macOS
 
@@ -144,7 +161,7 @@ sh scripts/build-macos.sh both
 ### CI（`.github/workflows/desktop-build.yml`）
 
 - 手动 `workflow_dispatch`（选 `edition`）或推送 `desktop-v*` 标签。
-- `windows-latest`：setup-node + setup-python + rust-toolchain → `npm install` → `scripts/build-windows.ps1 -Edition <input> -SkipInstall` → 上传 `desktop/dist/*.exe`。
+- `windows-latest`：setup-node + setup-python + rust-toolchain → `npm install` → `scripts/build-windows.ps1 -Edition <input> -SkipInstall` → 上传 `desktop/dist/*.exe`、`*.msi`、`*-portable.zip`。
 - `macos-latest`：同样步骤 → `sh scripts/build-macos.sh <input>` → 上传 `.dmg` / `.pkg`。
 - 未配置签名密钥；发布前需要补 codesign / notarize 与 Windows 代码签名（后续）。
 
@@ -181,6 +198,9 @@ sh scripts/build-macos.sh both
 - 安装时依赖下载失败：`<InstallDir>\install-report.json` 有每项结果；NSIS 会弹提示；首次启动向导里能看到缺失项、
   手动安装链接，并可用「重新下载缺失组件」重试（下载到 `app_data_dir()/runtime`，无需管理员权限）。
 - 网络需要代理时：可先设置 `HTTPS_PROXY` 环境变量再启动应用/安装器（Windows 安装脚本默认读它作为 `-ProxyUrl`）。
+- **Windows 安装时出现 `NSIS Error: Error writing temporary file. Make sure your temp folder is valid.`**：
+  这是 NSIS 自解压外壳写 `%TEMP%` 失败，不是依赖下载脚本的问题。最省事：改用同版本的 `…-portable.zip`（解压后运行 `aiphoto-workbench.exe`）或 `.msi`（Windows Installer）。
+  要继续用 NSIS：在一个 cmd 窗口里先 `mkdir C:\Temp\aiphoto`，再 `set TEMP=C:\Temp\aiphoto` 和 `set TMP=%TEMP%`，然后从**同一个窗口**运行安装包；或者到「系统属性 → 环境变量」把用户变量 `TEMP` 与 `TMP` 都改成有效可写目录（如 `C:\Temp\aiphoto`）后重开窗口。另可检查：`%TEMP%` 是否存在并有写权限（`icacls "%TEMP%"`）、磁盘是否已满、Windows 安全中心「受控文件夹访问」/杀毒软件是否拦截、安装包是否在压缩包预览/网络盘里（先解压到本地）。
 
 ## 8. Docker 版（浏览器工作台镜像）
 
