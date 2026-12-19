@@ -64,15 +64,12 @@ macOS `~/Library/Application Support/com.aiphoto.workbench/`）。结构：`{ "s
   - `download()`（合并 PNG / 图层序列 ZIP / PSD / 项目 ZIP）在桌面下改走系统保存对话框（`dialog.save`）→ `native_write_file`，不再触发浏览器下载。
 - `项目.aiphoto.json` 格式不变（`format:'aiphoto-project', version:2, storage:'files'`），仍可在浏览器版打开。
 
-### 2.3 本机授权与识别服务
+### 2.3 浏览器授权与 GPT 分析
 
-- 工作台页面由 Tauri 直接加载；Python 只作为后台进程按需/启动时拉起（`native_ensure_backend`）：
-  找 Python（顺序：安装目录 `runtime/python`、应用数据目录 `runtime/python`、`AIPHOTO_PYTHON`、PATH 中的 python）→
-  用 `runtime` 目录里的 `python` 启动 `resources/backend/auth_service.py --no-browser`，日志写 `app_log_dir()/auth_service.log`。
-- 有随包/下载的 Codex CLI 时会设置 `CODEX_PATH` 给该进程；否则 auth_service 自己按原逻辑查找（PATH、`%LOCALAPPDATA%\OpenAI\Codex\bin\*` 等）。
-- 没有 Python 时：主界面照常打开、本地编辑保存导出可用；账号授权 / GPT 识别代理不可用，向导会显示缺失项。
-- `auth_service.py` 的 `ALLOWED_ORIGINS` 已加入 `http://tauri.localhost`、`https://tauri.localhost`、`tauri://localhost`。
-- 应用退出时（`RunEvent::Exit`）杀掉自己启动的后台进程。
+- 桌面向导和工作台设置通过 `native_chatgpt_authorize` 打开系统默认浏览器。Tauri 接收 OpenAI 回调，并把凭据写入当前用户的 `app_config_dir()/chatgpt/`。该流程可在 Python 和 Codex 都未安装时使用。 [OpenAI 授权流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+- 单图识图和批量分析通过 `native_chatgpt_analyze` 启动 Python 分析进程，由它将图片、提示词和结果格式交给 `codex app-server`。Codex 使用工作台已获授权的 ChatGPT 套餐权限，工作台在凭据临近过期时续期。GPT 模型列表来自已授权账号，底栏的「GPT 已授权」可打开 ChatGPT 用量页。 [OpenAI Codex 接入方式](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
+- 完整版优先使用随包的 Codex 和 Python。精简版可复用已安装的组件，缺失时在发起分析后提示下载。下载通过已有安装脚本校验，用户确认后安装到应用数据目录并重试原分析。
+- 非内置生图供应商的模型列表仍按需使用 `native_ensure_backend` 启动本机 HTTP 代理，日志写入 `app_log_dir()/auth_service.log`。浏览器版继续使用 `auth_service.py` 的本机 HTTP 路径。
 
 ## 3. 版本锁定（`config/dependencies.json`）
 
@@ -95,6 +92,8 @@ macOS `~/Library/Application Support/com.aiphoto.workbench/`）。结构：`{ "s
   联网精简版 Windows 首次安装的额外下载量 ≈ Python 22.4MB + Codex 137.8MB ≈ **160MB**（若缺 WebView2 再加引导器）。
 
 ## 4. 两种（每平台）安装包
+
+Windows 主要发行 NSIS `-setup.exe`，macOS 主要发行 `.pkg`。这两种安装包均无发行签名。MSI、便携 ZIP 和 DMG 也可作为备选安装方式。
 
 | | 联网精简版 (`slim`) | 完整版 (`full`) |
 |---|---|---|
@@ -119,9 +118,9 @@ macOS `~/Library/Application Support/com.aiphoto.workbench/`）。结构：`{ "s
 
 | 形式 | 文件名 | 是否经过安装器 | 何时推荐 |
 |---|---|---|---|
-| 便携 ZIP | `…-<edition>-portable.zip` | 否：解压后直接运行 `aiphoto-workbench.exe` | **最推荐普通用户 / TEMP 不可写或被安全软件限制的电脑** |
+| 便携 ZIP | `…-<edition>-portable.zip` | 否：解压后直接运行 `aiphoto-workbench.exe` | TEMP 不可写或需要免安装时 |
 | MSI | `…-<edition>.msi` | Windows Installer 服务（WiX 构建） | 需要开始菜单、卸载项时 |
-| NSIS EXE | `…-<edition>-setup.exe` | NSIS，启动时自解压到 `%TEMP%` | 习惯双击 setup.exe 的用户 |
+| NSIS EXE | `…-<edition>-setup.exe` | NSIS，启动时自解压到 `%TEMP%` | Windows 主要发行包 |
 
 - `NSIS Error: Error writing temporary file. Make sure your temp folder is valid.` 是 NSIS 外壳（exehead）启动时写 `%TEMP%` 失败——属于用户电脑的 TEMP 环境问题（目录不存在/无权限/磁盘满/被杀软或“受控文件夹访问”拦截），发生在安装脚本运行之前，**无法在 NSIS install script 里兜底**。因此同时发布 MSI 与便携 ZIP，并在发布说明里引导优先用它们；仍用 NSIS 的排障步骤见 §7。
 - 便携版 = 同一个 `aiphoto-workbench.exe` + `resources/`（backend、installer；full 版还有 runtime）。不用安装、不写注册表；配置写用户 app 配置目录，项目写「图片/AIPhotoEditing」，卸载只需删除文件夹；首次运行同样会进入配置向导。slim 便携版缺少的 Python/Codex 可在向导里点「重新下载缺失组件」。
@@ -161,14 +160,11 @@ sh scripts/build-macos.sh both
 ### CI（`.github/workflows/desktop-build.yml`）
 
 - 手动 `workflow_dispatch`（选 `edition`）或推送 `desktop-v*` 标签。
-- `windows-latest`：setup-node + setup-python + rust-toolchain → `npm install` → `scripts/build-windows.ps1 -Edition <input> -SkipInstall` → 上传 `desktop/dist/*.exe`、`*.msi`、`*-portable.zip`。
-- `macos-latest`：同样步骤 → `sh scripts/build-macos.sh <input>` → 上传 `.dmg` / `.pkg`。
-- `publish-release` job（`needs: [windows, macos]`，`permissions: contents: write, actions: read`）：构建成功后**在 GitHub runner 内**用 `actions/download-artifact@v4` 下载同一 run 的产物（不经过本机）、生成 `SHA256SUMS.txt`、`gh release create/edit` + `gh release upload --clobber` 发布到 GitHub Releases。触发条件：
-  - 手动 `workflow_dispatch` 勾选 `publish_release`（boolean）并填 `release_tag`（如 `v0.1.0`；已存在则更新该 Release 并覆盖同名附件；`edition=both` 才会得到完整资产）；
-  - 推送 `desktop-v*` 标签：自动构建并发布，Release tag 取去掉 `desktop-` 前缀的 `v*`（如 `desktop-v0.1.0` → Release `v0.1.0`）。
-  - Release 说明取 `.github/release-notes/<tag>.md`（存在时），否则 `--generate-notes`。
-- `.github/workflows/release.yml` 仅作为手动补发旧 run 的工具（`workflow_dispatch` 输入 `run_id` / `tag` / `title`）；正常流程不需要它。
-- 未配置签名密钥；发布前需要补 codesign / notarize 与 Windows 代码签名（后续）。
+- Windows 和 macOS 作业分别上传无签名 `*-setup.exe` 和 `.pkg`。默认构建精简与完整两种安装包。
+- 推送 `desktop-v*` 标签时启动正式发行。也可手动触发，勾选 `publish_release` 并填写 `release_tag`。标签版本须与 Tauri 版本一致，例如 `desktop-v0.2.0` 对应 `v0.2.0`。
+- Docker 作业构建并启动浏览器版容器，验证首页和批量工作区脚本后将版本镜像推到 GHCR。
+- Windows、macOS 和 Docker 作业都成功后，发布作业在 GitHub runner 内生成 `SHA256SUMS.txt`、上传安装包到 GitHub Releases，并将该 Docker 镜像设为 `latest`。发版说明取自 `.github/release-notes/<tag>.md`。
+- `.github/workflows/release.yml` 可按历史运行 ID 手动补发旧的安装包附件。
 
 ## 6. 验证记录（2026-12-18，本机）
 
@@ -198,8 +194,7 @@ sh scripts/build-macos.sh both
 
 - 想再次看向导：`aiphoto-workbench --setup`。
 - 启动后没有项目目录 / 权限问题：向导和「设置 → 项目文件夹」都会调 `native_set_projects_root` 做创建+可写探测。
-- 授权 / 识别不可用：先看向导「运行环境」里 Python、Codex CLI 是否就绪；`app_log_dir()/auth_service.log` 有服务日志；
-  「运行环境」里点「重新检测」；缺 Codex 时可用 API Key 模式（设置 → GPT 接入方式）。
+- 浏览器授权失败时，向导或「设置 → GPT 接入方式」会显示授权错误，可从同一处重试。已授权但无法分析时，可在「运行环境」重新检测 Python 和 Codex，也可从分析时的提示下载缺失组件。
 - 安装时依赖下载失败：`<InstallDir>\install-report.json` 有每项结果；NSIS 会弹提示；首次启动向导里能看到缺失项、
   手动安装链接，并可用「重新下载缺失组件」重试（下载到 `app_data_dir()/runtime`，无需管理员权限）。
 - 网络需要代理时：可先设置 `HTTPS_PROXY` 环境变量再启动应用/安装器（Windows 安装脚本默认读它作为 `-ProxyUrl`）。
@@ -214,7 +209,7 @@ sh scripts/build-macos.sh both
 - 镜像构建：`node:22-bookworm-slim` 阶段运行 `desktop/prepare.js` → `python:3.12-slim` 阶段复制 `desktop/app/` 与 `prototype-v1/auth_service.py`；非 root 用户 `aiphoto`；`HEALTHCHECK` 探测 `/favicon.ico`。
 - Docker 下 `auth_service.py` 通过环境变量 `AIPHOTO_HOST=0.0.0.0`、`AIPHOTO_PORT=8766` 监听容器内所有网卡；`docker-compose.yml` 只映射 `127.0.0.1:8766:8766`（不暴露局域网）。默认（非 Docker）仍为 `127.0.0.1:8766`，行为不变。
 - `auth_service.py` 静态路由扩展：除 `/tools.js` 外还服务 `/desktop-bridge.js`、`/vendor/jszip.min.js`、`/vendor/ag-psd.js`（本地化导出依赖，页面不再依赖 CDN）。
-- 构建与发布：`.github/workflows/docker.yml` 在 main 变更（Dockerfile / prototype-v1 / desktop / 工作流）或手动触发时，用 `GITHUB_TOKEN` 登录 GHCR 构建推送 `ghcr.io/weimenet/aiphotoediting:latest` 与 `:0.1.0`。
+- `main` 更新或手动运行 Docker 工作流时，验证后发布 `ghcr.io/weimenet/aiphotoediting:edge`。正式发行构建版本镜像，并发布 `latest`。
 - 使用：`docker pull ghcr.io/weimenet/aiphotoediting:latest` → `docker run --rm -p 127.0.0.1:8766:8766 ghcr.io/weimenet/aiphotoediting:latest` → 浏览器打开 `http://localhost:8766/`；或 `docker compose up -d --build` 本地构建。
 - 边界：Docker 版没有 Tauri 原生目录/文件对话框，项目仍走浏览器版保存逻辑（IndexedDB 草稿 / 项目 ZIP）；配置保存在该浏览器 localStorage，GPT 识别推荐 API Key 模式；镜像内未安装 Codex CLI（账号授权在容器里需要额外配置登录，未内建）。
 - 验证：本机用 `AIPHOTO_PORT=8790` 启动同一 `auth_service.py` + prepare 后的 app 目录模拟镜像文件布局，`/`、`/tools.js`、`/desktop-bridge.js`、两个 vendor 脚本均 200 且内容正确，index 无 CDN 残留；未在本机跑 `docker build`（本机无 Docker），由 GHCR workflow 实际构建验证。

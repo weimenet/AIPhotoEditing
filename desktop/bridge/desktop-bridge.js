@@ -266,6 +266,7 @@
       const bytes = new Uint8Array(await blob.arrayBuffer());
       await invokeNative('native_write_file', { path: String(target), data: bytesToBase64(bytes) });
       if (typeof root.toast === 'function') root.toast('已导出到 ' + target);
+      return true;
     } catch (error) {
       console.error('[AIPhotoDesktop] export failed', error);
       if (typeof root.toast === 'function') root.toast('导出失败：' + (error && error.message || error));
@@ -299,7 +300,11 @@
       return false;
     }
     if (!onSetup) {
-      try { await invokeNative('native_ensure_backend'); } catch (error) { console.warn('[AIPhotoDesktop] could not start backend', error); }
+      try {
+        await chatGptStatus();
+      } catch (error) {
+        state.config = Object.assign({}, state.config, { authLoggedIn: false, authDetail: String(error) });
+      }
     }
     return true;
   }
@@ -341,7 +346,90 @@
     return state.boot;
   }
 
+  let dependencyDownload = null;
+  let backendReady = null;
+  let authStatusProbe = 0;
+
+  async function chatGptStatus() {
+    const probe = ++authStatusProbe;
+    const auth = await invokeNative('native_chatgpt_status');
+    if (probe === authStatusProbe) {
+      state.config = Object.assign({}, state.config, { authLoggedIn: auth.loggedIn === true, authDetail: auth.email || auth.error || '' });
+    }
+    return auth;
+  }
+
+  async function ensureImageModelsBackend() {
+    if (!backendReady) {
+      backendReady = invokeNative('native_ensure_backend').finally(() => { backendReady = null; });
+    }
+    const result = await backendReady;
+    if (!result?.ok) throw new Error(result?.error || '本机模型列表服务不可用。');
+  }
+  async function downloadAnalysisDependencies(error) {
+    const message = String(error?.message || error);
+    if (!['AIPHOTO_CODEX_MISSING', 'AIPHOTO_PYTHON_MISSING'].includes(message)) throw error;
+    const component = message === 'AIPHOTO_CODEX_MISSING' ? 'Codex CLI' : 'Python 运行时';
+    if (!dependencyDownload) {
+      const question = 'GPT 分析需要 ' + component + '。现在下载并安装缺失组件？';
+      if (!root.confirm(question)) throw new Error('缺少 ' + component + '。可在运行环境向导中下载，ChatGPT 授权仍有效。');
+      if (typeof root.toast === 'function') root.toast('正在下载并校验分析组件…');
+      dependencyDownload = invokeNative('native_install_dependencies')
+        .finally(() => { dependencyDownload = null; });
+    }
+    const result = await dependencyDownload;
+    if (!result?.ok) throw new Error('缺失组件未能下载，请检查网络后重试。');
+  }
+
+  async function analyzeWithChatGpt(kind, payload, signal) {
+    signal?.throwIfAborted();
+    const args = { kind, payload };
+    try {
+      const result = await invokeNative('native_chatgpt_analyze', args);
+      signal?.throwIfAborted();
+      return result;
+    } catch (error) {
+      signal?.throwIfAborted();
+      await downloadAnalysisDependencies(error);
+    }
+    signal?.throwIfAborted();
+    const result = await invokeNative('native_chatgpt_analyze', args);
+    signal?.throwIfAborted();
+    return result;
+  }
+
   // ───────────────────────── 安装到全局 ─────────────────────────
+
+  // ───────────────────────── 关闭窗口前先保存 ─────────────────────────
+
+  let closeInFlight = null;
+  /** Rust 壳拦截关闭请求后触发：先等页面保存项目（或确认无未保存改动），再通知壳放行关闭。 */
+  function saveBeforeWindowClose() {
+    if (closeInFlight) return closeInFlight;
+    closeInFlight = (async function () {
+      try {
+        if (typeof root.AIPhotoSaveBeforeClose === 'function') await root.AIPhotoSaveBeforeClose();
+      } catch (error) {
+        console.error('[AIPhotoDesktop] save before close failed', error);
+      }
+      try {
+        await invokeNative('native_close_ready');
+      } catch (error) {
+        console.error('[AIPhotoDesktop] native_close_ready failed', error);
+      } finally {
+        closeInFlight = null;
+      }
+    })();
+    return closeInFlight;
+  }
+
+  function bindCloseGuard() {
+    const eventApi = T.event || (T.plugins && T.plugins.event) || null;
+    if (!eventApi || typeof eventApi.listen !== 'function') return;
+    Promise.resolve()
+      .then(function () { return eventApi.listen('aiphoto-save-before-close', function () { saveBeforeWindowClose(); }); })
+      .catch(function (error) { console.error('[AIPhotoDesktop] close guard listen failed', error); });
+  }
 
   root.showDirectoryPicker = function (options) {
     const startIn = options && options.startIn;
@@ -357,7 +445,7 @@
 
   root.AIPhotoDesktop = {
     isDesktop: true,
-    version: '0.1.0',
+    version: '0.2.0',
     state: state,
     bootstrap: bootstrap,
     reloadBoot: reloadBoot,
@@ -369,9 +457,15 @@
     folderLabel: folderLabel,
     showDirectoryPicker: pickDirectory,
     saveBlob: saveBlob,
+    saveBeforeClose: saveBeforeWindowClose,
+    chatGptStatus: chatGptStatus,
+    ensureImageModelsBackend: ensureImageModelsBackend,
+    analyzeWithChatGpt: analyzeWithChatGpt,
     invoke: invokeNative,
     DesktopDirectoryHandle: DesktopDirectoryHandle,
     DesktopFileHandle: DesktopFileHandle,
     _internal: { trimTrailing: trimTrailing, joinPath: joinPath, baseName: baseName, relativeParts: relativeParts, bytesToBase64: bytesToBase64, base64ToBytes: base64ToBytes }
   };
+
+  bindCloseGuard();
 })(typeof window !== 'undefined' ? window : globalThis);

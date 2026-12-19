@@ -179,6 +179,8 @@ html, body { font-size: 15px; }
 .canvas-status .zoom-group { display: flex; gap: 3.75px; flex-wrap: nowrap; }
 .canvas-status .btn { min-height: 28.75px; padding: 2.5px 7.5px; background: transparent; border-color: transparent; }
 .canvas-status .btn:hover { border-color: var(--border); background: var(--hover); }
+.canvas-status .btn.selected { border-color: transparent; background: transparent; color: var(--blue); }
+.canvas-status .btn.icon svg { display: block; width: 15px; height: 15px; }
 .canvas-status .zoom { min-width: 55px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .canvas-status .divider { height: 16.25px; margin: 0 5px; }
 .document-info { color: var(--muted); white-space: nowrap; font-size: 12.5px; font-variant-numeric: tabular-nums; }
@@ -207,6 +209,36 @@ html, body { font-size: 15px; }
 .right { grid-area: panels; position: static; width: auto; min-width: 0; box-shadow: none; background: var(--panel); }
 .properties { height: 44%; max-height: 575px; min-height: 250px; padding: 0 13.75px 15px; background: var(--panel); }
 .properties:has(#finishMask) { height: 60%; }
+.modal:has(#batchRetouchPanel) { width:min(980px,100%); }
+.batch-heading,.batch-job-heading,.batch-job>header,.batch-skill-confirmed {
+  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap
+}
+.batch-heading h2,.batch-job-heading h3,.batch-section h3 { margin:0; }
+.batch-heading .tool-row-buttons,.batch-job .tool-row-buttons { margin:0; }
+.batch-location { margin:5px 0;overflow-wrap:anywhere; }
+.batch-section { display:grid;gap:12px;margin-top:14px;padding:14px;border:1px solid var(--border);border-radius:10px; }
+.batch-skill-confirmed { display:flex; }
+.batch-file-grid,.batch-samples { display:grid;gap:11px;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr)); }
+.batch-field { display:grid;gap:5px;min-width:0;font-size:13px;color:var(--muted); }
+.batch-field input,.batch-field textarea { width:100%;border:1px solid var(--border);border-radius:6px;padding:7px;background:var(--panel);color:var(--text); }
+.batch-field textarea { resize:vertical; }
+.batch-live:empty { display:none; }
+.batch-error,.batch-issues { color:#9a4a0b;margin:5px 0; }
+.batch-issues { padding-left:20px;font-size:13px; }
+.batch-samples figure { margin:0;text-align:center;font-size:13px; }
+.batch-samples img,.batch-review img { display:block;max-height:360px;object-fit:contain;margin:auto; }
+.batch-samples img { max-height:160px; }
+.batch-rule,.batch-job { padding:10px;border:1px solid var(--border);border-radius:8px; }
+.batch-rule summary { cursor:pointer; }
+.batch-rule[open]>summary,.batch-rule .batch-file-grid { margin-bottom:10px; }
+.batch-color-params { display:flex;gap:5px; }
+.batch-jobs { display:grid;gap:8px; }
+.batch-job strong { font-size:14px;overflow-wrap:anywhere; }
+.batch-job p { margin:5px 0; }
+.batch-status { font-size:13px;color:var(--muted); }
+.batch-job[data-status=uncertain],.batch-job[data-status=error] { border-color:#dcb491; }
+.batch-job[data-status=uncertain] .batch-status,.batch-job[data-status=error] .batch-status { color:#9a4a0b; }
+.batch-job .batch-field { margin:7px 0; }
 .panel-head { min-height: 41.25px; margin: 0 -13.75px 15px; padding: 0 13.75px; border-bottom: 1.25px solid var(--border); background: #eceef1; }
 .panel-title { font-size: 13.75px; font-weight: 600; }
 .panel-meta { font-size: 12.5px; }
@@ -451,15 +483,129 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .recent-project { display: grid; gap: 3px; width: 100%; text-align: left; }
 .recent-project > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-project small { color: var(--muted); }
+
+/* ── 工作区切换：顶部与底部固定，主体按当前工作区重构 ─────────────── */
+.workbench-options { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 15px; }
+.workbench-options .document-name { justify-self: center; text-align: center; max-width: 100%; }
+.workbench-options .workspace-actions { justify-self: end; justify-content: flex-end; }
+.app[data-workspace="batch"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 50px minmax(0, 1fr);
+  grid-template-areas: "header" "batch";
+}
+.app[data-workspace="batch"] > :is(.workbench-options, .sidebar, .main, .right) { display: none; }
+.batch-workspace { grid-area: batch; display: none; min-width: 0; min-height: 0; }
+.app[data-workspace="batch"] > .batch-workspace { display: block; }
+
+/* ── 批量修图工作区：左 待修区 / 中 样图对比 / 右 任务区 ────────────── */
+.batch-shell { display: grid; grid-template-columns: clamp(190px, 16%, 240px) minmax(0, 1fr) clamp(330px, 26%, 390px); height: 100%; min-height: 0; background: var(--bg); }
+.batch-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+.batch-pending { border-right: 1.25px solid var(--border); }
+.batch-pending > .side-footer { flex: none; }
+.batch-tasks { border-left: 1.25px solid var(--border); }
+.batch-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 47.5px; flex: none; padding: 6px 12px; background: #eceef1; border-bottom: 1.25px solid var(--border); }
+.batch-col-head h2 { margin: 0; font-size: 13.75px; font-weight: 600; white-space: nowrap; }
+.batch-col-meta { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.batch-pending-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 8px; }
+.batch-drop { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 86px; padding: 12px; border: 1.25px dashed #b5bbc5; border-radius: 5px; background: #eceef1; color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; user-select: none; }
+.batch-drop:hover, .batch-drop.drag-over, .batch-drop:focus-visible { border-color: var(--blue); background: var(--blue-soft); color: #2455a5; }
+.batch-drop[hidden] { display: none; }
+.batch-drop-plus { font-size: 20px; line-height: 1; font-weight: 300; }
+.batch-thumbs { display: flex; flex-direction: column; gap: 6px; }
+.batch-thumbs:empty { display: none; }
+.batch-thumb { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 5px; border: 1.25px solid var(--border); border-radius: 3.75px; background: #fafbfc; text-align: left; }
+button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
+.batch-thumb.active { border-color: var(--blue); background: var(--blue-soft); }
+.batch-thumb img, .batch-thumb-ph { flex: none; width: 46px; height: 46px; object-fit: cover; border-radius: 2.5px; background: var(--panel-2); display: block; }
+.batch-thumb-ph { display: grid; place-items: center; color: var(--muted); font-size: 11px; }
+.batch-thumb-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.batch-thumb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text); }
+.batch-thumb-status { justify-self: start; padding: 0 6px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 11px; line-height: 18px; white-space: nowrap; }
+.batch-thumb[data-status="ready"] .batch-thumb-status { background: var(--blue-soft); color: #2455a5; }
+.batch-thumb[data-status="done"] .batch-thumb-status { background: #e1f4e8; color: #1d6038; }
+.batch-thumb[data-status="locating"] .batch-thumb-status, .batch-thumb[data-status="working"] .batch-thumb-status { background: #fff0b8; color: #694700; }
+.batch-thumb[data-status="uncertain"] .batch-thumb-status, .batch-thumb[data-status="error"] .batch-thumb-status { background: #fdecd8; color: #9a4a0b; }
+.batch-thumb-remove { flex: none; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; }
+.batch-thumb-remove:hover { background: var(--active); color: #b03030; }
+.batch-pending-empty { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; text-align: center; }
+.batch-compare { background: #dfe1e4; }
+.batch-pane-status { flex: none; }
+.batch-pane-status #batchLinkBtn { flex: none; margin-left: auto; }
+.batch-compare-panes { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25px; background: var(--border); }
+.batch-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #dfe1e4; }
+.batch-pane-head { display: flex; align-items: center; gap: 8px; min-height: 47.5px; flex: none; padding: 6px 12px; background: #eceef1; border-bottom: 1.25px solid var(--border); font-size: 12.5px; }
+.batch-pane-title { flex: none; font-size: 13.75px; font-weight: 600; color: var(--text); }
+.batch-pane-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.batch-pane-change { flex: none; height: var(--workbench-button-height); min-height: var(--workbench-button-height); padding: 0 10px; font-size: 12.5px; }
+.batch-pane-change[hidden] { display: none; }
+.batch-pane-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #dfe1e4; cursor: grab; touch-action: none; user-select: none; }
+.batch-pane-view.dragging { cursor: grabbing; }
+.batch-pane-view.drag-over { outline: 2px dashed var(--blue); outline-offset: -4px; }
+.batch-pane-img { position: absolute; left: 50%; top: 50%; display: block; max-width: none; max-height: none; transform-origin: center center; will-change: transform; -webkit-user-drag: none; pointer-events: none; box-shadow: 0 1.25px 10px #222b3a25, 0 0 0 1.25px #0000000d; }
+.batch-pane-img[hidden] { display: none; }
+.batch-pane-img.show-checker { background-color: #fff; background-image: conic-gradient(#e9ebef 25%, #fff 0 50%, #e9ebef 0 75%, #fff 0); background-size: 30px 30px; }
+.batch-pane-empty { position: absolute; inset: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; border: 1.25px dashed #b5bbc5; border-radius: 5px; background: #eceef1; color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; }
+.batch-pane-empty[hidden] { display: none; }
+.batch-pane-view:hover .batch-pane-empty, .batch-pane-view.drag-over .batch-pane-empty { border-color: var(--blue); background: var(--blue-soft); color: #2455a5; }
+.batch-pane-view.is-locked { cursor: default; }
+.batch-pane-view.is-locked .batch-pane-empty { cursor: default; }
+.batch-preview { position: absolute; inset: 0; z-index: 6; display: flex; padding: 14px; background: #1c233266; }
+.batch-preview[hidden] { display: none; }
+.batch-preview-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border: 1.25px solid var(--border); border-radius: 5px; box-shadow: 0 12px 40px #141d3340; }
+.batch-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 7px 12px; background: #eceef1; border-bottom: 1.25px solid var(--border); }
+.batch-preview-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.batch-preview-card img { display: block; flex: 1; min-height: 0; width: 100%; max-height: none; object-fit: contain; background: #dfe1e4; }
+.batch-task-body { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 10px; align-content: start; padding: 10px 12px 14px; }
+.batch-stage { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
+.batch-stage[data-state="off"] { background: #fafbfc; }
+.batch-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.batch-stage-head h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13.75px; font-weight: 600; }
+.batch-step { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--panel-2); color: var(--muted); font-size: 11px; font-weight: 600; }
+.batch-stage[data-state="on"] .batch-step, .batch-stage[data-state="done"] .batch-step { background: var(--blue-soft); color: #2455a5; }
+.batch-stage[data-state="done"] .batch-step { background: #e1f4e8; color: #1d6038; }
+.batch-stage-badge { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
+.batch-stage[data-state="on"] .batch-stage-badge { background: var(--blue-soft); color: #2455a5; }
+.batch-stage[data-state="done"] .batch-stage-badge { background: #e1f4e8; color: #1d6038; }
+.batch-stage .tool-row-buttons { display: flex; flex-wrap: wrap; gap: var(--workbench-button-gap); }
+.batch-stage .batch-field { gap: 4px; font-size: 12.5px; }
+.batch-stage .batch-field input, .batch-stage .batch-field textarea { border: 1.25px solid #d7dae0; border-radius: 2.5px; padding: 6px 7.5px; background: #fafbfc; font-size: 13.75px; }
+.batch-stage .batch-field input:focus, .batch-stage .batch-field textarea:focus { border-color: var(--blue); }
+.batch-stage .batch-skill-confirmed { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.batch-stage .batch-skill-confirmed p { margin: 0; }
+.batch-stage .batch-rule { border-radius: 3.75px; background: #fafbfc; }
+.batch-stage .batch-rule .batch-file-grid { gap: 7px; }
+.batch-job-card { padding: 9px; border-radius: 3.75px; }
+.batch-comment { margin: 0; }
+@media (max-width: 1375px) {
+  .batch-shell { grid-template-columns: clamp(180px, 15%, 220px) minmax(0, 1fr) clamp(310px, 25%, 350px); }
+}
+@media (max-width: 1075px) {
+  .batch-shell { grid-template-columns: 170px minmax(0, 1fr) 310px; }
+  .batch-pane-status .btn:not(.icon) { padding: 2.5px 5px; }
+  .batch-pane-status .zoom { min-width: 40px; }
+  .workbench-options { gap: 10px; }
+}
+@media (max-width: 825px) {
+  .app[data-workspace="batch"] { grid-template-rows: 50px auto; }
+  .batch-shell { display: flex; flex-direction: column; height: auto; }
+  .batch-pending { border-right: 0; border-bottom: 1.25px solid var(--border); }
+  .batch-pending-body { max-height: 260px; }
+  .batch-thumbs { flex-direction: row; flex-wrap: wrap; }
+  .batch-thumb { width: 200px; }
+  .batch-compare-panes { min-height: 360px; }
+  .batch-tasks { border-left: 0; border-top: 1.25px solid var(--border); }
+  .workbench-options { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+  .workbench-options .document-name { order: -1; flex: 1 1 100%; justify-self: start; text-align: left; }
+}
 </style>
 </head>
 <body>
-<div class="app" id="app">
+<div class="app" id="app" data-workspace="edit">
   <header class="workbench-header">
     <h1 class="app-title">AI 图层工作台</h1>
-    <div class="toolbar-group project-actions workbench-button-row"><button class="btn" id="newProjectBtn">新建项目</button><button class="btn" id="openProjectBtn">打开项目</button><button class="btn" id="importProjectBtn">导入项目</button><button class="btn primary" id="saveProjectTop" title="保存项目（Ctrl+S）" disabled>保存</button><span class="save-status" id="saveStatus" title="每 5 分钟自动保存；已设置项目文件夹时写入文件夹，否则保存到浏览器草稿">尚无项目</span></div>
     <div class="header-end workbench-button-row">
-      <button class="btn" id="exportMenu">导出</button>
+      <button class="btn" id="editWorkspaceBtn">单图编辑</button>
+      <button class="btn" id="batchRetouchBtn">批量修图</button>
       <button type="button" class="btn icon" id="settingsBtn" aria-label="API 设置" title="API 设置">
         <svg class="settings-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <path d="M10.5 3.5h3l.45 2.05 1.45.6 1.8-1.12 1.77 1.77-1.12 1.8.6 1.45 2.05.45v3l-2.05.45-.6 1.45 1.12 1.8-1.77 1.77-1.8-1.12-1.45.6-.45 2.05h-3l-.45-2.05-1.45-.6-1.8 1.12-1.77-1.77 1.12-1.8-.6-1.45-2.05-.45v-3l2.05-.45.6-1.45L5.03 6.8 6.8 5.03l1.8 1.12 1.45-.6Z"/>
@@ -469,6 +615,7 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
     </div>
   </header>
   <div class="workbench-options">
+    <div class="toolbar-group project-actions workbench-button-row"><button class="btn" id="newProjectBtn">新建</button><button class="btn" id="openProjectBtn">打开</button><button class="btn" id="importProjectBtn">导入</button><button class="btn" id="exportMenu">导出</button><button class="btn primary" id="saveProjectTop" title="保存项目（Ctrl+S）" disabled>保存</button><span class="save-status" id="saveStatus" title="每 5 分钟自动保存；已设置项目文件夹时写入文件夹，否则保存到浏览器草稿">尚无项目</span></div>
     <span class="document-name" id="documentName">未命名项目</span>
     <div class="toolbar-group workspace-actions workbench-button-row" id="contextActions"></div>
   </div>
@@ -482,7 +629,7 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
       </button>
     </div>
     <div class="side-content" id="sideContent"></div>
-    <div class="side-footer"><span class="status-dot" id="apiDot"></span><button id="apiStatus" type="button" aria-live="polite" disabled>GPT 未授权</button><span class="credit-balance" id="creditBalance" title="点击刷新 API Key 积分余额">积分：--</span></div>
+    <footer class="side-footer" id="appFooter"><span class="status-dot" id="apiDot"></span><button id="apiStatus" type="button" aria-live="polite" disabled>GPT 未授权</button><span class="credit-balance" id="creditBalance" title="点击刷新 API Key 积分余额">积分：--</span></footer>
   </aside>
   <main class="main">
     <div class="canvas-corner-actions canvas-view-actions" id="canvasViewActions">
@@ -568,6 +715,7 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
       <div class="adjust-bar workbench-button-row"><button class="btn" data-adjust="adjust">调节</button><button class="btn" data-adjust="curves">曲线</button><button class="btn" data-adjust="filter">滤镜</button><button class="btn" data-adjust="local">局部</button></div>
     </section>
   </aside>
+  <section class="batch-workspace" id="batchWorkspace" aria-label="批量修图工作区"></section>
 </div>
 <input type="file" id="fileInput" accept="image/*" multiple hidden>
 <input type="file" id="folderInput" webkitdirectory multiple hidden>
@@ -579,6 +727,12 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 <div class="toast" id="toast"></div>
 <div class="drop-overlay" id="dropOverlay">松开以导入图片</div>
 <script src="tools.js"></script>
+<script src="project-storage.js"></script>
+<script src="png-metadata.js"></script>
+<script src="batch-edit.js"></script>
+<script src="batch-retouch.js"></script>
+<script src="batch-workbench.js"></script>
+<script src="batch-panel.js"></script>
 <script>
 'use strict';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -597,7 +751,7 @@ function loadConfig(){const desktopConfig=window.AIPhotoDesktop?.loadConfigSync?
 function saveConfig(c){if(window.AIPhotoDesktop){window.AIPhotoDesktop.saveConfig(c);gptQuotaState=null;updateApiStatus();refreshGptQuota();refreshCreditBalance({force:true});return}try{localStorage.setItem('aiphoto_api',JSON.stringify(c));sessionStorage.removeItem('aiphoto_api')}catch(e){sessionStorage.setItem('aiphoto_api',JSON.stringify(c));toast('浏览器持久存储不可用，配置仅在本次会话有效')}gptQuotaState=null;updateApiStatus();refreshGptQuota();refreshCreditBalance({force:true})}
 function folderLabel(h){return window.AIPhotoDesktop?.folderLabel?window.AIPhotoDesktop.folderLabel(h):(h?.name||'未设置，仅保存到浏览器草稿')}
 function localServiceBase(config){return (config.serviceUrl||'http://127.0.0.1:8766').replace(/\/$/,'')}
-function gptQuotaSource(config){return config.analysisMode==='local'&&config.authLoggedIn?localServiceBase(config):''}
+function gptQuotaSource(config){return !window.AIPhotoDesktop&&config.analysisMode==='local'&&config.authLoggedIn?localServiceBase(config):''}
 const GPT_QUOTA_REFRESH_MS=60000;
 let gptQuotaState=null;
 
@@ -620,6 +774,13 @@ function renderGptQuota(){
   const status=$('#apiStatus');
   let label,detail='';
   const local=config.analysisMode==='local';
+  if(local&&window.AIPhotoDesktop){
+    status.disabled=!config.authLoggedIn;
+    status.textContent=config.authLoggedIn?'GPT 已授权':'GPT 未授权';
+    status.title=config.authLoggedIn?'在 ChatGPT 中查看用量':(config.authDetail||'在设置中完成浏览器授权');
+    $('#apiDot').style.background=config.authLoggedIn?'var(--green)':'var(--muted)';
+    return;
+  }
   const authorized=local?Boolean(source)&&quota?.loggedIn!==false:Boolean(config.analysisUrl&&config.analysisKey);
   status.disabled=!source;
   if(!local){
@@ -644,6 +805,11 @@ function renderGptQuota(){
 }
 
 async function refreshGptQuota({force=false}={}){
+  if(window.AIPhotoDesktop){
+    try{await window.AIPhotoDesktop.chatGptStatus()}catch(error){console.warn('读取工作台授权状态失败',error)}
+    renderGptQuota();
+    return;
+  }
   const source=gptQuotaSource(loadConfig());
   if(!source)return;
   if(gptQuotaState?.source===source&&(gptQuotaState.loading||(!force&&Date.now()-gptQuotaState.updatedAt<GPT_QUOTA_REFRESH_MS)))return;
@@ -1027,7 +1193,7 @@ function cssRect(el){return el.getBoundingClientRect()}
 function curveLut(points){const pts=points||[[0,0],[.25,.25],[.5,.5],[.75,.75],[1,1]];const lut=[];for(let i=0;i<=256;i++){const x=i/256;let a=pts[0],b=pts[pts.length-1];for(let j=0;j<pts.length-1;j++){if(x>=pts[j][0]&&x<=pts[j+1][0]){a=pts[j];b=pts[j+1];break}}const t=b[0]===a[0]?0:(x-a[0])/(b[0]-a[0]);lut.push(Math.max(0,Math.min(1,a[1]+(b[1]-a[1])*t)))}return lut}
 function curveFilterDefs(flat){let defs='';flat.forEach(a=>{if(a.type!=='adjustment'||a.adjustment!=='curves'||!a.visible)return;const lut=curveLut(a.params?.curvePoints).map(v=>v.toFixed(5)).join(' ');defs+=`<filter id="curve_${a.id}" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="table" tableValues="${lut}"/><feFuncG type="table" tableValues="${lut}"/><feFuncB type="table" tableValues="${lut}"/></feComponentTransfer></filter>`});return defs?`<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${defs}</defs></svg>`:''}
 function layerPreviewVersion(l){if(!l||state.historyPreview==null||state.historyPreviewLayerId!==l.id)return null;const versions=l.versions||[];return versions[state.historyPreview]||null}
-function layerSig(l,flat){const pv=layerPreviewVersion(l),base=[(pv?pv.src:l.src),l.x,l.y,l.scale,l.scaleX,l.scaleY,l.rotation,l.opacity,l.flipX,l.flipY,layerEffectiveOpacity(l)].join('|')+'@'+layerAncestorSig(l);const aff=flat.filter(a=>a.type==='adjustment'&&adjustmentApplies(a,l,flat)).map(a=>[a.id,a.adjustment,a.visible,a.opacity,JSON.stringify(a.params||{}),a.clip?1:0,a.clipTarget||'',a._maskVersion||0].join('~')).join(';');return base+'#'+aff}
+function layerSig(l,flat){const pv=layerPreviewVersion(l),base=[(pv?pv.src:l.src),l.x,l.y,l.scale,l.scaleX,l.scaleY,l.rotation,l.opacity,l.flipX,l.flipY,layerEffectiveOpacity(l),l._maskVersion||0,l.maskFeather||0,hasImageMask(l)].join('|')+'@'+layerAncestorSig(l);const aff=flat.filter(a=>a.type==='adjustment'&&adjustmentApplies(a,l,flat)).map(a=>[a.id,a.adjustment,a.visible,a.opacity,JSON.stringify(a.params||{}),a.clip?1:0,a.clipTarget||'',a._maskVersion||0].join('~')).join(';');return base+'#'+aff}
 let _stackRAF=0, _stackIdleTimer=0, _stackInteractive=false;
 let _stackRunning=false, _stackPending=false;
 function scheduleStackRender(){
@@ -1054,26 +1220,27 @@ async function renderLayerStack(){
 async function drawLayerStack(){const stack=$('#layerStack');if(!stack)return;if(!state.originalSrc){stack.innerHTML='';state._stackImgs=new Map();return}if(state.compareOriginal)return;const flat=flattenLayers();let defs=stack.querySelector(':scope > .curve-defs');if(!defs){defs=document.createElement('span');defs.className='curve-defs';defs.style.cssText='position:absolute;width:0;height:0;overflow:hidden';stack.appendChild(defs)}const defsHtml=curveFilterDefs(flat);if(defs.innerHTML!==defsHtml)defs.innerHTML=defsHtml;const useCanvas=flat.some(a=>a.type==='adjustment'&&a.visible&&isMaskAdjustment(a));const token=state._stackRenderToken,preview=stackPreviewSize();const imgs=state._stackImgs||(state._stackImgs=new Map());const visible=[...flat].reverse().filter(l=>l.type==='image'&&isLayerVisible(l));const keep=new Set(visible.map(l=>l.id));for(const [id,img] of [...imgs]){if(!keep.has(id)){img.remove();imgs.delete(id)}}
   const frame=useCanvas?null:cssRect($('#stage'));
   await Promise.all(visible.map(async l=>{
+    const drawOnCanvas=useCanvas||hasImageMask(l);
     const versionPreview=layerPreviewVersion(l),src=versionPreview?versionPreview.src:l.src;
     const sig=layerSig(l,flat)+'@'+preview.width+'x'+preview.height;
     let image=null;
-    if(!useCanvas&&(l.rotation||l.flipX||l.flipY)){
+    if(!drawOnCanvas&&(l.rotation||l.flipX||l.flipY)){
       image=await loadImage(src).catch(()=>null);
       if(state._stackRenderToken!==token)return
     }
     let node=imgs.get(l.id);
     if(!node){
-      node=useCanvas?document.createElement('canvas'):document.createElement('img');
+      node=drawOnCanvas?document.createElement('canvas'):document.createElement('img');
       node.className='layer-visual';node.draggable=false;node.dataset.layerId=l.id;imgs.set(l.id,node)
-    }else if((node.tagName==='CANVAS')!==useCanvas){
+    }else if((node.tagName==='CANVAS')!==drawOnCanvas){
       node.remove();
-      node=useCanvas?document.createElement('canvas'):document.createElement('img');
+      node=drawOnCanvas?document.createElement('canvas'):document.createElement('img');
       node.className='layer-visual';node.draggable=false;node.dataset.layerId=l.id;imgs.set(l.id,node)
     }
     node.onload=()=>renderBoxes();
     node.style.objectFit=node.tagName==='CANVAS'||layerFillsCanvas(l)?'fill':'contain';
     node.style.opacity=layerEffectiveOpacity(l);
-    if(useCanvas){
+    if(drawOnCanvas){
       // layerCanvas already applies the layer transform to the rendered pixels.
       node.style.transform='none'
     }else{
@@ -1095,9 +1262,15 @@ async function drawLayerStack(){const stack=$('#layerStack');if(!stack)return;if
       }
       node.style.transform=transform.isIdentity?'none':transform.toString()
     }
-    const baseFilter=useCanvas?'none':filterForLayer(l,flat);if(node.style.filter!==baseFilter)node.style.filter=baseFilter;
+    const baseFilter=drawOnCanvas?'none':filterForLayer(l,flat);if(node.style.filter!==baseFilter)node.style.filter=baseFilter;
     if(node.dataset.sig===sig&&node.dataset.ready)return;
-    if(useCanvas){try{const cv=await layerCanvas(l,preview,{source:src,opacity:1});if(state._stackRenderToken!==token)return;if(node.width!==cv.width||node.height!==cv.height){node.width=cv.width;node.height=cv.height}node.getContext('2d').clearRect(0,0,node.width,node.height);node.getContext('2d').drawImage(cv,0,0)}catch(e){if(node.dataset.src!==src){node.src=src;node.style.filter=filterForLayer(l,flat)}}node.dataset.src=''}else{if(node.getAttribute('src')!==src)node.src=src}
+    if(drawOnCanvas){
+      const cv=await layerCanvas(l,preview,{source:src,opacity:1}).catch(()=>null);
+      if(state._stackRenderToken!==token)return;
+      if(!cv){node.width=0;delete node.dataset.ready;return}
+      if(node.width!==cv.width||node.height!==cv.height){node.width=cv.width;node.height=cv.height}
+      node.getContext('2d').clearRect(0,0,node.width,node.height);node.getContext('2d').drawImage(cv,0,0)
+    }else if(node.getAttribute('src')!==src)node.src=src;
     if(state._stackRenderToken!==token)return;node.dataset.sig=sig;node.dataset.ready='1'
   }));
   if(state._stackRenderToken!==token)return;const nodes=visible.map(l=>imgs.get(l.id)).filter(Boolean);const cur=[...stack.querySelectorAll(':scope > .layer-visual')];if(cur.length!==nodes.length||cur.some((n,i)=>n!==nodes[i])){const frag=document.createDocumentFragment();nodes.forEach(n=>frag.appendChild(n));stack.appendChild(frag)}renderBoxes()}
@@ -1585,6 +1758,8 @@ function renderProperties(){
     </div>
     ${transformSectionHtml(l)}
     ${opacitySectionHtml(l)}
+    ${imageMaskSection(l)}
+    ${l.batchRegion&&l.batchRegion.method!=='generate'&&versions.some(version=>version.batchBase)?'<button type="button" class="btn" id="editBatchColor">调整本层调色</button>':''}
     <section class="image-property-section image-generation-history">
       <div class="section-title"><span>生成历史</span><span class="small">${versions.length} 个版本</span></div>
       <div class="version-grid">${versionCards}</div>
@@ -1595,10 +1770,18 @@ function renderProperties(){
     </section>
     ${l.generationPrompt?`<section class="generation-prompt"><div class="section-title">最近生成指令</div><textarea readonly style="width:100%;min-height:137.5px;margin-top:7.5px;font-size:13.75px">${escapeHtml(l.generationPrompt)}</textarea><div class="small">${escapeHtml(l.generationInfo?.model||'')}${l.generationInfo?.imageSize?' · '+escapeHtml(l.generationInfo.imageSize):''}${l.generationInfo?.sourceWidth?' · 原图 '+l.generationInfo.sourceWidth+'×'+l.generationInfo.sourceHeight:''}</div></section>`:''}`;
   bindProps(l);bindNameInput(l);bindTransformActions(l);
+  bindMaskTools(l);
+  if($('#editBatchColor'))$('#editBatchColor').onclick=()=>editBatchColor(l);
   $$('[data-version]').forEach(button=>button.onclick=()=>{
-    state.historyPreview=Number(button.dataset.version);
+    const index=Number(button.dataset.version), version=versions[index];
+    if(version?.auditOnly){
+      openModal('<h2>AI 原始返回</h2><img alt="AI 原始返回" style="display:block;margin:auto;max-height:65vh;object-fit:contain" src="'+escapeHtml(version.src)+'"><div class="modal-actions"><button class="btn" data-close>关闭</button></div>');
+      return
+    }
+    if(state.maskLayerId===l.id){state.mode=null;state.maskLayerId=null}
+    state.historyPreview=index;
     state.historyPreviewLayerId=l.id;
-    renderProperties();renderLayerStack()
+    renderProperties();renderMaskOverlay();renderLayerStack()
   });
   $$('[data-delete-version]').forEach(button=>button.onclick=e=>{
     e.stopPropagation();deleteLayerVersion(l,Number(button.dataset.deleteVersion))
@@ -1674,22 +1857,106 @@ function renderAdjustmentProps(l){
   $$('[data-filter]').forEach(b=>b.onclick=()=>applyFilterPreset(l,Number(b.dataset.filter)));
   if(l.adjustment==='curves')bindCurveEditor(l);
   if(l.adjustment==='local'||l.adjustment==='mask'){
-    if($('#editMask'))$('#editMask').onclick=()=>startMaskPaint(l);
-    if($('#paintMask'))$('#paintMask').onclick=()=>{state.maskTool='paint';renderProperties()};
-    if($('#eraseMask'))$('#eraseMask').onclick=()=>{state.maskTool='erase';renderProperties()};
+    bindMaskTools(l);
     if($('#clearMask'))$('#clearMask').onclick=()=>{clearLayerMask(l);addHistory('清空选区');renderAll()};
-    if($('#invertMask'))$('#invertMask').onclick=async()=>{await invertLayerMask(l);addHistory('反选蒙版');renderAll()};
-    if($('#finishMask'))$('#finishMask').onclick=()=>{commitMask(l);state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderProperties();renderLayerStack()};
   }
 }
 function bindCurveEditor(l){const svg=$('#curveEditor');if(!svg)return;l.params=l.params||{};if(!l.params.curvePoints)l.params.curvePoints=[[0,0],[.25,.25],[.5,.5],[.75,.75],[1,1]];let active=null;const update=e=>{const r=svg.getBoundingClientRect();const x=clamp(((e.clientX-r.left)/r.width*240-12)/216,0,1);const y=clamp((108-(e.clientY-r.top)/r.height*120)/96,0,1);const i=active;const pts=l.params.curvePoints;pts[i][1]=y;if(i>0&&i<pts.length-1)pts[i][0]=clamp(x,pts[i-1][0]+.03,pts[i+1][0]-.03);const coords=pts.map(pt=>[12+pt[0]*216,108-pt[1]*96]);$('#curvePath').setAttribute('d',coords.map((pt,j)=>(j?'L':'M')+pt[0]+' '+pt[1]).join(' '));const circle=svg.querySelector(`[data-curve-point="${i}"]`);circle.setAttribute('cx',coords[i][0]);circle.setAttribute('cy',coords[i][1]);scheduleStackRender()};svg.addEventListener('pointerdown',e=>{const c=e.target.closest('[data-curve-point]');if(!c)return;active=Number(c.dataset.curvePoint);svg.setPointerCapture(e.pointerId);e.preventDefault()});svg.addEventListener('pointermove',e=>{if(active!==null)update(e)});svg.addEventListener('pointerup',()=>{if(active!==null){addHistory('调整曲线');markDirty()}active=null});svg.addEventListener('pointercancel',()=>{if(active!==null){addHistory('调整曲线');markDirty()}active=null})}
-async function ensureMaskCanvas(l){if(l._maskCanvas instanceof HTMLCanvasElement)return l._maskCanvas;const c=mk(state.width,state.height);if(l.mask){try{const im=await loadImage(l.mask);c.getContext('2d').drawImage(im,0,0,state.width,state.height)}catch(e){}}l._maskCanvas=c;return c}
+function hasImageMask(layer){
+  return layer.type==='image'&&!!(layer.mask||layer._maskCanvas);
+}
+function imageMaskSection(layer){
+  const editing=state.mode==='mask-paint'&&state.maskLayerId===layer.id;
+  const hasMask=hasImageMask(layer);
+  const feather=layer.maskFeather||0;
+  return `<section class="image-property-section">
+    <div class="section-title"><span>图层蒙版</span></div>
+    ${hasMask?`<div class="slider-row">
+      <label for="imageMaskFeather"><span>羽化 (px)</span><span>${feather}</span></label>
+      <input id="imageMaskFeather" type="range" min="0" max="40" value="${feather}">
+    </div>`:''}
+    ${editing?`<div class="tool-row-buttons">
+      <button class="btn ${state.maskTool==='erase'?'selected':''}" id="eraseMask" aria-pressed="${state.maskTool==='erase'}">擦除</button>
+      <button class="btn ${state.maskTool==='paint'?'selected':''}" id="paintMask" aria-pressed="${state.maskTool==='paint'}">恢复</button>
+    </div>
+    ${slider('笔刷大小 (px)',state.maskBrush,'maskBrush',4,300)}
+    <div class="tool-row-buttons">
+      <button class="btn" id="invertMask">反相</button>
+      <button class="btn" id="finishMask">完成编辑</button>
+    </div>`:`<div class="tool-row-buttons">
+      <button class="btn" id="editMask">${hasMask?'编辑蒙版':'添加蒙版'}</button>
+      ${hasMask?'<button class="btn" id="removeImageMask">移除蒙版</button>':''}
+    </div>`}
+  </section>`
+}
+function bindMaskTools(layer){
+  if($('#editMask'))$('#editMask').onclick=()=>startMaskPaint(layer);
+  if($('#paintMask'))$('#paintMask').onclick=()=>{state.maskTool='paint';renderProperties()};
+  if($('#eraseMask'))$('#eraseMask').onclick=()=>{state.maskTool='erase';renderProperties()};
+  if($('#invertMask'))$('#invertMask').onclick=async()=>{
+    captureHistory();await invertLayerMask(layer);addHistory('反相蒙版');renderAll()
+  };
+  if($('#finishMask'))$('#finishMask').onclick=()=>{
+    commitMask(layer);state.mode=null;state.maskLayerId=null;renderAll()
+  };
+  if(layer.type!=='image')return;
+  const brush=$('[data-adj-prop="maskBrush"]');
+  if(brush)brush.oninput=()=>{
+    state.maskBrush=Number(brush.value);
+    brush.previousElementSibling.lastElementChild.textContent=brush.value
+  };
+  const feather=$('#imageMaskFeather');
+  if(feather){
+    feather.oninput=()=>{
+      captureHistory();
+      layer.maskFeather=Number(feather.value);
+      feather.previousElementSibling.lastElementChild.textContent=feather.value;
+      scheduleStackRender();markDirty()
+    };
+    feather.onchange=()=>addHistory('调整蒙版羽化')
+  }
+  if($('#removeImageMask'))$('#removeImageMask').onclick=()=>{
+    captureHistory();delete layer.mask;delete layer.maskFeather;delete layer._maskCanvas;
+    layer._maskDirty=false;addHistory('移除图层蒙版');renderAll()
+  }
+}
+async function ensureMaskCanvas(l){
+  if(l._maskCanvas instanceof HTMLCanvasElement)return l._maskCanvas;
+  const imageLayer=l.type==='image';
+  const originalMask=l.mask?await loadImage(l.mask).catch(error=>{
+    if(imageLayer)throw error;
+    return null
+  }):null;
+  if(l._maskCanvas instanceof HTMLCanvasElement)return l._maskCanvas;
+  const image=imageLayer&&(originalMask||await loadImage(l.src));
+  if(l._maskCanvas instanceof HTMLCanvasElement)return l._maskCanvas;
+  const c=image?mk(image.naturalWidth,image.naturalHeight):mk(state.width,state.height);
+  const context=c.getContext('2d');
+  if(originalMask)context.drawImage(originalMask,0,0,c.width,c.height);
+  else if(imageLayer){context.fillStyle='#fff';context.fillRect(0,0,c.width,c.height)}
+  l._maskCanvas=c;
+  return c
+}
 async function startMaskPaint(l){
-  if(!isLayerVisible(l)){toast('请先显示该调整图层');return}
-  await ensureMaskCanvas(l);
-  if(!state.selectedLayers.has(l.id))return;
-  adjustmentPanelTabs.set(l,'mask');
-  state.maskLayerId=l.id;state.maskTool='paint';state.mode='mask-paint';state.view='result';state.compareOriginal=false;
+  if(!isLayerVisible(l)){toast('请先显示该图层');return}
+  const imageLayer=l.type==='image';
+  const newMask=imageLayer&&!hasImageMask(l);
+  if(newMask)captureHistory();
+  try{
+    if(imageLayer)await loadImage(l.src);
+    if(!state.selectedLayers.has(l.id))return;
+    await ensureMaskCanvas(l)
+  }catch(error){toast('无法读取图层蒙版');return}
+  if(!state.selectedLayers.has(l.id)){
+    if(newMask&&!l.mask)delete l._maskCanvas;
+    return
+  }
+  if(newMask&&!l.mask){
+    l._maskDirty=true;commitMask(l);addHistory('添加图层蒙版')
+  }
+  if(imageLayer){state.historyPreview=null;state.historyPreviewLayerId=null}
+  else adjustmentPanelTabs.set(l,'mask');
+  state.maskLayerId=l.id;state.maskTool=imageLayer?'erase':'paint';state.mode='mask-paint';state.view='result';state.compareOriginal=false;
   renderAll()
 }
 function commitMask(l){
@@ -1705,11 +1972,19 @@ function finishMaskStroke(l){
 }
 function clearLayerMask(l){l.mask=null;l._maskDirty=false;l._maskCanvas=state.mode==='mask-paint'&&state.maskLayerId===l.id?mk(state.width,state.height):null;l._maskVersion=(l._maskVersion||0)+1;renderMaskOverlay();renderLayerStack();markDirty()}
 async function invertLayerMask(l){const cv=await ensureMaskCanvas(l),ctx=cv.getContext('2d'),id=ctx.getImageData(0,0,cv.width,cv.height),d=id.data;for(let i=3;i<d.length;i+=4)d[i]=255-d[i];ctx.putImageData(id,0,0);l.mask=cv.toDataURL();l._maskDirty=false;l._maskVersion=(l._maskVersion||0)+1;renderMaskOverlay();renderLayerStack();markDirty()}
-function renderMaskOverlay(){const cv=$('#maskOverlay');if(!cv)return;const l=state.maskLayerId?flattenLayers().find(x=>x.id===state.maskLayerId):null;if(state.mode!=='mask-paint'||!l||!isLayerVisible(l)){cv.style.display='none';return}if(cv.width!==state.width||cv.height!==state.height){cv.width=state.width;cv.height=state.height}const x=cv.getContext('2d');x.clearRect(0,0,cv.width,cv.height);if(l._maskCanvas){x.globalAlpha=.4;x.drawImage(l._maskCanvas,0,0);x.globalAlpha=1}cv.style.display='block'}
+function renderMaskOverlay(){const cv=$('#maskOverlay');if(!cv)return;const l=state.maskLayerId?flattenLayers().find(x=>x.id===state.maskLayerId):null;if(state.mode!=='mask-paint'||!l||l.type==='image'||!isLayerVisible(l)){cv.style.display='none';return}if(cv.width!==state.width||cv.height!==state.height){cv.width=state.width;cv.height=state.height}const x=cv.getContext('2d');x.clearRect(0,0,cv.width,cv.height);if(l._maskCanvas){x.globalAlpha=.4;x.drawImage(l._maskCanvas,0,0);x.globalAlpha=1}cv.style.display='block'}
 function maskStroke(l,fx,fy,tx,ty){
   const rad=Math.max(1,state.maskBrush/2),erase=state.maskTool==='erase';
   const stroke=(ctx,overlay=false)=>{
     ctx.save();
+    if(l.type==='image'){
+      const image=_imgCache.get(l.src);
+      if(!image?.naturalWidth){ctx.restore();return}
+      const toMask=parentGroupMatrix(l).multiply(layerRasterTransform(l,image,state.width,state.height))
+        .scale(image.naturalWidth/l._maskCanvas.width,image.naturalHeight/l._maskCanvas.height).inverse();
+      if(!Number.isFinite(toMask.a)){ctx.restore();return}
+      ctx.setTransform(toMask)
+    }
     ctx.globalCompositeOperation=erase?'destination-out':'source-over';
     ctx.globalAlpha=overlay&&!erase ? .4 : 1;
     ctx.strokeStyle='#fff';ctx.fillStyle='#fff';ctx.lineWidth=rad*2;ctx.lineCap='round';ctx.lineJoin='round';
@@ -1722,16 +1997,31 @@ function maskStroke(l,fx,fy,tx,ty){
   l._maskDirty=true;markDirty();
   l._maskVersion=(l._maskVersion||0)+1;
   const cv=$('#maskOverlay');
-  if(cv&&cv.style.display!=='none')stroke(cv.getContext('2d'),true)
+  if(l.type==='image')scheduleStackRender();
+  else if(cv&&cv.style.display!=='none')stroke(cv.getContext('2d'),true)
 }
 function slider(label,value,key,min,max){return `<div class="slider-row"><label><span>${label}</span><span>${value}</span></label><input type="range" min="${min}" max="${max}" value="${value}" data-adj-prop="${key}"></div>`}
 function applyFilterPreset(l,i){const presets=[{}, {grayscale:true},{sepia:true,brightness:104,saturation:80},{hue:190,saturation:110},{hue:-18,saturation:115,brightness:105},{saturation:82,brightness:108,contrast:96},{sepia:true,contrast:88,brightness:106,saturation:75},{contrast:118,brightness:90,saturation:78,hue:15}];l.params={...l.params,...presets[i]};addHistory('应用滤镜');renderLayerStack();renderProperties();toast('滤镜已应用')}
 let historyUndo=[],historyCursor=0,pendingHistorySnapshot=null;
-function historySnapshot(){return JSON.parse(JSON.stringify({originalSrc:state.originalSrc,originalName:state.originalName,width:state.width,height:state.height,analyzed:state.analyzed,analysisLayerId:state.analysisLayerId,exploded:state.exploded,view:'result',elements:state.elements,layers:state.layers,zoom:state.zoom,references:state.references},(key,value)=>key==='_maskCanvas'||key==='_maskOut'?undefined:value))}
+function historySnapshot(){
+  return AIPhotoProjectStorage.copy({
+    ...state.projectFields,originalSrc:state.originalSrc,originalName:state.originalName,width:state.width,height:state.height,
+    analyzed:state.analyzed,analysisLayerId:state.analysisLayerId,exploded:state.exploded,view:'result',elements:state.elements,
+    layers:state.layers,zoom:state.zoom,references:state.references,batch:state.batch||undefined,
+    extensions:state.projectExtensions||{}
+  })
+}
+function projectModel(project){
+  const {
+    originalSrc,originalName,width,height,analyzed,analysisLayerId,exploded,view,elements,layers,zoom,references,
+    history,panX,panY,collapsedGroups,selectedLayerIds,compareOriginal,batch,extensions,...projectFields
+  }=project;
+  return {originalSrc,originalName,width,height,analyzed,analysisLayerId,exploded,view,elements,layers,zoom,references,projectFields}
+}
 function captureHistory(){if(!pendingHistorySnapshot)pendingHistorySnapshot=historySnapshot()}
 function addHistory(label){
   const before=pendingHistorySnapshot||historySnapshot(),after=historySnapshot(),time=Date.now();
-  if(JSON.stringify(before)===JSON.stringify(after)){pendingHistorySnapshot=null;return}
+  if(AIPhotoProjectStorage.equal(before,after)){pendingHistorySnapshot=null;return}
   historyUndo=historyUndo.slice(0,historyCursor);
   historyUndo.push({label,time,before,after});
   if(historyUndo.length>40)historyUndo.shift();
@@ -1741,7 +2031,9 @@ function addHistory(label){
   pendingHistorySnapshot=null;renderHistory();markDirty()
 }
 function restoreHistorySnapshot(snapshot){
-  Object.assign(state,JSON.parse(JSON.stringify(snapshot)));
+  const restored=AIPhotoProjectStorage.copy(snapshot);
+  const {projectFields,...model}=projectModel(restored);
+  Object.assign(state,model,{projectFields,projectExtensions:restored.extensions||{},batch:restored.batch||null});
   state.selectedElements=new Set();state.selectedLayers=new Set();state.historyPreview=null;state.historyPreviewLayerId=null;state.localSelection=null;state.mode=null;state.compareOriginal=false;
   pendingHistorySnapshot=null;renderAll();markDirty()
 }
@@ -1826,7 +2118,18 @@ function readFile(file){return new Promise((res,rej)=>{const r=new FileReader();
 const _imgCache=new Map();function loadImage(src){const hit=_imgCache.get(src);if(hit){if(hit.complete&&hit.naturalWidth)return Promise.resolve(hit);return new Promise((res,rej)=>{hit.addEventListener('load',()=>res(hit),{once:true});hit.addEventListener('error',()=>rej(new Error('image load failed')),{once:true})})}const i=new Image();_imgCache.set(src,i);return new Promise((res,rej)=>{i.onload=()=>res(i);i.onerror=()=>{_imgCache.delete(src);rej(new Error('image load failed'))};i.src=src})}
 function renderAll(){renderToolbar();renderStage();renderBoxes();renderLayers();renderProperties();renderHistory();renderMaskOverlay();updateApiStatus();$('#saveProjectTop').disabled=!hasProject();if(!hasProject())updateSaveStatus('','尚无项目');else if(state.dirty)updateSaveStatus('dirty','未保存')}
 function apiErrorMessage(status,data,fallback){const raw=data?.error?.message||data?.error||data?.message;const text=typeof raw==='string'?raw:raw?JSON.stringify(raw):'';if(status===401&&/api\.responses\.write|insufficient permissions|missing scopes/i.test(text))return 'OpenAI 鉴权失败：当前 API Key 缺少 api.responses.write 权限。请在 OpenAI 后台为受限 Key 添加该权限，或改用账号授权。';if(status===401)return 'OpenAI 鉴权失败：API Key 无效、已过期，或无权访问当前项目/模型。';if(status===403)return 'OpenAI 拒绝访问：当前账号或 API Key 没有使用该模型/项目的权限。';if(status===429)return 'OpenAI 请求过于频繁或额度不足，请稍后重试并检查账户额度。';return fallback+(text?'：'+text:'')}
-async function localServiceRequest(path,body={},signal){const base=localServiceBase(loadConfig());let resp;try{resp=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-AIPhoto-Client':'aiphoto-prototype-v1'},body:JSON.stringify(body),signal})}catch(e){if(signal?.aborted)throw signal.reason;if(location.protocol==='https:')throw new Error('浏览器已拦截在线页面对本机服务的访问。请打开本机工作台 http://127.0.0.1:8766/ 后再授权。');throw new Error('无法连接本机授权服务，请先启动 auth_service.py，或打开 http://127.0.0.1:8766/。')}const data=await resp.json().catch(()=>({}));if(!resp.ok)throw new Error(apiErrorMessage(resp.status,data,'本机服务返回 '+resp.status));return data}
+async function localServiceRequest(path,body={},signal){
+  const desktop=window.AIPhotoDesktop;
+  if(desktop){
+    if(path==='/api/analyze'||path==='/api/batch-analyze'){
+      return desktop.analyzeWithChatGpt(path==='/api/analyze'?'single':'batch',body,signal);
+    }
+    if(path==='/api/image-models'){
+      await desktop.ensureImageModelsBackend();
+      signal?.throwIfAborted();
+    }
+  }
+  const base=localServiceBase(loadConfig());let resp;try{resp=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-AIPhoto-Client':'aiphoto-prototype-v1'},body:JSON.stringify(body),signal})}catch(e){if(signal?.aborted)throw signal.reason;if(location.protocol==='https:')throw new Error('浏览器已拦截在线页面对本机服务的访问。请打开本机工作台 http://127.0.0.1:8766/ 后再授权。');throw new Error('无法连接本机授权服务，请先启动 auth_service.py，或打开 http://127.0.0.1:8766/。')}const data=await resp.json().catch(()=>({}));if(!resp.ok)throw new Error(apiErrorMessage(resp.status,data,'本机服务返回 '+resp.status));return data}
 const defaultAnalysisPrompt="Analyze the attached image at the granularity of useful photo-editing layers. Return JSON {elements:[{id,label,description,type,bbox:{x,y,width,height},occluded_by,occludes}]}. Use unique stable string IDs, concise Chinese labels and concrete Chinese visual descriptions, including position and distinguishing details. Use type 'subject', 'occluder', 'background' or 'other'. The bbox uses normalized coordinates, covers the largest plausible whole element and is clipped to the image. occluded_by and occludes identify reciprocal physical occlusion only. Nesting a head or face inside a person is not an occlusion. Prioritize each main whole person, their entire head including hair, entire face excluding hair, hairstyle, clothing, meaningful accessories and foreground objects that actually cover the subject. Keep a garment or accessory as a unit, including attached straps or chains. Do not list separate facial features, fragments or minor ornaments. Keep the environment, furnishings and other background details in one full-canvas element of type 'background'. Do not split background details except when explicitly requested. Put the background last.";
 
 const analysisResponseSchema={
@@ -1872,7 +2175,7 @@ async function requestElementAnalysis(src,instructions=''){
     return data
   }catch(error){
     clearModelCache(local?'gpt-codex':'gpt-api',url);
-    if(local)fetch(url.replace(/\/$/,'')+'/api/models?reset=1',{headers:{'X-AIPhoto-Client':'aiphoto-prototype-v1'}}).catch(()=>{});
+    if(local&&!window.AIPhotoDesktop)fetch(url.replace(/\/$/,'')+'/api/models?reset=1',{headers:{'X-AIPhoto-Client':'aiphoto-prototype-v1'}}).catch(()=>{});
     throw error
   }finally{
     if(local&&gptQuotaSource(config)===gptQuotaSource(loadConfig()))refreshGptQuota({force:true});
@@ -1959,9 +2262,12 @@ function layerOrientation(layer,image,width,height){
   return matrix.translateSelf(x,y).rotateSelf(layer.rotation||0)
     .scaleSelf(layer.flipX?-1:1,layer.flipY?-1:1).translateSelf(-x,-y)
 }
-function layerRasterTransform(layer,image,width,height){
+function layerRasterTransform(layer,image,width,height,fitImage=hasImageMask(layer)){
   const scaleX=Math.abs(layer.scaleX||1),scaleY=Math.abs(layer.scaleY||1);
-  const drawWidth=width*layer.scale*scaleX,drawHeight=height*layer.scale*scaleY;
+  const fit=Math.min(width/image.naturalWidth,height/image.naturalHeight);
+  const contain=fitImage&&!layerFillsCanvas(layer);
+  const drawWidth=(contain?fit*image.naturalWidth:width)*layer.scale*scaleX;
+  const drawHeight=(contain?fit*image.naturalHeight:height)*layer.scale*scaleY;
   const orientation=layerOrientation(layer,image,drawWidth,drawHeight);
   return new DOMMatrix().translate(width/2+layer.x,height/2+layer.y)
     .multiply(orientation)
@@ -2388,7 +2694,7 @@ async function imageResultToDataUrl(value){
   if(value.b64_json)return 'data:image/png;base64,'+value.b64_json;
   throw new Error('无法解析生图接口返回的图片')
 }
-async function postImageGeneration(config,payload,request,expectedCount=1){
+async function postImageGeneration(config,payload,request,expectedCount=1,{onTask,resumeTaskId}={}){
   if(/\/responses\/?$/i.test(config.imageUrl))throw new Error('当前生图地址是 /v1/responses 文本接口。请在 API 设置中配置 Banana 3 生图地址。');
   const asyncGrsai=isGrsaiGenerateUrl(config.imageUrl);
   let outputImageSize='1K',sourceWidth=null,sourceHeight=null;
@@ -2404,34 +2710,48 @@ async function postImageGeneration(config,payload,request,expectedCount=1){
   const headers={'Authorization':'Bearer '+config.imageKey};
   const send=async()=>{
     const body=asyncGrsai?{
-      model:payload.model,prompt:payload.prompt,images:payload.image,aspectRatio:'auto',imageSize:outputImageSize,replyType:'async'
+      model:payload.model,prompt:payload.prompt,images:payload.image,aspectRatio:payload.aspectRatio||'auto',imageSize:outputImageSize,replyType:'async'
     }:payload;
     const response=await fetch(config.imageUrl,{
       method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body),signal
     });
     return {response,data:await readGenerationResponse(response)}
   };
-  let {response,data}=await send();
-  if(response.status===400&&/model\s*not\s*found|model.*not.*exist|unknown model|unsupported model/i.test(generationFailureDetails(data))){
-    const isGrsai=/^https?:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com)\//i.test(config.imageUrl);
-    const list=isGrsai?grsaiImageModelList():await localServiceRequest('/api/image-models',{url:config.imageUrl,key:config.imageKey,force:true},signal);
-    const models=list.models||[];
-    const replacement=models.find(model=>model.id==='nano-banana-3')||
-      models.find(model=>model.id==='gemini-nano-banana-3')||models.find(model=>/banana[-_ ]?3/i.test(model.id));
-    if(replacement){
-      config.imageModel=replacement.id;payload={...payload,model:replacement.id};
-      request.model=replacement.id;renderGenerationStatus();
-      saveConfig(config);toast('已自动切换为可用生图模型：'+replacement.id);
-      ({response,data}=await send())
+  let data={},taskId=null;
+  if(resumeTaskId){
+    if(!asyncGrsai||new URL(config.imageUrl).origin!==resumeTaskId.origin){
+      throw new Error('请恢复该批次原来的生图服务地址，再继续上一笔任务')
+    }
+    taskId=resumeTaskId.id;
+    payload={...payload,model:resumeTaskId.model||payload.model};
+    request.id=taskId;request.model=payload.model;renderGenerationStatus()
+  }else{
+    let response;
+    ({response,data}=await send());
+    if(response.status===400&&/model\s*not\s*found|model.*not.*exist|unknown model|unsupported model/i.test(generationFailureDetails(data))){
+      const isGrsai=/^https?:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com)\//i.test(config.imageUrl);
+      const list=isGrsai?grsaiImageModelList():await localServiceRequest('/api/image-models',{url:config.imageUrl,key:config.imageKey,force:true},signal);
+      const models=list.models||[];
+      const replacement=models.find(model=>model.id==='nano-banana-3')||
+        models.find(model=>model.id==='gemini-nano-banana-3')||models.find(model=>/banana[-_ ]?3/i.test(model.id));
+      if(replacement){
+        config.imageModel=replacement.id;payload={...payload,model:replacement.id};
+        request.model=replacement.id;renderGenerationStatus();
+        saveConfig(config);toast('已自动切换为可用生图模型：'+replacement.id);
+        ({response,data}=await send())
+      }
+    }
+    if(!response.ok){
+      const details=generationFailureDetails(data);
+      throw new Error('生图接口返回 HTTP '+response.status+(details?'\n'+details:''))
+    }
+    if(generationFailed(data))throw new Error(generationFailureDetails(data)||'生图任务失败（'+(data.status||'未知状态')+'）');
+    taskId=data.id??data.taskId??data.task_id??data.data?.id??data.data?.taskId??data.data?.task_id;
+    if(taskId!=null){
+      request.id=String(taskId);renderGenerationStatus();
+      if(asyncGrsai&&onTask)await onTask({id:request.id,model:payload.model,origin:new URL(config.imageUrl).origin})
     }
   }
-  const taskId=data.id??data.taskId??data.task_id??data.data?.id??data.data?.taskId??data.data?.task_id;
-  if(taskId!=null){request.id=String(taskId);renderGenerationStatus()}
-  if(!response.ok){
-    const details=generationFailureDetails(data);
-    throw new Error('生图接口返回 HTTP '+response.status+(details?'\n'+details:''))
-  }
-  if(generationFailed(data))throw new Error(generationFailureDetails(data)||'生图任务失败（'+(data.status||'未知状态')+'）');
   const hasResults=result=>generationImageValues(result).length>=expectedCount||
     /^(succeeded|success|completed|done)$/i.test(result?.status);
   if(asyncGrsai&&taskId!=null&&!hasResults(data)){
@@ -2443,7 +2763,9 @@ async function postImageGeneration(config,payload,request,expectedCount=1){
       data=await readGenerationResponse(poll);
       if(!poll.ok||generationFailed(data)){
         const fallback=poll.ok?'生图任务失败（'+(data.status||'未知状态')+'）':'生图任务查询失败（HTTP '+poll.status+'）';
-        throw new Error(generationFailureDetails(data)||fallback)
+        throw Object.assign(new Error(generationFailureDetails(data)||fallback),{
+          terminalGeneration:generationFailed(data)||poll.status===404||poll.status===410
+        })
       }
       if(hasResults(data))break;
       if(i===89)throw new Error('等待生图结果超时')
@@ -2456,11 +2778,11 @@ async function generateImageWithTask(config,payload,task,target){
   const [result]=await generateImagesWithTask(config,payload,task,target);
   return result
 }
-async function generateImagesWithTask(config,payload,task,target,expectedCount=1){
+async function generateImagesWithTask(config,payload,task,target,expectedCount=1,options){
   const request={target,model:payload.model,prompt:payload.prompt,references:payload.image.slice(1)};
   task.requests.push(request);
   renderGenerationStatus();
-  const {data,info}=await postImageGeneration(config,payload,request,expectedCount);
+  const {data,info}=await postImageGeneration(config,payload,request,expectedCount,options);
   refreshCreditBalanceSoon();
   const values=generationImageValues(data);
   if(!values.length)throw new Error(generationFailureDetails(data)||'生图接口未返回图片');
@@ -2617,7 +2939,7 @@ function splitSourceIsCurrent(source){
 }
 async function prepareSplitSource(source){
   const layer=source.raster;
-  const unchanged=layer&&isSourceLayer(layer)&&!layer.x&&!layer.y&&layer.scale===1&&
+  const unchanged=layer&&isSourceLayer(layer)&&!hasImageMask(layer)&&!layer.x&&!layer.y&&layer.scale===1&&
     (layer.scaleX||1)===1&&(layer.scaleY||1)===1&&!layer.rotation&&!layer.flipX&&!layer.flipY;
   source.src=!layer||unchanged?source.originalSrc:(await layerCanvas(layer,null,{opacity:1,adjustments:false})).toDataURL('image/png');
   return source
@@ -2986,8 +3308,44 @@ function applyLayerVersion(layer,version){
   layer.src=version.src;
   if(version.generationInfo)layer.generationInfo=version.generationInfo;
   if(version.generationPrompt!==undefined)layer.generationPrompt=version.generationPrompt;
+  if(version.batchColor&&layer.batchRegion)Object.assign(layer.batchRegion,version.batchColor);
   if(version.naturalWidth&&version.naturalHeight){
     layer.naturalWidth=version.naturalWidth;layer.naturalHeight=version.naturalHeight
+  }
+}
+function editBatchColor(layer){
+  const original=layer.versions?.find(version=>version.batchBase);
+  const settings=layer.batchRegion;
+  if(!original||!settings)return;
+  const field=(name,label,min,max)=>`<label class="batch-field">${label}
+    <input id="batchColor_${name}" type="number" min="${min}" max="${max}" step="0.5" value="${Number(settings[name])||0}">
+  </label>`;
+  openModal(`<h2>调整本层调色</h2>
+    <div class="batch-file-grid">${field('lightness','明度 ΔL',-30,30)}
+      ${settings.method==='match-color'
+        ?`<label class="batch-field">服装目标色<input id="batchColor_target" type="color" value="${/^#[a-f\d]{6}$/i.test(settings.targetColor)?settings.targetColor:'#808080'}"></label>`
+        :field('a','红绿 Δa',-35,35)+field('b','黄蓝 Δb',-35,35)}
+    </div><div class="modal-actions"><button class="btn" data-close>取消</button>
+      <button type="button" class="btn primary" id="applyBatchColor">应用调色</button></div>`);
+  $('#applyBatchColor').onclick=async event=>{
+    const button=event.currentTarget, session=projectSession;
+    const read=(name,min,max)=>clamp(Number($('#batchColor_'+name)?.value)||0,min,max);
+    const batchColor={lightness:read('lightness',-30,30),a:read('a',-35,35),b:read('b',-35,35),
+      targetColor:$('#batchColor_target')?.value||''};
+    button.disabled=true;
+    try{
+      commitMask(layer);
+      const src=await AIPhotoBatchEdit.recolor(original.src,layer.mask,{...settings,...batchColor});
+      if(session!==projectSession||findLayerLocation(layer.id)?.layer!==layer||!button.isConnected)return;
+      captureHistory();
+      const info={method:settings.method,time:new Date().toISOString(),...batchColor};
+      const version={src,label:'重新调色',time:Date.now(),generationPrompt:layer.batchRegion.prompt,
+        generationInfo:info,batchColor,naturalWidth:original.naturalWidth,naturalHeight:original.naturalHeight};
+      applyLayerVersion(layer,version);layer.versions.push(version);
+      state.historyPreview=null;state.historyPreviewLayerId=null;
+      addHistory('重新调色');closeModal();renderAll()
+    }catch(error){toast('调色失败：'+error.message)}
+    finally{button.disabled=false}
   }
 }
 function rollbackLayer(layer,version){
@@ -3117,16 +3475,81 @@ function fillModelSelect(input,data){
   if(!input._modelBound){input._modelBound=true;input.addEventListener('change',()=>syncModelSelect(input))}
   syncModelSelect(input);
 }
-async function fetchCodexModels(force=false){const btn=$('#fetchModels');if(!btn)return;const keyMode=document.querySelector('[data-auth-mode="key"]')?.classList.contains('selected');const raw=keyMode?($('#cfgAnalysisUrl')?.value||'').trim():($('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766');const cacheKind=keyMode?'gpt-api':'gpt-codex';if(!force){const cached=readModelCache(cacheKind,raw);if(cached?.models?.length){fillModelSelect($('#cfgAnalysisModel'),cached);toast('已使用缓存模型列表');return}}btn.disabled=true;btn.textContent='获取中…';try{let url,headers={'X-AIPhoto-Client':'aiphoto-prototype-v1'};if(keyMode){const key=($('#cfgAnalysisKey')?.value||'').trim();if(!raw)throw new Error('请先填写 GPT 识别接口地址');if(!key)throw new Error('请先填写 GPT API Key');const endpoint=new URL(raw);endpoint.pathname=endpoint.pathname.replace(/\/(responses|chat\/completions)\/?$/i,'').replace(/\/$/,'')+'/models';endpoint.search='';url=endpoint.href;headers.Authorization='Bearer '+key}else{const base=raw.replace(/\/$/,'');url=base+'/api/models'+(force?'?force=1':'')}const resp=await fetch(url,{headers});const data=await resp.json().catch(()=>({}));if(!resp.ok)throw new Error(data.error?.message||data.error||'获取模型失败');const models=(data.data||data.models||[]).map(m=>({id:m.id||m.slug||m.model,name:m.display_name||m.name||m.id||m.slug||m.model})).filter(m=>m.id);if(!models.length)throw new Error('接口没有返回可用模型');const result={models,defaultModel:data.defaultModel||models[0].id};writeModelCache(cacheKind,raw,result);fillModelSelect($('#cfgAnalysisModel'),result);toast('已获取 '+models.length+' 个可用模型')}catch(e){clearModelCache(cacheKind,raw);if(!keyMode)fetch(raw.replace(/\/$/,'')+'/api/models?reset=1',{headers:{'X-AIPhoto-Client':'aiphoto-prototype-v1'}}).catch(()=>{});toast(e.message||'获取模型失败')}finally{if(btn.isConnected){btn.disabled=false;btn.textContent='获取模型'}}}
+async function fetchChatGptModels(){
+  const button=$('#fetchModels'), input=$('#cfgAnalysisModel');
+  if(!button||button.disabled)return;
+  button.disabled=true;
+  button.textContent='获取中…';
+  try{
+    const data=await window.AIPhotoDesktop.invoke('native_chatgpt_models');
+    if(!input.isConnected||!document.querySelector('[data-auth-mode="local"].selected'))return;
+    const models=(data.models||[]).map(model=>({id:model.slug,name:model.display_name||model.slug}));
+    if(!models.length)throw new Error('授权账号没有可用模型。');
+    fillModelSelect(input,{models,defaultModel:models[0].id});
+  }catch(error){
+    if(input.isConnected)toast(error?.message||String(error));
+  }finally{
+    button.disabled=false;
+    button.textContent='获取模型';
+  }
+}
+async function fetchCodexModels(force=false){if(window.AIPhotoDesktop&&document.querySelector('[data-auth-mode="local"].selected'))return fetchChatGptModels();const btn=$('#fetchModels');if(!btn)return;const keyMode=document.querySelector('[data-auth-mode="key"]')?.classList.contains('selected');const raw=keyMode?($('#cfgAnalysisUrl')?.value||'').trim():($('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766');const cacheKind=keyMode?'gpt-api':'gpt-codex';if(!force){const cached=readModelCache(cacheKind,raw);if(cached?.models?.length){fillModelSelect($('#cfgAnalysisModel'),cached);toast('已使用缓存模型列表');return}}btn.disabled=true;btn.textContent='获取中…';try{let url,headers={'X-AIPhoto-Client':'aiphoto-prototype-v1'};if(keyMode){const key=($('#cfgAnalysisKey')?.value||'').trim();if(!raw)throw new Error('请先填写 GPT 识别接口地址');if(!key)throw new Error('请先填写 GPT API Key');const endpoint=new URL(raw);endpoint.pathname=endpoint.pathname.replace(/\/(responses|chat\/completions)\/?$/i,'').replace(/\/$/,'')+'/models';endpoint.search='';url=endpoint.href;headers.Authorization='Bearer '+key}else{const base=raw.replace(/\/$/,'');url=base+'/api/models'+(force?'?force=1':'')}const resp=await fetch(url,{headers});const data=await resp.json().catch(()=>({}));if(!resp.ok)throw new Error(data.error?.message||data.error||'获取模型失败');const models=(data.data||data.models||[]).map(m=>({id:m.id||m.slug||m.model,name:m.display_name||m.name||m.id||m.slug||m.model})).filter(m=>m.id);if(!models.length)throw new Error('接口没有返回可用模型');const result={models,defaultModel:data.defaultModel||models[0].id};writeModelCache(cacheKind,raw,result);fillModelSelect($('#cfgAnalysisModel'),result);toast('已获取 '+models.length+' 个可用模型')}catch(e){clearModelCache(cacheKind,raw);if(!keyMode)fetch(raw.replace(/\/$/,'')+'/api/models?reset=1',{headers:{'X-AIPhoto-Client':'aiphoto-prototype-v1'}}).catch(()=>{});toast(e.message||'获取模型失败')}finally{if(btn.isConnected){btn.disabled=false;btn.textContent='获取模型'}}}
 const grsaiModelCosts={'nano-banana-3':1400,'nano-banana-2.1':1200,'nano-banana-2':1200,'nano-banana-2-cl':6000,'nano-banana-2-2k-cl':9000,'nano-banana-2-4k-cl':13000,'nano-banana-pro':1800,'nano-banana-pro-cl':10000,'nano-banana-pro-vip':10000,'nano-banana-pro-4k-vip':18000,'nano-banana-fast':440,'gpt-image-2.6':600,'gpt-image-2.6-flare':2600,'gpt-image-2.6-sunburst':2800,'gpt-image-2.5':600,'gpt-image-2.5-flare':2600,'gpt-image-2.5-sunburst':2800,'gpt-image-2':600,'gpt-image-2-vip':2600};
 function modelPriceText(model){if(!model)return '';if(Number.isFinite(Number(model.cost))&&Number(model.cost)>0)return Number(model.cost).toLocaleString('zh-CN')+' 积分/次';if(model.price)return String(model.price);return ''}
 function grsaiImageModelList(){const ids=['nano-banana-3','nano-banana-2.1','nano-banana-2','nano-banana-2-cl','nano-banana-2-2k-cl','nano-banana-2-4k-cl','nano-banana-pro','nano-banana-pro-vt','nano-banana-pro-cl','nano-banana-pro-vip','nano-banana-pro-4k-vip','nano-banana-fast','nano-banana','gpt-image-2.6','gpt-image-2.6-flare','gpt-image-2.6-sunburst','gpt-image-2.5','gpt-image-2.5-flare','gpt-image-2.5-sunburst','gpt-image-2','gpt-image-2-vip'];return {models:ids.map(id=>({id,name:id,cost:grsaiModelCosts[id]??null})),defaultModel:'nano-banana-3'}}
 async function fetchImageModels(force=false){const btn=$('#fetchImageModels');if(!btn)return;const raw=($('#cfgImageUrl')?.value||'').trim();if(!raw){toast('请先填写生图接口地址');return}if(/^https?:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com)\/v1\/api\/generate\/?$/i.test(raw)){const result=grsaiImageModelList();writeModelCache('image',raw,result);fillModelSelect($('#cfgImageModel'),result);toast('已载入 Grsai 生图模型清单');return}if(!force){const cached=readModelCache('image',raw);if(cached?.models?.length){fillModelSelect($('#cfgImageModel'),cached);toast('已使用缓存生图模型');return}}btn.disabled=true;btn.textContent='获取中…';try{const key=($('#cfgImageKey')?.value||'').trim();const data=await localServiceRequest('/api/image-models',{url:raw,key,force});const models=data.models||[];if(!models.length)throw new Error('生图接口没有返回可用模型');const result={models,defaultModel:data.defaultModel||models[0].id};writeModelCache('image',raw,result);fillModelSelect($('#cfgImageModel'),result);toast('已获取 '+models.length+' 个生图模型')}catch(e){clearModelCache('image',raw);toast(e.message||'获取生图模型失败')}finally{if(btn.isConnected){btn.disabled=false;btn.textContent='获取生图模型'}}}
-function openSettings(){const c=loadConfig();const local=c.analysisMode==='local';openModal(`<h2>设置</h2><div class="settings-section"><label class="settings-label">项目存储</label><div class="modal-row"><label>项目文件夹</label><div style="display:flex;gap:8px;flex:1;align-items:center"><span class="small" id="cfgFolderStatus" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(folderLabel(folderRoot))}</span><button class="btn" id="cfgProjectFolder" type="button">选择文件夹</button></div></div></div><div class="settings-divider"></div><div class="settings-section"><label class="settings-label">GPT 接入方式</label><div class="segmented"><button class="btn ${local?'selected':''}" data-auth-mode="local">账号授权</button><button class="btn ${!local?'selected':''}" data-auth-mode="key">API Key</button></div></div><div id="localAuthBox" style="display:${local?'block':'none'}"><div class="auth-status"><span class="status-dot" id="authDot" style="background:${c.authLoggedIn?'var(--green)':'var(--muted)'}"></span><span id="authStatus">${c.authLoggedIn?'Codex 已授权':'尚未授权'}</span></div><div class="modal-row"><label>本机授权服务</label><input id="cfgServiceUrl" value="${escapeHtml(c.serviceUrl||'http://127.0.0.1:8766')}"></div><div class="auth-actions"><button class="btn" id="browserAuth">浏览器授权</button><button class="btn" id="codexAuth">Codex 授权</button><button class="btn" id="reloginAuth">重新授权</button><button class="btn" id="refreshAuth">刷新状态</button></div><div class="small" id="authDetail">${escapeHtml(c.authDetail||'浏览器授权会打开 Codex 官方登录页；Codex 授权复用本机已登录状态。')}</div></div><div id="keyAuthBox" style="display:${local?'none':'block'}"><div class="modal-row"><label>GPT 识别接口地址</label><input id="cfgAnalysisUrl" value="${escapeHtml(c.analysisUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>GPT API Key</label><input id="cfgAnalysisKey" type="password" value="${escapeHtml(c.analysisKey||'')}"></div></div><div class="modal-row"><label>GPT 模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgAnalysisModel"><option value="">请获取模型</option></select><button class="btn" id="fetchModels" type="button">获取模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>生图接口地址</label><input id="cfgImageUrl" value="${escapeHtml(c.imageUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>生图 API Key</label><input id="cfgImageKey" type="password" value="${escapeHtml(c.imageKey||'')}"></div><div class="modal-row"><label>生图模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgImageModel"><option value="">请获取模型</option></select><button class="btn" id="fetchImageModels" type="button">获取生图模型</button></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="saveCfg">保存</button></div>`);$('#cfgProjectFolder').onclick=async()=>{await chooseProjectFolder();const status=$('#cfgFolderStatus');if(status)status.textContent=folderLabel(folderRoot)};$('#cfgAnalysisModel').dataset.preferred=c.analysisModel||'';$('#cfgImageModel').dataset.preferred=c.imageModel||'';$('#cfgAnalysisModel').onchange=e=>e.target.dataset.preferred=e.target.value;$('#cfgImageModel').onchange=e=>e.target.dataset.preferred=e.target.value;if(local)fetchCodexModels();$('#fetchModels').onclick=()=>fetchCodexModels(true);$('#fetchImageModels').onclick=fetchImageModels;if($('#cfgImageUrl').value.trim())fetchImageModels();let mode=local?'local':'key';const serviceUrl=()=>$('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766';const persistAuth=(loggedIn,detail)=>{const next=loadConfig();next.analysisMode=mode;next.serviceUrl=serviceUrl();next.authLoggedIn=loggedIn;next.authDetail=detail;saveConfig(next);$('#authDot').style.background=loggedIn?'var(--green)':'var(--muted)';$('#authStatus').textContent=loggedIn?'Codex 已授权':'尚未授权';$('#authDetail').textContent=detail};$$('[data-auth-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.authMode;$$('[data-auth-mode]').forEach(x=>x.classList.toggle('selected',x===b));$('#localAuthBox').style.display=mode==='local'?'block':'none';$('#keyAuthBox').style.display=mode==='local'?'none':'block';fetchCodexModels(true)});$('#browserAuth').onclick=async()=>{persistAuth(false,'正在检查浏览器授权…');try{const data=await localServiceRequest('/api/auth/browser');persistAuth(!!data.loggedIn,data.alreadyLoggedIn?data.message:data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#reloginAuth').onclick=async()=>{if(!confirm('重新授权会先备份当前 Codex 登录凭据，然后退出当前登录并打开浏览器授权。是否继续？'))return;persistAuth(false,'正在准备重新授权…');try{const data=await localServiceRequest('/api/auth/relogin',{confirm:true});persistAuth(false,data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#codexAuth').onclick=async()=>{persistAuth(false,'正在检查 Codex 登录状态…');try{const data=await localServiceRequest('/api/auth/codex');persistAuth(!!data.loggedIn,data.status||data.error||(data.loggedIn?'已复用 Codex 登录授权。':'Codex 尚未登录。'))}catch(e){persistAuth(false,e.message)}};$('#refreshAuth').onclick=()=>$('#codexAuth').click();$('#saveCfg').onclick=()=>{saveConfig({analysisMode:mode,serviceUrl:serviceUrl(),authLoggedIn:mode==='local'?!!loadConfig().authLoggedIn:false,authDetail:loadConfig().authDetail||'',analysisUrl:$('#cfgAnalysisUrl').value.trim(),analysisKey:$('#cfgAnalysisKey').value.trim(),analysisModel:$('#cfgAnalysisModel').value.trim(),imageUrl:$('#cfgImageUrl').value.trim(),imageKey:$('#cfgImageKey').value.trim(),imageModel:$('#cfgImageModel').value.trim()});closeModal();toast('API 配置已保存')}}
-function download(blob,name){if(window.AIPhotoDesktop?.saveBlob){window.AIPhotoDesktop.saveBlob(blob,name);return}const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+function bindDesktopChatGptSettings(){
+  const desktop=window.AIPhotoDesktop;
+  const login=$('#browserAuth'),refresh=$('#refreshAuth'),detail=$('#authDetail');
+  const dot=$('#authDot'),status=$('#authStatus');
+  let active=true,timer,pending=false,statusProbe=0;
+  modalCleanup=()=>{active=false;clearTimeout(timer)};
+  async function readStatus(){
+    clearTimeout(timer);
+    const probe=++statusProbe;
+    try{
+      const auth=await desktop.chatGptStatus();
+      if(!active||probe!==statusProbe)return;
+      renderGptQuota();
+      const finished=pending&&!auth.pending&&!auth.error&&auth.loggedIn;
+      pending=auth.pending===true;
+      login.disabled=pending;
+      login.textContent=auth.loggedIn?'重新授权':'浏览器授权';
+      status.textContent=auth.loggedIn?'ChatGPT 已授权':'尚未授权';
+      dot.style.background=auth.loggedIn?'var(--green)':'var(--muted)';
+      detail.textContent=auth.error||(pending?'请在默认浏览器中完成授权。':auth.email||(auth.loggedIn?'工作台已获得 ChatGPT 授权。':'在默认浏览器中登录 ChatGPT 并授权给工作台。'));
+      if(pending)timer=setTimeout(readStatus,1500);
+      if(finished&&document.querySelector('[data-auth-mode="local"].selected'))fetchChatGptModels();
+    }catch(error){
+      if(!active||probe!==statusProbe)return;
+      login.disabled=false;
+      detail.textContent=error?.message||String(error);
+    }
+  }
+  login.onclick=async()=>{
+    clearTimeout(timer);
+    statusProbe++;
+    login.disabled=true;
+    detail.textContent='正在打开默认浏览器…';
+    try{
+      await desktop.invoke('native_chatgpt_authorize');
+      pending=true;
+      if(active)await readStatus();
+    }catch(error){
+      if(!active)return;
+      login.disabled=false;
+      detail.textContent=error?.message||String(error);
+    }
+  };
+  refresh.onclick=readStatus;
+  readStatus();
+}
+function openSettings(){const c=loadConfig();const local=c.analysisMode==='local',desktop=window.AIPhotoDesktop;openModal(`<h2>设置</h2><div class="settings-section"><label class="settings-label">项目存储</label><div class="modal-row"><label>项目文件夹</label><div style="display:flex;gap:8px;flex:1;align-items:center"><span class="small" id="cfgFolderStatus" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(folderLabel(folderRoot))}</span><button class="btn" id="cfgProjectFolder" type="button">选择文件夹</button></div></div></div><div class="settings-divider"></div><div class="settings-section"><label class="settings-label">GPT 接入方式</label><div class="segmented"><button class="btn ${local?'selected':''}" data-auth-mode="local">账号授权</button><button class="btn ${!local?'selected':''}" data-auth-mode="key">API Key</button></div></div><div id="localAuthBox" style="display:${local?'block':'none'}"><div class="auth-status"><span class="status-dot" id="authDot" style="background:${c.authLoggedIn?'var(--green)':'var(--muted)'}"></span><span id="authStatus">${c.authLoggedIn?(desktop?'ChatGPT 已授权':'Codex 已授权'):'尚未授权'}</span></div><div class="modal-row" style="display:${desktop?'none':''}"><label>本机授权服务</label><input id="cfgServiceUrl" value="${escapeHtml(c.serviceUrl||'http://127.0.0.1:8766')}"></div><div class="auth-actions"><button class="btn" id="browserAuth">浏览器授权</button>${desktop?'':'<button class="btn" id="codexAuth">Codex 授权</button><button class="btn" id="reloginAuth">重新授权</button>'}<button class="btn" id="refreshAuth">刷新状态</button></div><div class="small" id="authDetail">${escapeHtml(c.authDetail||(desktop?'在默认浏览器中登录 ChatGPT 并授权给工作台。':'浏览器授权会打开 Codex 官方登录页；Codex 授权复用本机已登录状态。'))}</div></div><div id="keyAuthBox" style="display:${local?'none':'block'}"><div class="modal-row"><label>GPT 识别接口地址</label><input id="cfgAnalysisUrl" value="${escapeHtml(c.analysisUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>GPT API Key</label><input id="cfgAnalysisKey" type="password" value="${escapeHtml(c.analysisKey||'')}"></div></div><div class="modal-row"><label>GPT 模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgAnalysisModel"><option value="">请获取模型</option></select><button class="btn" id="fetchModels" type="button">获取模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>生图接口地址</label><input id="cfgImageUrl" value="${escapeHtml(c.imageUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>生图 API Key</label><input id="cfgImageKey" type="password" value="${escapeHtml(c.imageKey||'')}"></div><div class="modal-row"><label>生图模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgImageModel"><option value="">请获取模型</option></select><button class="btn" id="fetchImageModels" type="button">获取生图模型</button></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="saveCfg">保存</button></div>`);$('#cfgProjectFolder').onclick=async()=>{await chooseProjectFolder();const status=$('#cfgFolderStatus');if(status)status.textContent=folderLabel(folderRoot)};$('#cfgAnalysisModel').dataset.preferred=c.analysisModel||'';$('#cfgImageModel').dataset.preferred=c.imageModel||'';$('#cfgAnalysisModel').onchange=e=>e.target.dataset.preferred=e.target.value;$('#cfgImageModel').onchange=e=>e.target.dataset.preferred=e.target.value;if(local&&(!desktop||c.authLoggedIn))fetchCodexModels();$('#fetchModels').onclick=()=>fetchCodexModels(true);$('#fetchImageModels').onclick=fetchImageModels;if($('#cfgImageUrl').value.trim())fetchImageModels();let mode=local?'local':'key';const serviceUrl=()=>$('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766';const persistAuth=(loggedIn,detail)=>{const next=loadConfig();next.analysisMode=mode;next.serviceUrl=serviceUrl();next.authLoggedIn=loggedIn;next.authDetail=detail;saveConfig(next);$('#authDot').style.background=loggedIn?'var(--green)':'var(--muted)';$('#authStatus').textContent=loggedIn?'Codex 已授权':'尚未授权';$('#authDetail').textContent=detail};$$('[data-auth-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.authMode;$$('[data-auth-mode]').forEach(x=>x.classList.toggle('selected',x===b));$('#localAuthBox').style.display=mode==='local'?'block':'none';$('#keyAuthBox').style.display=mode==='local'?'none':'block';if(!desktop||mode==='key'||loadConfig().authLoggedIn)fetchCodexModels(true)});if(desktop)bindDesktopChatGptSettings();else{$('#browserAuth').onclick=async()=>{persistAuth(false,'正在检查浏览器授权…');try{const data=await localServiceRequest('/api/auth/browser');persistAuth(!!data.loggedIn,data.alreadyLoggedIn?data.message:data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#reloginAuth').onclick=async()=>{if(!confirm('重新授权会先备份当前 Codex 登录凭据，然后退出当前登录并打开浏览器授权。是否继续？'))return;persistAuth(false,'正在准备重新授权…');try{const data=await localServiceRequest('/api/auth/relogin',{confirm:true});persistAuth(false,data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#codexAuth').onclick=async()=>{persistAuth(false,'正在检查 Codex 登录状态…');try{const data=await localServiceRequest('/api/auth/codex');persistAuth(!!data.loggedIn,data.status||data.error||(data.loggedIn?'已复用 Codex 登录授权。':'Codex 尚未登录。'))}catch(e){persistAuth(false,e.message)}};$('#refreshAuth').onclick=()=>$('#codexAuth').click()}$('#saveCfg').onclick=()=>{saveConfig({...loadConfig(),analysisMode:mode,serviceUrl:serviceUrl(),authLoggedIn:mode==='local'?!!loadConfig().authLoggedIn:false,authDetail:loadConfig().authDetail||'',analysisUrl:$('#cfgAnalysisUrl').value.trim(),analysisKey:$('#cfgAnalysisKey').value.trim(),analysisModel:$('#cfgAnalysisModel').value.trim()||$('#cfgAnalysisModel').dataset.preferred||'',imageUrl:$('#cfgImageUrl').value.trim(),imageKey:$('#cfgImageKey').value.trim(),imageModel:$('#cfgImageModel').value.trim()||$('#cfgImageModel').dataset.preferred||''});closeModal();toast('API 配置已保存')}}
+function download(blob,name){if(window.AIPhotoDesktop?.saveBlob)return window.AIPhotoDesktop.saveBlob(blob,name);const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return true}
 // Preview caches stay outside saved project data and undo snapshots.
 const maskPreviewCache=new WeakMap();
 const layerPreviewBuffers=new WeakMap();
+const hiddenMaskPixels=new WeakMap();
 async function maskCanvasFor(a,w,h){
   if(!a||(!a.mask&&!a._maskCanvas))return null;
   const feather=Number(a.params?.feather||0),ver=a._maskVersion||0;
@@ -3162,7 +3585,39 @@ function previewBuffer(layer,slot,w,h){
   return canvas
 }
 function applyCurveCanvas(canvas,a){const lut=curveLut(a.params?.curvePoints).map(v=>Math.round(v*255)),ctx=canvas.getContext('2d'),pixels=ctx.getImageData(0,0,canvas.width,canvas.height);for(let i=0;i<pixels.data.length;i+=4){pixels.data[i]=lut[pixels.data[i]];pixels.data[i+1]=lut[pixels.data[i+1]];pixels.data[i+2]=lut[pixels.data[i+2]]}ctx.putImageData(pixels,0,0)}
-async function layerCanvas(layer,preview=null,{opacity=layerEffectiveOpacity(layer),adjustments=true,source=layer.src}={}){
+async function projectImageMask(layer,image,transform,canvas){
+  const base=await ensureMaskCanvas(layer);
+  const ctx=canvas.getContext('2d');
+  const width=image.naturalWidth,height=image.naturalHeight;
+  const feather=Number(layer.maskFeather)||0;
+  ctx.save();
+  ctx.scale(canvas.width/state.width,canvas.height/state.height);
+  ctx.transform(transform.a,transform.b,transform.c,transform.d,transform.e,transform.f);
+  if(feather<=0)ctx.drawImage(base,0,0,width,height);
+  else{
+    let cached=hiddenMaskPixels.get(layer);
+    if(cached?.base!==base){
+      cached={base,hidden:mk(base.width,base.height),version:-1};
+      hiddenMaskPixels.set(layer,cached)
+    }
+    if(cached.version!==layer._maskVersion){
+      const hx=cached.hidden.getContext('2d');
+      hx.globalCompositeOperation='source-over';
+      hx.fillRect(0,0,base.width,base.height);
+      hx.globalCompositeOperation='destination-out';
+      hx.drawImage(base,0,0);
+      cached.version=layer._maskVersion
+    }
+    // Blur the erased pixels so feathering does not fade untouched image edges.
+    ctx.fillRect(0,0,width,height);
+    ctx.globalCompositeOperation='destination-out';
+    ctx.filter='blur('+(feather*canvas.width/state.width)+'px)';
+    ctx.drawImage(cached.hidden,0,0,width,height)
+  }
+  ctx.restore();
+  return canvas
+}
+async function layerCanvas(layer,preview=null,{opacity=layerEffectiveOpacity(layer),adjustments=true,source=layer.src,imageMask=true}={}){
   const width=preview?.width||state.width,height=preview?.height||state.height;
   const buffer=slot=>preview?previewBuffer(layer,slot,width,height):mk(width,height);
   const c=buffer(0),ctx=c.getContext('2d'),pixelScale=width/state.width;
@@ -3176,32 +3631,53 @@ async function layerCanvas(layer,preview=null,{opacity=layerEffectiveOpacity(lay
   if(adjustments)ctx.filter=filterForLayer(layer,flat,pixelScale);
   ctx.drawImage(img,0,0);
   ctx.restore();
-  if(!adjustments)return c;
-  for(let i=idx-1;i>=0;i--){
-    const a=flat[i];
-    if(!adjustmentApplies(a,layer,flat)||isMaskAdjustment(a)||a.adjustment!=='curves')continue;
-    applyCurveCanvas(c,a)
+  if(adjustments){
+    for(let i=idx-1;i>=0;i--){
+      const a=flat[i];
+      if(!adjustmentApplies(a,layer,flat)||isMaskAdjustment(a)||a.adjustment!=='curves')continue;
+      applyCurveCanvas(c,a)
+    }
+    for(let i=idx-1;i>=0;i--){
+      const a=flat[i];
+      if(!adjustmentApplies(a,layer,flat)||!isMaskAdjustment(a))continue;
+      const mask=await maskCanvasFor(a,c.width,c.height);
+      if(!mask)continue;
+      const p=a.params||{},processed=buffer(1),px=processed.getContext('2d');
+      px.filter=adjustmentFilter(a,pixelScale)||'none';
+      px.drawImage(c,0,0);px.filter='none';
+      if(a.adjustment==='curves')applyCurveCanvas(processed,a);
+      const overlay=buffer(2),ox=overlay.getContext('2d');
+      ox.drawImage(a.adjustment==='mask'?c:processed,0,0);
+      ox.globalCompositeOperation='destination-in';
+      ox.drawImage(mask,0,0);ox.globalCompositeOperation='source-over';
+      ctx.save();
+      ctx.globalAlpha=(p.maskOpacity??1)*(a.adjustment==='mask'?1:(a.opacity??1));
+      ctx.drawImage(overlay,0,0);ctx.restore()
+    }
   }
-  for(let i=idx-1;i>=0;i--){
-    const a=flat[i];
-    if(!adjustmentApplies(a,layer,flat)||!isMaskAdjustment(a))continue;
-    const mask=await maskCanvasFor(a,c.width,c.height);
-    if(!mask)continue;
-    const p=a.params||{},processed=buffer(1),px=processed.getContext('2d');
-    px.filter=adjustmentFilter(a,pixelScale)||'none';
-    px.drawImage(c,0,0);px.filter='none';
-    if(a.adjustment==='curves')applyCurveCanvas(processed,a);
-    const overlay=buffer(2),ox=overlay.getContext('2d');
-    ox.drawImage(a.adjustment==='mask'?c:processed,0,0);
-    ox.globalCompositeOperation='destination-in';
-    ox.drawImage(mask,0,0);ox.globalCompositeOperation='source-over';
-    ctx.save();
-    ctx.globalAlpha=(p.maskOpacity??1)*(a.adjustment==='mask'?1:(a.opacity??1));
-    ctx.drawImage(overlay,0,0);ctx.restore()
+  if(imageMask&&hasImageMask(layer)){
+    const mask=await projectImageMask(layer,img,transform,buffer(3));
+    ctx.save();ctx.globalCompositeOperation='destination-in';
+    ctx.drawImage(mask,0,0);ctx.restore()
   }
   return c
 }
-async function exportComposite(){if(!state.originalSrc)return;const c=document.createElement('canvas');c.width=state.width;c.height=state.height;const ctx=c.getContext('2d');const flat=flattenLayers().filter(l=>l.type==='image'&&isLayerVisible(l));for(const l of flat.reverse()){const lc=await layerCanvas(l);ctx.drawImage(lc,0,0)}c.toBlob(b=>download(b,'合并结果.png'),'image/png');toast('已导出合并 PNG')}
+async function exportComposite(){
+  if(!state.originalSrc)return;
+  const session=projectSession,revision=state.revision,original=state.originalSrc;
+  try{
+    const canvas=mk(state.width,state.height),ctx=canvas.getContext('2d');
+    const layers=flattenLayers().filter(layer=>layer.type==='image'&&isLayerVisible(layer)).reverse();
+    for(const layer of layers)ctx.drawImage(await layerCanvas(layer),0,0);
+    const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    if(!png)throw new Error('无法编码 PNG');
+    const {blob,warnings}=await AIPhotoPngMetadata.inherit(png,original);
+    if(projectSession!==session||state.revision!==revision)throw new Error('项目已改变，请重新导出');
+    const saved=await download(blob,'合并结果.png');
+    if(saved&&warnings.length)toast('已导出 PNG · '+warnings.join('、'));
+    else if(saved&&!window.AIPhotoDesktop)toast('已导出合并 PNG')
+  }catch(error){toast('PNG 导出失败：'+error.message)}
+}
 async function exportSequence(){const imgs=flattenLayers().filter(l=>l.type==='image'&&isLayerVisible(l));if(!imgs.length)return;if(!window.JSZip){toast('图层导出组件未加载');return}const zip=new JSZip();for(let i=0;i<imgs.length;i++){const c=await layerCanvas(imgs[i]);const blob=await new Promise(r=>c.toBlob(r,'image/png'));zip.file(String(i+1).padStart(2,'0')+'_'+imgs[i].name+'.png',blob)}download(await zip.generateAsync({type:'blob'}),'图层序列.zip');toast('已导出图层序列')}
 function psdAssetExtension(bytes){
   const header=String.fromCharCode(...bytes.subarray(0,12));
@@ -3251,13 +3727,17 @@ function psdAdjustmentSettings(layer){
   }
   return settings
 }
-async function psdAdjustmentMask(layer,width,height){
-  if(!isMaskAdjustment(layer))return undefined;
+async function psdLayerMask(layer,width,height,image,transform){
+  const imageLayer=layer.type==='image';
+  if(imageLayer?!hasImageMask(layer):!isMaskAdjustment(layer))return undefined;
   const canvas=mk(width,height),ctx=canvas.getContext('2d',{willReadFrequently:true});
   try{
-    const painted=layer._maskCanvas instanceof HTMLCanvasElement?layer._maskCanvas:
-      layer.mask?await loadImage(layer.mask):null;
-    if(painted)ctx.drawImage(painted,0,0,width,height);
+    if(imageLayer)await projectImageMask(layer,image,transform,canvas);
+    else{
+      const painted=layer._maskCanvas instanceof HTMLCanvasElement?layer._maskCanvas:
+        layer.mask?await loadImage(layer.mask):null;
+      if(painted)ctx.drawImage(painted,0,0,width,height)
+    }
     const imageData=ctx.getImageData(0,0,width,height);
     const pixels=imageData.data;
     // The workbench stores painted areas in alpha. PSD stores them as grayscale.
@@ -3267,14 +3747,14 @@ async function psdAdjustmentMask(layer,width,height){
     }
     return {
       left:0,top:0,right:width,bottom:height,defaultColor:0,imageData,
-      userMaskFeather:Math.max(0,Number(layer.params?.feather)||0)
+      userMaskFeather:imageLayer?0:Math.max(0,Number(layer.params?.feather)||0)
     }
   }finally{canvas.width=0}
 }
 async function psdAdjustmentLayers(layer,width,height,clipping,hidden){
   if(layer.params?.blur)throw new Error('图层「'+layer.name+'」包含无法转换为原生调整图层的模糊效果');
   const settings=psdAdjustmentSettings(layer);
-  const mask=await psdAdjustmentMask(layer,width,height);
+  const mask=await psdLayerMask(layer,width,height);
   const opacity=clamp((layer.opacity??1)*(mask?(layer.params?.maskOpacity??1):1),0,1);
   return settings.map(({label,adjustment})=>({
     name:settings.length>1?layer.name+' · '+label:layer.name,
@@ -3327,14 +3807,15 @@ async function exportPsd(){
           const point=matrix.transformPoint(new DOMPoint(x,y));
           return [point.x,point.y]
         });
-        const canvas=await layerCanvas(layer,null,{opacity:1,adjustments:false});
+        const canvas=await layerCanvas(layer,null,{opacity:1,adjustments:false,imageMask:false});
+        const mask=await psdLayerMask(layer,width,height,image,matrix);
         const opacity=layerEffectiveOpacity(layer);
         if(!hidden&&!parentHidden){
-          const preview=compositeNeedsAdjustments?await layerCanvas(layer,null,{opacity:1}):canvas;
+          const preview=compositeNeedsAdjustments||mask?await layerCanvas(layer,null,{opacity:1}):canvas;
           ctx.globalAlpha=opacity;
           ctx.drawImage(preview,0,0)
         }
-        children.push({name:layer.name,canvas,opacity,hidden,...link,placedLayer:{
+        children.push({name:layer.name,canvas,mask,opacity,hidden,...link,placedLayer:{
           id,placed:crypto.randomUUID(),type:'raster',width:w,height:h,transform
         }})
       }else continue;
@@ -3379,120 +3860,43 @@ function localProjectImage(src){
 }
 async function projectImageFile(src){
   if(!localProjectImage(src))throw new Error('项目素材须为本地图片');
-  const blob=await (await fetch(src)).blob(),bytes=new Uint8Array(await blob.arrayBuffer());
-  const extension=psdAssetExtension(bytes)||Object.keys(PROJECT_IMAGE_MIMES).find(key=>PROJECT_IMAGE_MIMES[key]===blob.type);
-  if(!extension)throw new Error('无法保存图像格式：'+(blob.type||'未知'));
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-  return {blob,extension,hash,mime:PROJECT_IMAGE_MIMES[extension]}
+  const separator=src.indexOf(','),header=src.slice(5,separator),declared=header.split(';')[0].toLowerCase();
+  const data=src.slice(separator+1);
+  let bytes;
+  if(header.toLowerCase().split(';').includes('base64')){
+    if(Uint8Array.fromBase64)bytes=Uint8Array.fromBase64(data);
+    else{
+      bytes=new Uint8Array(Math.ceil(data.length*3/4));
+      let offset=0;
+      for(let start=0;start<data.length;start+=65536){
+        const decoded=atob(data.slice(start,start+65536));
+        for(let index=0;index<decoded.length;index++)bytes[offset++]=decoded.charCodeAt(index)
+      }
+      bytes=bytes.subarray(0,offset)
+    }
+  }else bytes=new Uint8Array(await (await fetch(src)).arrayBuffer());
+  const extension=psdAssetExtension(bytes)||Object.keys(PROJECT_IMAGE_MIMES).find(key=>PROJECT_IMAGE_MIMES[key]===declared);
+  if(!extension)throw new Error('无法保存图像格式：'+(declared||'未知'));
+  const mime=PROJECT_IMAGE_MIMES[extension];
+  const hash=globalThis.crypto?.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+    byte=>byte.toString(16).padStart(2,'0')).join(''):null;
+  return {blob:new Blob([bytes],{type:mime}),extension,hash,mime}
 }
-async function encodeDiskProject(snapshot,existing=new Map(),previousAssets={}){
-  const writes=new Map(),assets=Object.create(null),encoded=new Map(),paths=new Map();
-  const key=path=>path.toLowerCase();
-  const allocated=new Map();
-  async function store(src,folder,stem,separate=false,originalExtension=''){
-    if(!src)return src;
-    if(!separate&&paths.has(src))return paths.get(src);
-    if(!encoded.has(src))encoded.set(src,projectImageFile(src));
-    const {blob,extension,hash,mime}=await encoded.get(src);
-    const originalType=({jpeg:'jpg',jpe:'jpg',tiff:'tif'})[originalExtension.toLowerCase()]||originalExtension.toLowerCase();
-    const suffix=originalType===extension?originalExtension:extension;
-    const prefix=(folder?folder+'/':'')+projectFileStem(stem);
-    let path;
-    for(let index=1;!path;index++){
-      const candidate=prefix+(index>1?' ('+index+')':'')+'.'+suffix;
-      const current=allocated.get(key(candidate));
-      if(current){
-        if(assets[current].hash===hash)path=current;
-        continue
-      }
-      const old=existing.get(key(candidate));
-      if(old){
-        if(previousAssets[old]?.hash===hash)path=old
-      }else{
-        path=candidate;writes.set(path,blob)
-      }
-    }
-    allocated.set(key(path),path);
-    assets[path]={hash,mime};
-    if(!paths.has(src))paths.set(src,path);
-    return path
-  }
-  async function encodeState(project,named){
-    const originalSrc=await store(project.originalSrc,'','原图',named);
-    const references=[];
-    for(const [index,reference] of (project.references||[]).entries()){
-      const entry=typeof reference==='string'?{src:reference}:reference;
-      const name=entry.name||'参考图 '+(index+1);
-      const extension=name.match(/\.([a-z0-9]+)$/i)?.[1]||'';
-      references.push({...entry,src:await store(entry.src,REFERENCE_FOLDER,name.replace(/\.[^.]+$/,''),named,extension)})
-    }
-    async function encodeLayers(layers){
-      const encodedLayers=[];
-      for(const layer of layers){
-        const copy={...layer};
-        if(layer.src)copy.src=layer.src===project.originalSrc&&layer.sourceImage?originalSrc:
-          await store(layer.src,GENERATED_FOLDER,layer.name,named);
-        if(layer.mask)copy.mask=await store(layer.mask,GENERATED_FOLDER,layer.name+' · 蒙版',named);
-        if(layer.versions){
-          copy.versions=[];
-          for(const [index,version] of layer.versions.entries()){
-            const src=version.src===layer.src?copy.src:
-              await store(version.src,GENERATED_FOLDER,layer.name+' · 版本 '+String(index+1).padStart(2,'0'));
-            copy.versions.push({...version,src})
-          }
-        }
-        if(layer.children)copy.children=await encodeLayers(layer.children);
-        encodedLayers.push(copy)
-      }
-      return encodedLayers
-    }
-    return {...project,originalSrc,references,layers:await encodeLayers(project.layers)}
-  }
-  const project=await encodeState(snapshot.project,true),historyEntries=[];
-  for(const entry of snapshot.undo?.entries||[]){
-    historyEntries.push({...entry,before:await encodeState(entry.before,false),after:await encodeState(entry.after,false)})
-  }
-  return {writes,manifest:{...snapshot,version:2,storage:'files',assets,project,undo:{entries:historyEntries,cursor:snapshot.undo?.cursor||0}}}
+function encodeDiskProject(snapshot,existing=new Map(),previousAssets={}){
+  return AIPhotoProjectStorage.encode(snapshot,{
+    existing,previousAssets,isAsset:localProjectImage,describe:projectImageFile,stem:projectFileStem,
+    format:PROJECT_FORMAT,version:2,generated:GENERATED_FOLDER,references:REFERENCE_FOLDER
+  })
 }
 async function decodeDiskProject(manifest,readAsset){
-  if(manifest?.format!==PROJECT_FORMAT||manifest.version!==2||manifest.storage!=='files'||!manifest.assets){
-    throw new Error('不是有效的 AI 图层项目文件')
+  const snapshot=await AIPhotoProjectStorage.decode(manifest,readAsset,{
+    format:PROJECT_FORMAT,version:2,pathParts:projectPathParts,mimes:Object.values(PROJECT_IMAGE_MIMES),
+    generated:GENERATED_FOLDER,references:REFERENCE_FOLDER,toDataUrl:readFile
+  });
+  for(const project of [snapshot.project,...snapshot.undo.entries.flatMap(entry=>[entry.before,entry.after])]){
+    project.references=(project.references||[]).map(reference=>typeof reference==='string'?{src:reference}:reference)
   }
-  const decoded=new Map();
-  async function read(path){
-    if(!path)return path;
-    const parts=projectPathParts(path);
-    if(parts.length>2||parts.length===2&&![GENERATED_FOLDER,REFERENCE_FOLDER].includes(parts[0])||
-      !Object.hasOwn(manifest.assets,path)||!Object.values(PROJECT_IMAGE_MIMES).includes(manifest.assets[path]?.mime)){
-      throw new Error('项目素材路径无效：'+path)
-    }
-    if(!decoded.has(path)){
-      const mime=manifest.assets[path].mime;
-      decoded.set(path,Promise.resolve(readAsset(path)).then(blob=>readFile(new Blob([blob],{type:mime}))))
-    }
-    return decoded.get(path)
-  }
-  async function decodeState(project){
-    if(!project||!Array.isArray(project.layers))throw new Error('项目图层数据无效');
-    async function decodeLayers(layers){
-      return Promise.all(layers.map(async layer=>{
-        const copy={...layer};
-        if(layer.src)copy.src=await read(layer.src);
-        if(layer.mask)copy.mask=await read(layer.mask);
-        if(layer.versions)copy.versions=await Promise.all(layer.versions.map(async version=>({...version,src:await read(version.src)})));
-        if(layer.children)copy.children=await decodeLayers(layer.children);
-        return copy
-      }))
-    }
-    const originalSrc=await read(project.originalSrc),layers=await decodeLayers(project.layers);
-    const references=await Promise.all((project.references||[]).map(async reference=>({...reference,src:await read(reference.src)})));
-    return {...project,originalSrc,layers,references}
-  }
-  const project=await decodeState(manifest.project),historyEntries=[];
-  for(const entry of (manifest.undo?.entries||[]).slice(-40)){
-    historyEntries.push({...entry,before:await decodeState(entry.before),after:await decodeState(entry.after)})
-  }
-  return {...manifest,project,undo:{entries:historyEntries,cursor:manifest.undo?.cursor}}
+  return snapshot
 }
 async function projectFileHandle(directory,path,create=false){
   const parts=projectPathParts(path),name=parts.pop();
@@ -3500,9 +3904,15 @@ async function projectFileHandle(directory,path,create=false){
   return directory.getFileHandle(name,{create})
 }
 async function putProjectFile(directory,path,content){
-  const handle=await projectFileHandle(directory,path,true),writer=await handle.createWritable();
-  try{await writer.write(content);await writer.close()}
-  catch(error){await writer.abort().catch(()=>{});throw error}
+  let writer;
+  try{
+    const handle=await projectFileHandle(directory,path,true);
+    writer=await handle.createWritable();
+    await writer.write(content);await writer.close()
+  }catch(error){
+    if(writer)await writer.abort().catch(()=>{});
+    throw new Error('写入「'+path+'」失败：'+(error.message||String(error)),{cause:error})
+  }
 }
 async function createTimestampDirectory(root){
   const now=Date.now();
@@ -3534,14 +3944,18 @@ async function writeProjectFolder(snapshot,root,session){
   let directory=null;
   if(session.folder){
     const relative=await root.resolve(session.folder);
-    if(relative?.length===1)directory=session.folder
+    if(relative)directory=session.folder
   }
   const existing=new Map();
   let previousAssets={};
   if(directory){
     try{
       const handle=await directory.getFileHandle(PROJECT_FILE);
-      previousAssets=JSON.parse(await (await handle.getFile()).text()).assets||{}
+      const previous=await (await handle.getFile()).text();
+      if(previous.trim()){
+        try{previousAssets=JSON.parse(previous).assets||{}}
+        catch(error){throw new Error('原项目清单无法读取，请导出当前项目 ZIP 作为副本',{cause:error})}
+      }
     }catch(error){if(error.name!=='NotFoundError')throw error}
     for await(const entry of directory.values()){
       if(entry.kind==='file')existing.set(entry.name.toLowerCase(),entry.name)
@@ -3567,6 +3981,7 @@ async function writeProjectFolder(snapshot,root,session){
 const SAVE_DB_NAME='aiphoto-workbench',SAVE_STORE='drafts',SAVE_KEY='current-project';
 const FOLDER_KEY='project-folder',RECENT_KEY='recent-projects',AUTOSAVE_MS=5*60*1000;
 let saveChain=Promise.resolve(),pendingSaves=0,folderRoot=null,recentProjects=[];
+let closingSave=null,closingApproved=false;
 let projectSession={active:false,id:uid('project'),folder:null};
 function hasProject(){return !!state.originalSrc||projectSession.active}
 function projectSnapshot(){
@@ -3600,7 +4015,22 @@ async function projectStore(mode,operation){
     })
   }finally{db.close()}
 }
-function writeDraft(snapshot){return projectStore('readwrite',store=>store.put({...snapshot,id:SAVE_KEY}))}
+async function writeDraft(snapshot){
+  if(!snapshot.project)return projectStore('readwrite',store=>store.put({...snapshot,id:SAVE_KEY}));
+  const {manifest,writes}=await encodeDiskProject(snapshot);
+  const record={
+    id:SAVE_KEY,label:snapshot.project.originalName,savedAt:snapshot.savedAt,manifest,blobs:[...writes]
+  };
+  return projectStore('readwrite',store=>store.put(record))
+}
+function readDraft(record){
+  if(!record.manifest)return record;
+  const blobs=new Map(record.blobs);
+  return decodeDiskProject(record.manifest,path=>{
+    if(!blobs.has(path))throw new Error('浏览器草稿缺少素材：'+path);
+    return blobs.get(path)
+  })
+}
 function clearDraft(){return projectStore('readwrite',store=>store.delete(SAVE_KEY))}
 async function rememberProject(directory,snapshot){
   const entry={projectId:snapshot.projectId,...(window.AIPhotoDesktop?{path:directory.path}:{handle:directory}),directory:directory.name,label:snapshot.project.originalName||'未命名项目',savedAt:snapshot.savedAt};
@@ -3656,21 +4086,32 @@ function updateSaveStatus(kind,text){
 }
 function markDirty(){
   if(!hasProject())return;
+  closingApproved=false;
   state.revision=(state.revision||0)+1;state.dirty=true;updateSaveStatus('dirty','未保存')
 }
 function safeProjectName(name){return (String(name||'未命名项目').replace(/\.[^.]+$/,'').replace(/[\\/:*?"<>|]/g,'_').slice(0,80)||'未命名项目')}
 async function saveProject(manual=false){
   if(!hasProject()){if(manual)toast('请先新建项目或导入图片');return false}
   const session=projectSession;
-  let root;
-  try{root=await writableProjectRoot(manual)}
-  catch(error){if(manual)toast('无法访问本地项目路径：'+error.message);return false}
-  if(session!==projectSession||manual&&!root)return false;
-  const snapshot=projectSnapshot(),revision=state.revision||0;
-  if(manual)updateSaveStatus('saving');
+  let root,accessError;
+  try{
+    if(session.folder&&await folderPermission(session.folder,'readwrite',manual))root=session.folder;
+    else root=await writableProjectRoot(manual)
+  }
+  catch(error){accessError=error}
+  if(session!==projectSession)return false;
+  let snapshot;
+  try{snapshot=projectSnapshot()}
+  catch(error){
+    updateSaveStatus('error','无法整理项目数据');
+    if(manual)toast('保存失败：'+error.message);
+    return false
+  }
+  const revision=state.revision||0;
+  updateSaveStatus('saving');
   return queueSave(async()=>{
     if(session!==projectSession)return false;
-    let folder=null,diskError=null,draftSaved=false;
+    let folder=null,diskError=accessError,draftError,draftSaved=false;
     if(root){
       try{folder=await writeProjectFolder(snapshot,root,session)}
       catch(error){diskError=error}
@@ -3680,25 +4121,66 @@ async function saveProject(manual=false){
       if(session===projectSession)await writeDraft({folder:window.AIPhotoDesktop?folder.path:folder,savedAt:snapshot.savedAt,label:snapshot.project.originalName}).catch(()=>{})
     }else if(session===projectSession){
       try{await writeDraft(snapshot);draftSaved=true}
-      catch(error){diskError=diskError||error}
+      catch(error){draftError=error}
     }
     if(session!==projectSession)return !!folder;
-    if(!folder&&manual){
-      updateSaveStatus('error');
-      toast('本地保存失败：'+(diskError?.message||'请检查项目路径权限'));
-      return false
-    }
     if(folder||draftSaved){
       session.active=true;
+      if(draftSaved)session.lastDraftRevision=revision;
       if((state.revision||0)===revision){
         state.dirty=!folder;
         updateSaveStatus(folder?'saved':'dirty',folder?'已保存 · '+projectSavedTime(snapshot.savedAt):'已保存浏览器草稿')
       }else updateSaveStatus('dirty');
-      if(manual)toast('项目已保存到 '+folder.name);
+      if(manual){
+        if(folder)toast('项目已保存到 '+folder.name);
+        else if(diskError)showSaveRecovery(diskError,true);
+        else toast('已保存浏览器草稿。选择项目文件夹后可写入本地，也可导出项目 ZIP。')
+      }
       return true
     }
-    updateSaveStatus('error');return false
+    updateSaveStatus('error');
+    if(manual)showSaveRecovery(diskError||draftError,false);
+    return false
   })
+}
+function hasUnsavedProject(){
+  if(!hasProject())return false;
+  if(pendingSaves>0)return true;
+  return state.dirty&&projectSession.lastDraftRevision!==state.revision;
+}
+/** 切换工作区 / 关闭窗口前调用：等待在途保存并补一次保存，返回是否已写入项目目录或浏览器草稿。 */
+async function flushProjectSave(){
+  if(!hasProject())return true;
+  for(let attempt=0;attempt<3;attempt++){
+    if(pendingSaves>0)await saveChain;
+    if(!hasUnsavedProject())return true;
+    let saved=false;
+    try{saved=await saveProject(false)}catch(error){saved=false}
+    if(!saved)return false;
+  }
+  return !hasUnsavedProject();
+}
+function startClosingSave(){
+  if(closingSave)return closingSave;
+  closingSave=flushProjectSave().finally(()=>{
+    closingSave=null;
+    closingApproved=!hasUnsavedProject();
+  });
+  return closingSave;
+}
+/** 桌面壳拦截关闭窗口时调用：保存完成（或失败返回）后由 desktop-bridge 通知 Rust 关闭窗口。 */
+async function saveBeforeWindowClose(){
+  closingApproved=true;
+  return flushProjectSave();
+}
+globalThis.AIPhotoFlushSave=flushProjectSave;
+globalThis.AIPhotoSaveBeforeClose=saveBeforeWindowClose;
+function showSaveRecovery(error,draftSaved){
+  openModal('<h2>项目文件保存未完成</h2><p>'+escapeHtml(error?.message||'当前浏览器没有可写的项目文件夹。')
+    +'</p><p class="small">'+(draftSaved?'当前编辑已保存在浏览器草稿。':'当前编辑仍在工作台中。')
+    +'</p><div class="modal-actions"><button class="btn" data-close>关闭</button>'
+    +'<button class="btn primary" id="recoverAsZip">导出项目 ZIP</button></div>');
+  $('#recoverAsZip').onclick=()=>{closeModal();exportProjectZip()}
 }
 function projectSavedTime(date){return new Date(date).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}
 function validateProject(data){
@@ -3728,6 +4210,8 @@ function applyProject(p,savedAt,metadata={},directory=null){
     analysisLayerId:p.analysisLayerId||null,exploded:!!p.exploded,view:'result',elements:p.elements,layers:p.layers,
     history:Array.isArray(p.history)?p.history:[],zoom:Number.isFinite(p.zoom)?p.zoom:null,
     panX:Number.isFinite(p.panX)?p.panX:0,panY:Number.isFinite(p.panY)?p.panY:0,references:Array.isArray(p.references)?p.references:[],
+    batch:p.batch||null,
+    projectFields:projectModel(p).projectFields,projectExtensions:p.extensions||{},
     selectedElements:new Set(),selectedLayers:new Set(p.selectedLayerIds||[]),collapsedGroups:new Set(p.collapsedGroups||[]),
     historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskTool:'paint',mode:null,
     compareOriginal:!!p.compareOriginal,dirty:false,revision:0
@@ -3821,7 +4305,7 @@ function offerRestore(draft){
         const draftFolder=window.AIPhotoDesktop?window.AIPhotoDesktop.dirHandle(draft.folder):draft.folder;
         if(!await folderPermission(draftFolder,'read',true))throw new Error('请从最近项目里重新选择文件夹');
         await openProjectDirectory(draftFolder)
-      }else if(await loadProject(draft)){
+      }else if(await loadProject(await readDraft(draft))){
         state.dirty=true;updateSaveStatus('dirty','已恢复浏览器草稿');toast('项目已恢复')
       }
     }catch(error){toast('恢复失败：'+error.message)}
@@ -3912,19 +4396,16 @@ async function handleProjectZip(file){
 async function exportProjectZip(){
   if(!hasProject()){toast('请先新建或打开项目');return}
   try{
-    const Zip=projectZipLibrary(),session=projectSession;
-    if(!await saveProject(true)||session!==projectSession||!session.folder)return;
-    const directory=session.folder,zip=new Zip(),output=zip.folder(directory.name);
+    const Zip=projectZipLibrary(),snapshot=projectSnapshot();
+    const name=projectFileStem(snapshot.project.originalName.replace(/\.[^.]+$/,''))+'-'+projectTimestamp();
+    const zip=new Zip(),output=zip.folder(name);
     toast('正在打包项目…');
-    async function addFiles(input,output){
-      for await(const entry of input.values()){
-        if(entry.kind==='directory')await addFiles(entry,output.folder(entry.name));
-        else output.file(entry.name,await (await entry.getFile()).arrayBuffer())
-      }
-    }
-    await withProjectWriteLock(()=>addFiles(directory,output));
-    download(await zip.generateAsync({type:'blob'}),directory.name+'.zip');
-    toast('项目 ZIP 已下载')
+    const {writes,manifest}=await encodeDiskProject(snapshot);
+    output.folder(GENERATED_FOLDER);output.folder(REFERENCE_FOLDER);
+    for(const [path,blob] of writes)output.file(path,await blob.arrayBuffer());
+    output.file(PROJECT_FILE,JSON.stringify(manifest,null,2));
+    const saved=await download(await zip.generateAsync({type:'blob'}),name+'.zip');
+    if(saved&&!window.AIPhotoDesktop)toast('项目 ZIP 已下载')
   }catch(error){toast('导出项目 ZIP 失败：'+error.message)}
 }
 function bindSave(){
@@ -3939,10 +4420,21 @@ function bindSave(){
   });
   document.addEventListener('input',event=>{if(event.target.closest('#properties'))markDirty()});
   document.addEventListener('change',event=>{if(event.target.closest('#properties'))markDirty()});
-  const autosave=()=>{if(hasProject()&&state.dirty&&!pendingSaves)saveProject(false)};
+  const autosave=()=>{
+    if(hasUnsavedProject()&&!pendingSaves)saveProject(false)
+  };
   setInterval(()=>{if(document.visibilityState==='visible')autosave()},AUTOSAVE_MS);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')autosave()});
-  window.addEventListener('beforeunload',autosave);
+  // 桌面版由 Rust 壳拦截关闭请求并等待保存完成后再关窗（见 desktop-bridge.js）；
+  // 浏览器无法同步等待异步保存，只能先触发保存、用离开确认框给保存留出时间，保存完成后再次关闭即直接放行。
+  window.addEventListener('beforeunload',event=>{
+    if(!hasUnsavedProject()||closingApproved)return;
+    if(window.AIPhotoDesktop?.isDesktop){autosave();return}
+    startClosingSave();
+    event.preventDefault();
+    event.returnValue='';
+  });
+  window.addEventListener('pagehide',()=>{if(hasUnsavedProject())autosave()});
   const session=projectSession;
   if(!folderRoot&&window.AIPhotoDesktop?.defaultRootHandle)folderRoot=window.AIPhotoDesktop.defaultRootHandle();
   Promise.all([
@@ -3956,7 +4448,7 @@ function bindSave(){
     if(projectSession===session)offerRestore(draft)
   })
 }
-function bindUI(){$('#chooseImages').onclick=()=>$('#fileInput').click();$('#chooseFolder').onclick=()=>$('#folderInput').click();$('#fileInput').onchange=e=>handleFiles(e.target.files);$('#folderInput').onchange=e=>handleFiles(e.target.files);$('#newLayerBtn').onclick=()=>openModal(`<h2>新建图层</h2><div class="preset-grid"><button class="preset-btn" id="blankLayer">空白图层</button><button class="preset-btn" id="uploadLayer">上传图片</button></div><div class="modal-actions"><button class="btn" data-close>取消</button></div>`);$('#newGroupBtn').onclick=newGroup;$('#ungroupBtn').onclick=ungroupSelectedLayers;$('#deleteSelectedBtn').onclick=deleteSelectedLayers;$('#settingsBtn').onclick=openSettings;$('#exportMenu').onclick=openExportMenu;$$('[data-adjust]').forEach(b=>b.onclick=()=>addAdjustment(b.dataset.adjust));$('#zoomIn').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current+.1,.05,8);fitStage()};$('#zoomOut').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current-.1,.05,8);fitStage()};$('#fitBtn').onclick=()=>{state.zoom=null;resetStagePan();fitStage()};$('#actualSizeBtn').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#zoomLabel').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#checkerBtn').onclick=()=>{$('#stage').classList.toggle('result-mode');toast('已切换透明背景显示')};$('#modalBackdrop').onclick=e=>{if(e.target===$('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(state.mode==='manual-split'){stopManualSplit();return}state.selectedElements.clear();state.selectedLayers.clear();state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderBoxes();renderLayers();renderProperties()}else if((e.key==='Delete'||e.key==='Backspace')&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop').classList.contains('open')&&state.selectedLayers.size){e.preventDefault();[...state.selectedLayers].forEach(deleteLayer)}});let dragDepth=0;document.addEventListener('dragenter',e=>{e.preventDefault();dragDepth++;$('#dropOverlay').classList.add('show')});document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('dragleave',e=>{e.preventDefault();dragDepth--;if(dragDepth<=0)$('#dropOverlay').classList.remove('show')});document.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#dropOverlay').classList.remove('show');handleFiles(e.dataTransfer.files)});window.addEventListener('resize',fitStage);bindModalDynamic();bindCanvas()}
+function bindUI(){$('#chooseImages').onclick=()=>$('#fileInput').click();$('#chooseFolder').onclick=()=>$('#folderInput').click();$('#fileInput').onchange=e=>handleFiles(e.target.files);$('#folderInput').onchange=e=>handleFiles(e.target.files);$('#newLayerBtn').onclick=()=>openModal(`<h2>新建图层</h2><div class="preset-grid"><button class="preset-btn" id="blankLayer">空白图层</button><button class="preset-btn" id="uploadLayer">上传图片</button></div><div class="modal-actions"><button class="btn" data-close>取消</button></div>`);$('#newGroupBtn').onclick=newGroup;$('#ungroupBtn').onclick=ungroupSelectedLayers;$('#deleteSelectedBtn').onclick=deleteSelectedLayers;$('#settingsBtn').onclick=openSettings;$('#exportMenu').onclick=openExportMenu;$$('[data-adjust]').forEach(b=>b.onclick=()=>addAdjustment(b.dataset.adjust));$('#zoomIn').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current+.1,.05,8);fitStage()};$('#zoomOut').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current-.1,.05,8);fitStage()};$('#fitBtn').onclick=()=>{state.zoom=null;resetStagePan();fitStage()};$('#actualSizeBtn').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#zoomLabel').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#checkerBtn').onclick=()=>{$('#stage').classList.toggle('result-mode');toast('已切换透明背景显示')};$('#modalBackdrop').onclick=e=>{if(e.target===$('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(state.mode==='manual-split'){stopManualSplit();return}state.selectedElements.clear();state.selectedLayers.clear();state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderBoxes();renderLayers();renderProperties()}else if((e.key==='Delete'||e.key==='Backspace')&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop').classList.contains('open')&&$('#app').dataset.workspace!=='batch'&&state.selectedLayers.size){e.preventDefault();[...state.selectedLayers].forEach(deleteLayer)}});let dragDepth=0;const batchWorkspaceActive=()=>$('#app')?.dataset.workspace==='batch';document.addEventListener('dragenter',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth++;$('#dropOverlay').classList.add('show')});document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('dragleave',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth--;if(dragDepth<=0)$('#dropOverlay').classList.remove('show')});document.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#dropOverlay').classList.remove('show');if(batchWorkspaceActive())return;handleFiles(e.dataTransfer.files)});window.addEventListener('resize',()=>{if(batchWorkspaceActive())return;fitStage()});bindModalDynamic();bindCanvas()}
 function bindModalDynamic(){document.addEventListener('click',e=>{if(e.target.id==='blankLayer'){closeModal();newBlankLayer()}if(e.target.id==='uploadLayer'){closeModal();$('#layerImageInput').click()}if(e.target.id==='expMerge'){}if(e.target.id==='exportMenu'){openExportMenu()}});$('#layerImageInput').onchange=async e=>{await handleFiles(e.target.files);e.target.value=''};const observer=new MutationObserver(()=>{const b=$('#exportMenu');if(b&&!b._bound){b._bound=true;b.onclick=openExportMenu}});observer.observe($('#contextActions'),{childList:true})}
 function bindCanvas(){
   const stage=$('#stage');let drag=null;
@@ -4071,7 +4563,7 @@ function bindCanvas(){
     state._panPointer=null;state.lastPointer=null;renderBoxes()
   };
   document.addEventListener('keydown',e=>{
-    if((e.code!=='Space'&&e.key!==' ')||spaceKeyControl(e)||$('#modalBackdrop').classList.contains('open'))return;
+    if((e.code!=='Space'&&e.key!==' ')||spaceKeyControl(e)||$('#modalBackdrop').classList.contains('open')||$('#app').dataset.workspace==='batch')return;
     e.preventDefault();
     if(spacePan)return;
     spacePan=true;area.classList.add('space-pan');
@@ -4116,8 +4608,19 @@ function bindCanvas(){
 }
 (async function bootWorkbench(){
   if(window.AIPhotoDesktop?.bootstrap&&!(await window.AIPhotoDesktop.bootstrap()))return;
+  $('#editWorkspaceBtn').onclick=()=>{
+    try{window.AIPhotoBatchPanel?.close?.()}catch(_){}
+  };
+  $('#batchRetouchBtn').onclick=()=>{
+    const fail=error=>openModal('<h2>暂时无法打开批量修图</h2><p>'+escapeHtml(error?.message||String(error))
+      +'</p><div class="modal-actions"><button class="btn" data-close>关闭</button></div>');
+    try{
+      if(!window.AIPhotoBatchPanel?.open)throw new Error('批量修图脚本未加载。请先保存当前编辑，再重新启动本机工作台服务并刷新页面。');
+      Promise.resolve(AIPhotoBatchPanel.open()).catch(fail)
+    }catch(error){fail(error)}
+  };
   bindSave();bindUI();bindHistoryCapture();$('#addPresetBtn').onclick=()=>openPresetEditor();renderSide();renderAll();
-  $('#apiStatus').onclick=()=>refreshGptQuota({force:true});
+  $('#apiStatus').onclick=()=>window.AIPhotoDesktop?window.open('https://chatgpt.com/settings/usage'):refreshGptQuota({force:true});
   refreshGptQuota();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshGptQuota()});
   setInterval(()=>{if(document.visibilityState==='visible')refreshGptQuota({force:true})},GPT_QUOTA_REFRESH_MS);

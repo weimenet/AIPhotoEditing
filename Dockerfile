@@ -4,8 +4,8 @@
 #            + 本机授权与模型代理 auth_service.py（仅用 Python 标准库）。
 # 访问方式与本地网页版一致：浏览器打开 http://localhost:8766/ ，配置保存在该浏览器的 localStorage。
 #
-# 构建:   docker build -t aiphotoediting:0.1.0 .
-# 运行:   docker run --rm -p 127.0.0.1:8766:8766 aiphotoediting:0.1.0
+# 构建:   docker build -t aiphotoediting:local .
+# 运行:   docker run --rm -p 127.0.0.1:8766:8766 aiphotoediting:local
 # 仓库 CI 会构建并推送到 GHCR: ghcr.io/weimenet/aiphotoediting:latest
 
 # ── 前端准备：复用 desktop/prepare.js，把原型整理成 app/（CDN → 本地 vendor）

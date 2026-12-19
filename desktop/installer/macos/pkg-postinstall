@@ -24,11 +24,9 @@ fi
 
 RUNTIME_BASE="$USER_HOME/Library/Application Support/com.aiphoto.workbench"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-/bin/sh "$SCRIPT_DIR/install-dependencies.sh" "$RUNTIME_BASE"
+# Run the downloader as the console user so it owns the downloaded files.
+# The installer reads the script from its private staging directory.
+/usr/bin/sudo -H -u "$CONSOLE_USER" /bin/sh -s -- "$RUNTIME_BASE" < "$SCRIPT_DIR/install-dependencies.sh"
 STATUS=$?
-if [ -d "$RUNTIME_BASE" ]; then
-  /usr/sbin/chown -R "$CONSOLE_USER" "$RUNTIME_BASE" 2>/dev/null || true
-  /bin/chmod -R a+rX "$RUNTIME_BASE" 2>/dev/null || true
-fi
 echo "[aiphoto-pkg] dependency installer finished with status $STATUS (failures are shown in the first-run wizard)"
 exit 0

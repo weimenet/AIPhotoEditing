@@ -7,6 +7,8 @@
 //! - 配置（含 AI 接口设置）存放在当前用户的应用配置目录 `desktop-config.json`。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chatgpt;
+
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
@@ -17,11 +19,17 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// `--setup` 启动参数：忽略「已完成向导」标记，强制进入安装向导。
 static FORCE_SETUP: AtomicBool = AtomicBool::new(false);
+/// 关闭窗口前先让页面保存：等待前端回应期间拦截重复的关闭请求。
+static CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
+/// 前端已保存完成（或等待超时），允许窗口真正关闭。
+static CLOSE_ALLOWED: AtomicBool = AtomicBool::new(false);
 const BACKEND_PORT: u16 = 8766;
+/// 等待前端保存的最长时间；超时后放行关闭，避免页面无响应时窗口关不掉。
+const CLOSE_SAVE_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct RuntimeState {
     backend: Mutex<Option<Child>>,
@@ -170,15 +178,15 @@ fn codex_exe_name() -> &'static str {
 
 fn resolve_codex(app: &AppHandle) -> Option<PathBuf> {
     // app_data_dir/runtime/codex/codex.exe 也在 resource_roots 的候选里（应用内重试下载位置）。
+    if let Some(found) = find_resource(app, &format!("runtime/codex/{}", codex_exe_name())) {
+        if found.is_file() {
+            return Some(found);
+        }
+    }
     if let Ok(explicit) = std::env::var("CODEX_PATH") {
         let candidate = PathBuf::from(explicit.trim());
         if candidate.is_file() {
             return Some(candidate);
-        }
-    }
-    if let Some(found) = find_resource(app, &format!("runtime/codex/{}", codex_exe_name())) {
-        if found.is_file() {
-            return Some(found);
         }
     }
     // 已安装的 Codex 桌面版 / CLI（与 auth_service.find_codex 的 Windows 搜索路径一致）
@@ -456,8 +464,14 @@ fn command_version(program: &Path, args: &[&str]) -> Option<String> {
 }
 
 #[tauri::command]
-fn native_check_dependencies(app: AppHandle) -> Value {
-    let python = resolve_python(&app);
+async fn native_check_dependencies(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || check_dependencies(&app))
+        .await
+        .map_err(|_| "运行环境检测未完成。".into())
+}
+
+fn check_dependencies(app: &AppHandle) -> Value {
+    let python = resolve_python(app);
     let python_version = python.as_ref().and_then(|p| {
         command_version(p, &["--version"]).or_else(|| {
             if p.file_name().map(|n| n == "py").unwrap_or(false) {
@@ -467,18 +481,18 @@ fn native_check_dependencies(app: AppHandle) -> Value {
             }
         })
     });
-    let codex = resolve_codex(&app);
+    let codex = resolve_codex(app);
     let codex_version = codex.as_ref().and_then(|p| command_version(p, &["--version"]));
-    let backend = resolve_backend_script(&app);
+    let backend = resolve_backend_script(app);
     let python_ok = python.is_some() && python_version.is_some();
-    let codex_ok = codex.is_some();
+    let codex_ok = codex_version.is_some();
     let python_path = python.as_ref().map(|p| p.to_string_lossy().to_string());
     let codex_path = codex.as_ref().map(|p| p.to_string_lossy().to_string());
     let items = json!([
         {
             "id": "python",
             "label": "Python 运行时",
-            "detail": "用于启动本机授权与模型代理服务（账号授权、GPT 识别）。",
+            "detail": "用于 GPT 图像分析和生图模型列表代理。",
             "ok": python_ok,
             "version": python_version,
             "path": python_path,
@@ -489,7 +503,11 @@ fn native_check_dependencies(app: AppHandle) -> Value {
         {
             "id": "codex",
             "label": "Codex CLI",
-            "detail": "用于 ChatGPT 账号授权和账号额度查询；不授权时可用 API Key 识别。",
+            "detail": if codex.is_some() && !codex_ok {
+                "已找到 Codex，但 Windows 或 macOS 无法启动它。浏览器授权仍可使用。"
+            } else {
+                "用于 GPT 识图和分析。精简版可按需下载。"
+            },
             "ok": codex_ok,
             "version": codex_version,
             "path": codex_path,
@@ -499,7 +517,7 @@ fn native_check_dependencies(app: AppHandle) -> Value {
         },
         {
             "id": "backend",
-            "label": "本机授权服务脚本",
+            "label": "本机分析服务脚本",
             "detail": "随应用一起安装的 auth_service.py。",
             "ok": backend.is_some(),
             "required": true,
@@ -624,7 +642,13 @@ fn native_ensure_backend(app: AppHandle, state: State<'_, RuntimeState>) -> Valu
 /// 在应用内重试「安装时联网下载失败」的运行时（Python / Codex CLI）。
 /// 下载到当前用户的应用数据目录 `runtime/…`，不需要管理员权限，也不改动安装目录。
 #[tauri::command]
-fn native_install_dependencies(app: AppHandle) -> Value {
+async fn native_install_dependencies(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || install_dependencies(&app))
+        .await
+        .map_err(|_| "依赖下载任务未完成。".into())
+}
+
+fn install_dependencies(app: &AppHandle) -> Value {
     let install_dir = app
         .path()
         .app_data_dir()
@@ -637,7 +661,7 @@ fn native_install_dependencies(app: AppHandle) -> Value {
     } else {
         "installer/install-dependencies.sh"
     };
-    let script = match find_resource(&app, script_rel) {
+    let script = match find_resource(app, script_rel) {
         Some(path) => path,
         None => return json!({ "ok": false, "error": "未找到依赖安装脚本。" }),
     };
@@ -676,9 +700,29 @@ fn native_install_dependencies(app: AppHandle) -> Value {
     }
 }
 
+/// 前端完成保存（或确认没有未保存改动）后调用：放行并关闭主窗口。
+#[tauri::command]
+fn native_close_ready(app: AppHandle) {
+    CLOSE_PENDING.store(false, Ordering::SeqCst);
+    CLOSE_ALLOWED.store(true, Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.close();
+    }
+}
+
 // ───────────────────────────── 入口 ─────────────────────────────
 
 fn main() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetErrorMode() -> u32;
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        // Child processes inherit the mode. Report loader failures in the workbench.
+        unsafe { SetErrorMode(GetErrorMode() | 0x0001 | 0x0002) };
+    }
     FORCE_SETUP.store(
         std::env::args().any(|arg| arg == "--setup" || arg == "--first-run"),
         Ordering::Relaxed,
@@ -700,8 +744,14 @@ fn main() {
             native_check_dependencies,
             native_ensure_backend,
             native_install_dependencies,
+            chatgpt::native_chatgpt_authorize,
+            chatgpt::native_chatgpt_status,
+            chatgpt::native_chatgpt_models,
+            chatgpt::native_chatgpt_analyze,
+            native_close_ready,
         ])
         .setup(|app| {
+            app.manage(chatgpt::Authorization::default());
             let config = read_config(&app.handle().clone());
             app.manage(RuntimeState {
                 backend: Mutex::new(None),
@@ -712,6 +762,35 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building AI Photo Editing desktop shell")
         .run(|app_handle, event| {
+            // 关闭窗口时先拦下关闭，通知页面保存项目；页面保存完成后调 native_close_ready 再真正关闭。
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &event
+            {
+                if !CLOSE_ALLOWED.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    if !CLOSE_PENDING.swap(true, Ordering::SeqCst) {
+                        if let Some(window) = app_handle.get_webview_window(label) {
+                            let _ = window.emit("aiphoto-save-before-close", ());
+                            let handle = app_handle.clone();
+                            let window_label = label.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(CLOSE_SAVE_TIMEOUT);
+                                if CLOSE_PENDING.swap(false, Ordering::SeqCst) {
+                                    CLOSE_ALLOWED.store(true, Ordering::SeqCst);
+                                    if let Some(window) = handle.get_webview_window(&window_label) {
+                                        let _ = window.close();
+                                    }
+                                }
+                            });
+                        } else {
+                            CLOSE_PENDING.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
+            }
             if let tauri::RunEvent::Exit = event {
                 let state = app_handle.state::<RuntimeState>();
                 // 末尾分号让 MutexGuard 临时量在 state 之前析构（否则 E0597）。

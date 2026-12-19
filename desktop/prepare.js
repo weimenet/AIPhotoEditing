@@ -48,7 +48,8 @@ function main() {
   fs.rmSync(APP, { recursive: true, force: true });
   fs.mkdirSync(path.join(APP, 'vendor'), { recursive: true });
 
-  let html = read(path.join(PROTOTYPE, 'index.html'));
+  const sourceHtml = read(path.join(PROTOTYPE, 'index.html'));
+  let html = sourceHtml;
 
   // 1.1 把两个 CDN 脚本改成本地 vendor 文件（离线导出 ZIP / PSD 可用）
   html = replaceOnce(
@@ -76,7 +77,10 @@ function main() {
     fail('prototype-v1/index.html has not been patched for the desktop bridge (bootWorkbench missing).');
   }
   fs.writeFileSync(path.join(APP, 'index.html'), html, 'utf8');
-  copyFile(path.join(PROTOTYPE, 'tools.js'), path.join(APP, 'tools.js'));
+  const localScripts = [...sourceHtml.matchAll(/<script\s+src=["']([A-Za-z0-9][A-Za-z0-9._-]*\.js)["']/g)].map(match => match[1]);
+  for (const name of new Set(localScripts)) {
+    copyFile(path.join(PROTOTYPE, name), path.join(APP, name));
+  }
 
   // 1.3 vendor 库（由 scripts/fetch-deps.py --vendor 下载并按 sha256 校验）
   const manifest = JSON.parse(read(path.join(DESKTOP, 'config', 'dependencies.json')));

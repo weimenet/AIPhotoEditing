@@ -133,7 +133,7 @@
     } catch (error) {
       setLine($('#depsMessage'), '下载失败：' + errText(error), 'error');
     }
-    await prepareBackend();
+    await refreshGptStatus();
     renderDeps();
   }
 
@@ -157,51 +157,25 @@
     });
   }
 
-  async function prepareBackend() {
-    try {
-      backend = await invoke('native_ensure_backend');
-    } catch (error) {
-      backend = { ok: false, error: errText(error) };
-    }
-    if (backend && backend.ok) {
-      await refreshGptStatus();
-      startPolling();
-    } else {
-      $('#gptDot').className = 'dot';
-      $('#gptAuthStatus').textContent = '本机授权服务不可用';
-      $('#gptAuthDetail').textContent = (backend && backend.error) || '缺少 Python 运行时。请回到上一步重新检测或手动安装。';
-    }
-  }
-
   async function refreshGptStatus() {
-    if (!backend || !backend.ok) {
-      try { backend = await invoke('native_ensure_backend'); } catch (error) { backend = { ok: false, error: errText(error) }; }
-      if (!backend.ok) {
-        $('#gptDot').className = 'dot';
-        $('#gptAuthStatus').textContent = '本机授权服务不可用';
-        $('#gptAuthDetail').textContent = backend.error || '缺少 Python 运行时。';
-        return;
-      }
-    }
     const dot = $('#gptDot');
     try {
-      const data = await backendRequest('/api/status');
-      if (data.loggedIn) {
-        draft.authLoggedIn = true;
-        draft.authDetail = data.status || 'Codex 已登录';
-        dot.className = 'dot ok';
-        $('#gptAuthStatus').textContent = '已连接（ChatGPT 账号）';
-        $('#gptAuthDetail').textContent = data.version ? ('Codex ' + data.version) : (data.status || '已授权');
-        if (polling) { clearInterval(polling); polling = null; }
-      } else {
-        draft.authLoggedIn = false;
-        dot.className = 'dot';
-        $('#gptAuthStatus').textContent = '尚未授权';
-        $('#gptAuthDetail').textContent = data.error || data.status || '点击「用浏览器授权」打开系统默认浏览器完成登录。';
-      }
+      const data = await invoke('native_chatgpt_status');
+      draft.authLoggedIn = data.loggedIn === true;
+      draft.authDetail = data.email || '';
+      dot.className = draft.authLoggedIn ? 'dot ok' : 'dot';
+      $('#gptAuthStatus').textContent = draft.authLoggedIn ? '已连接（ChatGPT 账号）' : '尚未授权';
+      $('#gptAuthDetail').textContent = draft.authDetail || '点击「用浏览器授权」打开系统默认浏览器。';
+      if (data.pending) startPolling();
+      else if (polling) {
+        clearInterval(polling);
+        polling = null;
+        setLine($('#gptMessage'), data.error || (data.loggedIn ? '已完成浏览器授权。' : ''), data.error ? 'error' : 'ok');
+      } else if (data.error) setLine($('#gptMessage'), data.error, 'error');
     } catch (error) {
       dot.className = 'dot';
-      $('#gptAuthStatus').textContent = '无法连接本机授权服务';
+      draft.authLoggedIn = false;
+      $('#gptAuthStatus').textContent = '无法读取工作台授权状态';
       $('#gptAuthDetail').textContent = errText(error);
     }
   }
@@ -209,7 +183,7 @@
   function startPolling() {
     if (polling) return;
     polling = setInterval(() => {
-      if (draft.authLoggedIn || current !== 'gpt') return;
+      if (draft.gptMode !== 'local') return;
       refreshGptStatus();
     }, 2500);
   }
@@ -219,16 +193,9 @@
     button.disabled = true;
     setLine($('#gptMessage'), '正在准备浏览器授权…');
     try {
-      if (!backend || !backend.ok) backend = await invoke('native_ensure_backend');
-      if (!backend.ok) throw new Error(backend.error || '本机授权服务不可用，请先准备 Python 运行时。');
-      const data = await backendPost('/api/auth/browser', {});
-      if (data.loggedIn) {
-        await refreshGptStatus();
-      } else {
-        setLine($('#gptMessage'), data.message || '已打开系统浏览器，请在浏览器中完成登录。');
-        startPolling();
-        setTimeout(() => { setLine($('#gptMessage'), '请完成浏览器中的登录；本页会自动刷新授权状态。'); }, 200);
-      }
+      await invoke('native_chatgpt_authorize');
+      setLine($('#gptMessage'), '请在默认浏览器中登录并授权，完成后这里会自动更新。');
+      startPolling();
     } catch (error) {
       setLine($('#gptMessage'), errText(error), 'error');
     } finally {
@@ -278,7 +245,7 @@
     setLine($('#imageTestResult'), '正在检测接口…');
     try {
       if (!backend || !backend.ok) backend = await invoke('native_ensure_backend');
-      if (!backend.ok) throw new Error(backend.error || '本机授权服务不可用（缺少 Python 运行时）');
+      if (!backend.ok) throw new Error(backend.error || '本机模型列表服务不可用（缺少 Python 运行时）');
       const data = await backendPost('/api/image-models', { url, key, force: true });
       const models = data.models || [];
       if (!models.length) throw new Error('接口没有返回可用模型');
@@ -347,7 +314,7 @@
     const gptOk = config.analysisMode === 'local' ? draft.authLoggedIn : !!(config.analysisUrl && config.analysisKey);
     const imageOk = !!(config.imageUrl && config.imageKey);
     const rows = [
-      ['运行环境', pythonOk ? (codexOk ? 'Python、Codex CLI 已就绪' : 'Python 已就绪；Codex CLI 缺失（账号授权暂不可用）') : 'Python 缺失（账号授权 / 识别代理暂不可用）；本地编辑与导出不受影响', pythonOk && codexOk],
+      ['运行环境', pythonOk && codexOk ? 'Python、Codex CLI 已就绪' : 'GPT 分析组件可在运行分析时下载', pythonOk && codexOk],
       ['GPT 授权', gptOk ? (config.analysisMode === 'local' ? '已连接 ChatGPT 账号' : '已填写 OpenAI API Key') : '尚未完成（AI 分析暂不可用，可稍后在设置里配置）', gptOk],
       ['生图 API', imageOk ? ('已填写 · ' + (config.imageModel || '使用默认模型')) : '尚未填写（图层生成暂不可用，可稍后在设置里配置）', imageOk],
       ['项目保存位置', rootPath || '未设置', !!rootPath]
@@ -416,7 +383,7 @@
       button.addEventListener('click', () => showStep(button.parentElement.dataset.step));
     });
     $$('[data-gpt-mode]').forEach((button) => button.addEventListener('click', () => setGptMode(button.dataset.gptMode)));
-    $('#redetectBtn').addEventListener('click', async () => { await refreshDeps(); await prepareBackend(); });
+    $('#redetectBtn').addEventListener('click', refreshDeps);
     $('#downloadDepsBtn').addEventListener('click', downloadDeps);
     $('#gptLoginBtn').addEventListener('click', gptLogin);
     $('#gptRefreshBtn').addEventListener('click', refreshGptStatus);
@@ -432,7 +399,6 @@
     setGptMode(draft.gptMode);
     showStep('env');
     await refreshDeps();
-    await prepareBackend();
     showStep('env');
   }
 

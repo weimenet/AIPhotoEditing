@@ -21,6 +21,8 @@ import urllib.error
 import urllib.parse
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -49,6 +51,56 @@ MODEL_CACHE: dict = {"at": 0.0, "result": None}
 MODEL_CACHE_LOCK = threading.Lock()
 REMOTE_MODEL_CACHE: dict[str, dict] = {}
 REMOTE_MODEL_CACHE_LOCK = threading.Lock()
+PUBLIC_SCRIPT = re.compile(r"(?:vendor/)?[A-Za-z0-9][A-Za-z0-9._-]*\.js\Z")
+LOCAL_VENDORS = {
+    "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js": "vendor/jszip.min.js",
+    "https://cdn.jsdelivr.net/npm/ag-psd@34.2.6/dist/bundle.js": "vendor/ag-psd.js",
+}
+
+
+class WorkbenchScripts(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.names = set()
+
+    def handle_starttag(self, tag, attrs):
+        source = dict(attrs).get("src")
+        if tag == "script" and source and PUBLIC_SCRIPT.fullmatch(source):
+            self.names.add(source)
+
+
+def public_script_path(directory: Path, name: str) -> Path:
+    local = (directory / name).resolve()
+    if not local.is_relative_to(directory):
+        raise FileNotFoundError(name)
+    if local.is_file():
+        return local
+    if name in LOCAL_VENDORS.values() and directory.name == "prototype-v1":
+        vendor = (directory.parent / "desktop" / "vendor").resolve()
+        bundled = (vendor / Path(name).name).resolve()
+        if bundled.is_relative_to(vendor) and bundled.is_file():
+            return bundled
+    raise FileNotFoundError(name)
+
+
+@lru_cache(maxsize=4)
+def workbench_page(page: Path, _mtime: int, _size: int) -> tuple[bytes, frozenset[str]]:
+    html = page.read_text(encoding="utf-8")
+    for cdn, name in LOCAL_VENDORS.items():
+        try:
+            public_script_path(page.parent, name)
+        except FileNotFoundError:
+            continue
+        html = html.replace(f'src="{cdn}"', f'src="{name}"')
+    scripts = WorkbenchScripts()
+    scripts.feed(html)
+    return html.encode("utf-8"), frozenset(scripts.names)
+
+
+def load_workbench_page() -> tuple[bytes, frozenset[str]]:
+    page = Path(__file__).resolve().with_name("index.html")
+    stat = page.stat()
+    return workbench_page(page, stat.st_mtime_ns, stat.st_size)
 
 SCHEMA = {
     "type": "object",
@@ -121,11 +173,12 @@ def command_env() -> dict[str, str]:
     return env
 
 
-def run_command(args: list[str], timeout: int = 30, input_text: str | None = None) -> subprocess.CompletedProcess:
+def run_command(args: list[str], timeout: int = 30, input_text: str | None = None,
+                cwd: Path | None = None) -> subprocess.CompletedProcess:
     creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=timeout, creationflags=creationflags, env=command_env(),
-                          input=input_text)
+                          input=input_text, cwd=cwd)
 
 
 def shared_credentials() -> dict:
@@ -435,7 +488,7 @@ def windows_system_proxy() -> str | None:
         return None
 
 
-def analyze_via_shared_token(image_data_url: str, model: str, instructions: str = "") -> list[dict]:
+def analyze_responses(images: list[str], model: str, prompt: str, schema: dict, name: str) -> dict:
     token = shared_credentials().get("token")
     if not token:
         raise RuntimeError("共享登录凭据不可用。")
@@ -443,11 +496,11 @@ def analyze_via_shared_token(image_data_url: str, model: str, instructions: str 
         "model": model or "gpt-6.2-sol",
         "store": False,
         "input": [{"role": "user", "content": [
-            {"type": "input_text", "text": analysis_prompt(instructions)},
-            {"type": "input_image", "image_url": image_data_url, "detail": "high"},
+            {"type": "input_text", "text": prompt},
+            *({"type": "input_image", "image_url": image, "detail": "high"} for image in images),
         ]}],
-        "text": {"format": {"type": "json_schema", "name": "image_elements",
-                            "strict": True, "schema": SCHEMA}},
+        "text": {"format": {"type": "json_schema", "name": name,
+                            "strict": True, "schema": schema}},
     }
     request = urllib.request.Request(
         "https://api.openai.com/v1/responses",
@@ -478,10 +531,79 @@ def analyze_via_shared_token(image_data_url: str, model: str, instructions: str 
                 texts.append(content.get("text", ""))
     if not texts:
         raise RuntimeError("OpenAI 未返回识别文本。")
-    elements = normalize_elements(parse_json_text("\n".join(texts)))
+    return parse_json_text("\n".join(texts))
+
+
+def analyze_via_shared_token(image_data_url: str, model: str, instructions: str = "") -> list[dict]:
+    result = analyze_responses([image_data_url], model, analysis_prompt(instructions), SCHEMA, "image_elements")
+    elements = normalize_elements(result)
     if not elements:
         raise RuntimeError("识别结果没有有效元素。")
     return elements
+
+
+def analyze_batch(payload: dict, oauth_token: str | None = None) -> dict:
+    images = payload.get("images")
+    prompt = payload.get("prompt")
+    schema = payload.get("schema")
+    model = payload.get("model", "")
+    if not isinstance(images, list) or not 1 <= len(images) <= 4:
+        raise ValueError("批量视觉分析需要一至四张图片。")
+    if not isinstance(prompt, str) or not 1 <= len(prompt) <= 60000 or not isinstance(model, str):
+        raise ValueError("批量分析提示词或模型格式不正确。")
+    if not isinstance(schema, dict) or schema.get("type") != "object" or len(json.dumps(schema)) > 24000:
+        raise ValueError("批量分析结果格式不正确。")
+    decoded = []
+    for image in images:
+        match = re.fullmatch(r"data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)", image) if isinstance(image, str) else None
+        if not match:
+            raise ValueError("批量分析图片格式不正确。")
+        raw = base64.b64decode(match.group(2), validate=True)
+        if len(raw) > 4 * 1024 * 1024:
+            raise ValueError("批量分析的单张预览图超过 4 MB。")
+        decoded.append((match.group(1), raw))
+    if oauth_token is not None:
+        selected = model.strip()
+        return {"result": analyze_with_codex(oauth_token, selected, prompt, schema, decoded), "model": selected}
+    info = codex_info()
+    requested = model.strip() or "gpt-6.1-sol"
+    if not info.get("installed"):
+        if info.get("sharedLogin"):
+            selected = model.strip() or "gpt-6.2-sol"
+            return {"result": analyze_responses(images, selected, prompt, schema, "batch_image_review"), "model": selected}
+        raise RuntimeError(info.get("error", "Codex CLI 不可用。"))
+    if not info.get("loggedIn"):
+        raise RuntimeError("Codex 尚未登录，请先完成账号授权。")
+    with tempfile.TemporaryDirectory(prefix="aiphoto_batch_") as tmp:
+        directory = Path(tmp)
+        schema_path = directory / "schema.json"
+        result_path = directory / "result.json"
+        schema_path.write_text(json.dumps(schema, ensure_ascii=False), encoding="utf-8")
+        attachments = []
+        for index, (extension, raw) in enumerate(decoded, start=1):
+            image_path = directory / f"image-{index}.{extension}"
+            image_path.write_bytes(raw)
+            attachments.extend(["--image", str(image_path)])
+        candidates = tuple(dict.fromkeys([requested, "gpt-6.1-sol"]))
+        for index, candidate in enumerate(candidates):
+            args = [find_codex() or "codex", "exec", "--model", candidate,
+                    "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+                    "-c", 'approval_policy="never"', "--output-schema", str(schema_path),
+                    *attachments, "--output-last-message", str(result_path), "-"]
+            try:
+                proc = run_command(args, timeout=180, input_text=prompt, cwd=directory)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("批量视觉分析超时，请稍后重试。")
+            if proc.returncode == 0 and result_path.exists():
+                result = parse_json_text(result_path.read_text(encoding="utf-8"))
+                return {"result": result, "model": candidate}
+            message = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            unsupported = ("model_not_in_accessible_catalog" in message or
+                           "not supported when using Codex with a ChatGPT account" in message)
+            if not unsupported or index == len(candidates) - 1:
+                raise RuntimeError(codex_error_message(message))
+            result_path.unlink(missing_ok=True)
+    raise RuntimeError("批量视觉分析未返回结果。")
 
 
 def codex_error_message(message: str) -> str:
@@ -496,20 +618,29 @@ def codex_error_message(message: str) -> str:
     return message[:1200]
 
 
-def analyze(image_data_url: str, model: str = "", instructions: str = "") -> dict:
-    info = codex_info()
-    if not info.get("installed"):
-        if info.get("sharedLogin"):
-            return {"elements": analyze_via_shared_token(image_data_url, model, instructions), "model": model or "gpt-6.2-sol"}
-        raise RuntimeError(info.get("error", "Codex CLI 不可用。"))
-    if not info.get("loggedIn"):
-        raise RuntimeError("Codex 尚未登录，请先使用浏览器授权或完成 codex login。")
-    match = re.match(r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,(.+)$", image_data_url, re.S)
+def analyze(image_data_url: str, model: str = "", instructions: str = "", oauth_token: str | None = None) -> dict:
+    if oauth_token is None:
+        info = codex_info()
+        if not info.get("installed"):
+            if info.get("sharedLogin"):
+                return {"elements": analyze_via_shared_token(image_data_url, model, instructions), "model": model or "gpt-6.2-sol"}
+            raise RuntimeError(info.get("error", "Codex CLI 不可用。"))
+        if not info.get("loggedIn"):
+            raise RuntimeError("Codex 尚未登录，请先使用浏览器授权或完成 codex login。")
+    match = re.match(r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$", image_data_url, re.S)
     if not match:
         raise ValueError("仅支持 PNG、JPEG、WebP 或 GIF 的 base64 图片。")
-    image_bytes = base64.b64decode(match.group(1))
+    image_bytes = base64.b64decode(match.group(2))
     if len(image_bytes) > 16 * 1024 * 1024:
         raise ValueError("图片超过 16 MB，请先压缩。")
+    if oauth_token is not None:
+        selected = model.strip()
+        result = analyze_with_codex(oauth_token, selected, analysis_prompt(instructions), SCHEMA,
+                                    [(match.group(1), image_bytes)])
+        elements = normalize_elements(result)
+        if not elements:
+            raise RuntimeError("识别结果没有有效元素，请重新分析。")
+        return {"elements": elements, "model": selected}
     requested_model = model.strip() or "gpt-6.1-sol"
     candidates = [requested_model]
     if requested_model != "gpt-6.1-sol":
@@ -549,6 +680,187 @@ def analyze(image_data_url: str, model: str = "", instructions: str = "") -> dic
             return {"elements": elements, "model": candidate,
                     "fallbackFrom": requested_model if candidate != requested_model else None}
     raise RuntimeError("AI 分析失败。")
+
+
+def analyze_with_codex(token: str, model: str, prompt: str, schema: dict, images: list[tuple[str, bytes]]) -> dict:
+    """Use an isolated Codex process with the workbench's delegated OAuth session."""
+    from collections import deque
+    from queue import Empty, Queue
+
+    codex = find_codex()
+    if not codex:
+        raise RuntimeError("AIPHOTO_CODEX_MISSING")
+    if not model:
+        raise ValueError("没有可用的 GPT 模型。")
+    with tempfile.TemporaryDirectory(prefix="aiphoto_codex_", dir=os.environ.get("AIPHOTO_ANALYSIS_CACHE")) as tmp:
+        directory = Path(tmp)
+        home = directory / "codex"
+        home.mkdir()
+        scratch = directory / "tmp"
+        scratch.mkdir()
+        inputs = [{"type": "text", "text": prompt}]
+        for index, (extension, content) in enumerate(images, start=1):
+            image = directory / f"image-{index}.{extension}"
+            image.write_bytes(content)
+            inputs.append({"type": "localImage", "path": str(image)})
+        env = command_env()
+        for key in ("CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_LOG",
+                    "OPENAI_BASE_URL", "RUST_LOG", "RUST_BACKTRACE"):
+            env.pop(key, None)
+        env.update(CODEX_HOME=str(home), AIPHOTO_CHATGPT_TOKEN=token,
+                   TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch))
+        args = [codex, "app-server", "--listen", "stdio://"]
+        for setting in (
+            'model_provider="openai_chatgpt_plan"',
+            'model_providers.openai_chatgpt_plan.name="ChatGPT plan"',
+            'model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"',
+            'model_providers.openai_chatgpt_plan.env_key="AIPHOTO_CHATGPT_TOKEN"',
+            'model_providers.openai_chatgpt_plan.wire_api="responses"',
+            'model_providers.openai_chatgpt_plan.requires_openai_auth=false',
+            'model_providers.openai_chatgpt_plan.supports_websockets=false',
+            'features.shell_tool=false', 'features.view_image=false', 'web_search="disabled"',
+            'shell_environment_policy.exclude=["AIPHOTO_CHATGPT_TOKEN"]',
+        ):
+            args.extend(("-c", setting))
+        process = subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", env=env, cwd=directory,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        events = Queue()
+        turn_events = deque()
+        deadline = time.monotonic() + 180
+
+        def read_events():
+            try:
+                for line in process.stdout:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict):
+                        events.put(event)
+            finally:
+                events.put(None)
+
+        def send(method, params=None, request_id=None):
+            message = {"method": method}
+            if params is not None:
+                message["params"] = params
+            if request_id is not None:
+                message["id"] = request_id
+            process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+            process.stdin.flush()
+
+        def process_error():
+            try:
+                code = process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                code = None
+            if os.name == "nt" and code is not None:
+                status = code & 0xFFFFFFFF
+                if status in {0xC0000135, 0xC0000142}:
+                    return RuntimeError(f"Windows 无法启动 Codex（0x{status:08X}）。请在运行环境向导中检查 Codex 组件。")
+            return RuntimeError("Codex 后台未能启动或已退出，请检查工作台的 Codex 组件。")
+
+        def receive():
+            try:
+                event = events.get(timeout=max(0, deadline - time.monotonic()))
+            except Empty:
+                raise RuntimeError("Codex 分析超时，请稍后重试。") from None
+            if event is None:
+                raise process_error()
+            return event
+
+        def protocol_error(error):
+            message = json.dumps(error, ensure_ascii=False).lower()
+            if "subscription_sharing_usage_limit_exceeded" in message or "rate_limit" in message:
+                return RuntimeError("ChatGPT 套餐使用额度已用完，请在 ChatGPT 的用量设置中查看。")
+            if "subscription_sharing_usage_unavailable" in message or "401" in message or "unauthorized" in message:
+                return RuntimeError("工作台的 ChatGPT 授权暂不可用，请检查应用权限或重新授权。")
+            if "model_not_in_accessible_catalog" in message or "model_not_found" in message:
+                return RuntimeError("当前账号无法使用所选模型，请在设置中重新获取模型列表。")
+            return RuntimeError("Codex 未能完成视觉分析，请确认所选模型支持图片与结构化输出后重试。")
+
+        def exchange(method, params, request_id):
+            send(method, params, request_id)
+            while True:
+                event = receive()
+                if event.get("id") == request_id and "method" not in event:
+                    if "error" in event:
+                        raise protocol_error(event["error"])
+                    return event.get("result", {})
+                if request_id == 3 and event.get("method") in {"item/completed", "turn/completed"}:
+                    turn_events.append(event)
+
+        reader = threading.Thread(target=read_events, daemon=True)
+        reader.start()
+        try:
+            exchange("initialize", {"clientInfo": {
+                "name": "aiphoto-workbench", "title": "AI Photo Editing",
+                "version": os.environ.get("AIPHOTO_APP_VERSION", "0.2.0"),
+            }}, 1)
+            send("initialized")
+            thread = exchange("thread/start", {
+                "model": model, "cwd": str(directory), "ephemeral": True,
+                "sandbox": "read-only", "approvalPolicy": "never",
+            }, 2)["thread"]
+            turn = exchange("turn/start", {
+                "threadId": thread["id"], "input": inputs, "outputSchema": schema,
+            }, 3)["turn"]
+            answer = ""
+            while True:
+                event = turn_events.popleft() if turn_events else receive()
+                params = event.get("params") or {}
+                if params.get("threadId") != thread["id"]:
+                    continue
+                if event.get("method") == "item/completed" and params.get("turnId") == turn["id"]:
+                    item = params.get("item") or {}
+                    if item.get("type") == "agentMessage" and item.get("phase") != "commentary":
+                        answer = item.get("text") or answer
+                if event.get("method") == "turn/completed":
+                    completed = params.get("turn") or {}
+                    if completed.get("id") != turn["id"]:
+                        continue
+                    if completed.get("status") != "completed":
+                        raise protocol_error(completed.get("error"))
+                    result = parse_json_text(answer)
+                    if not isinstance(result, dict):
+                        raise ValueError("Codex 未返回结构化识别结果。")
+                    return result
+        except BrokenPipeError:
+            raise process_error() from None
+        except (KeyError, TypeError):
+            raise RuntimeError("Codex 后台接口不兼容，请检查或重新下载工作台的 Codex 组件。") from None
+        finally:
+            process.kill()
+            process.wait()
+            process.stdin.close()
+            reader.join()
+            process.stdout.close()
+
+
+def desktop_analysis():
+    try:
+        request = json.loads(sys.stdin.buffer.read(MAX_BODY + 1))
+        payload = request["payload"]
+        token = request["token"]
+        if not isinstance(token, str) or not token:
+            raise ValueError("工作台的 ChatGPT 授权无效。")
+        if request["kind"] == "batch":
+            result = analyze_batch(payload, oauth_token=token)
+        elif request["kind"] == "single":
+            image, model, instructions = payload["image"], payload.get("model", ""), payload.get("instructions", "")
+            if not all(isinstance(value, str) for value in (image, model, instructions)):
+                raise ValueError("单图识别的图片、模型或提示词格式无效。")
+            result = analyze(image, model, instructions, oauth_token=token)
+        else:
+            raise ValueError("分析类型无效。")
+        print(json.dumps(result, ensure_ascii=False))
+    except (ValueError, RuntimeError) as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+    except (OSError, KeyError, TypeError):
+        print(json.dumps({"error": "工作台无法启动或完成 Codex 分析。"}, ensure_ascii=False))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -592,9 +904,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path in {"/", "/index.html"}:
-            page_path = Path(__file__).with_name("index.html")
             try:
-                body = page_path.read_bytes()
+                body, _ = load_workbench_page()
             except OSError:
                 self.send_json(404, {"error": "找不到工作台页面。"})
                 return
@@ -609,16 +920,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        # 页面脚本与本地化的导出依赖（JSZip / ag-psd；由 desktop/prepare.js 复制到 vendor/）
-        if path in {"/tools.js", "/desktop-bridge.js", "/vendor/jszip.min.js", "/vendor/ag-psd.js"}:
+        # Only the local script files declared by the served page are public.
+        name = path.removeprefix("/")
+        if PUBLIC_SCRIPT.fullmatch(name):
             origin = self.headers.get("Origin")
             host = (self.headers.get("Host") or "").split(":")[0]
             if (origin and origin not in ALLOWED_ORIGINS) or host not in {"127.0.0.1", "localhost"}:
                 self.send_json(403, {"error": "请求来源不受信任。"})
                 return
-            asset_path = Path(__file__).parent / path.lstrip("/")
             try:
-                body = asset_path.read_bytes()
+                _, declared = load_workbench_page()
+                if name not in declared:
+                    raise FileNotFoundError(name)
+                body = public_script_path(Path(__file__).resolve().parent, name).read_bytes()
             except OSError:
                 self.send_json(404, {"error": "找不到静态资源。"})
                 return
@@ -667,7 +981,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": "请求来源不受信任。"})
             return
         path = urlparse(self.path).path
-        if path not in {"/api/auth/browser", "/api/auth/relogin", "/api/auth/codex", "/api/analyze", "/api/image-models"}:
+        if path not in {"/api/auth/browser", "/api/auth/relogin", "/api/auth/codex", "/api/analyze", "/api/batch-analyze", "/api/image-models"}:
             self.send_json(404, {"error": "接口不存在。"})
             return
         try:
@@ -694,6 +1008,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, {"ok": True})
                 else:
                     self.send_json(200, remote_models(image_url, str(payload.get("key", "")), force=payload.get("force") is True))
+            elif path == "/api/batch-analyze":
+                self.send_json(200, {"ok": True, **analyze_batch(payload)})
             else:
                 instructions = payload.get("instructions", "")
                 if not isinstance(instructions, str):
@@ -760,4 +1076,7 @@ def main(open_browser: bool = True):
 
 
 if __name__ == "__main__":
-    main(open_browser="--no-browser" not in sys.argv[1:])
+    if sys.argv[1:] == ["--desktop-analysis"]:
+        desktop_analysis()
+    else:
+        main(open_browser="--no-browser" not in sys.argv[1:])

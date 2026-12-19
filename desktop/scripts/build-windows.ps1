@@ -14,11 +14,11 @@
 #
 # 为什么给三种：NSIS 安装包启动时要把临时文件解到 %TEMP%，少数用户电脑的 TEMP 目录不可写
 # （或被杀软/受控文件夹访问拦截）就会报 “NSIS Error: Error writing temporary file”。
-# MSI 由 Windows Installer 服务处理，便携 ZIP 完全不需要安装器；README 会建议普通用户优先用
-# “便携 ZIP / MSI”，NSIS 作为习惯用的默认选项保留。
+# NSIS setup.exe 是主要发行包。MSI 和便携 ZIP 可用于安装器解压受限的电脑。
 param(
     [ValidateSet('slim', 'full', 'both')][string]$Edition = 'both',
-    [switch]$SkipInstall
+    [switch]$SkipInstall,
+    [switch]$PrimaryOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,15 +55,16 @@ $release = Join-Path $Desktop 'src-tauri\target\release'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 function Build-One([string]$name) {
+    $bundles = if ($PrimaryOnly) { 'nsis' } else { 'nsis,msi' }
     if ($name -eq 'slim') {
         # 精简版不能夹带完整版的 runtime
         if (Test-Path $runtime) { Remove-Item -Recurse -Force $runtime }
         Invoke-Checked 'prepare frontend (slim)' { node prepare.js }
-        Invoke-Checked 'tauri build (slim: nsis + msi)' { npx tauri build --bundles nsis,msi }
+        Invoke-Checked "tauri build (slim: $bundles)" { npx tauri build --bundles $bundles }
     } else {
         Invoke-Checked 'fetch pinned runtime (full)' { python scripts\fetch-deps.py --target windows-x64 }
         Invoke-Checked 'prepare frontend (full)' { node prepare.js }
-        Invoke-Checked 'tauri build (full: nsis + msi)' { npx tauri build --bundles nsis,msi --config src-tauri/tauri.full.conf.json }
+        Invoke-Checked "tauri build (full: $bundles)" { npx tauri build --bundles $bundles --config src-tauri/tauri.full.conf.json }
     }
 
     $prefix = "AIPhotoEditing-$version-windows-x64-$name"
@@ -73,6 +74,7 @@ function Build-One([string]$name) {
     if (-not $nsis) { throw "NSIS installer not found after $name build" }
     Copy-Item $nsis.FullName (Join-Path $dist "$prefix-setup.exe") -Force
     Publish-Artifact (Join-Path $dist "$prefix-setup.exe")
+    if ($PrimaryOnly) { return }
 
     # 2) MSI installer (WiX)
     $msi = Get-ChildItem 'src-tauri\target\release\bundle\msi\*.msi' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1

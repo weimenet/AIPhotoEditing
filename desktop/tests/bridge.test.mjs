@@ -25,7 +25,7 @@ function makeHarness(rootDir, options = {}) {
       setupCompleted: true, forceSetup: false, projectsRoot: rootDir, defaultProjectsRoot: rootDir,
       configFile: path.join(rootDir, 'cfg.json')
     }, options.boot || {}),
-    savedConfig: null, ensured: 0, calls: [], toasts: [], replaced: null
+    savedConfig: null, ensured: 0, calls: [], toasts: [], prompts: [], replaced: null
   };
   const win = {
     location: { pathname: options.pathname || '/index.html', replace(target) { state.replaced = target; } },
@@ -33,7 +33,8 @@ function makeHarness(rootDir, options = {}) {
       const store = new Map();
       return { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
     })(),
-    toast(message) { state.toasts.push(message); }
+    toast(message) { state.toasts.push(message); },
+    confirm(message) { state.prompts.push(message); return !!options.confirmDownload; }
   };
   const dialog = {
     open: async () => (typeof options.pickResult === 'function' ? options.pickResult() : options.pickResult),
@@ -46,6 +47,9 @@ function makeHarness(rootDir, options = {}) {
         switch (command) {
           case 'native_boot': return JSON.parse(JSON.stringify(state.boot));
           case 'native_ensure_backend': state.ensured += 1; return { ok: true };
+          case 'native_chatgpt_status': return options.chatgptStatus || { loggedIn: false };
+          case 'native_chatgpt_analyze': return options.analyze(args, state);
+          case 'native_install_dependencies': return options.install(state);
           case 'native_stat': {
             try {
               const stat = await fsp.stat(args.path);
@@ -69,9 +73,13 @@ function makeHarness(rootDir, options = {}) {
           }
           case 'native_save_config': state.savedConfig = JSON.parse(args.config); return { ok: true };
           case 'native_set_projects_root': state.boot.projectsRoot = args.path; fs.mkdirSync(args.path, { recursive: true }); return { ok: true };
+          case 'native_close_ready': state.closedReady = (state.closedReady || 0) + 1; return null;
           default: throw new Error('unexpected command: ' + command);
         }
       }
+    },
+    event: {
+      listen: async (name, handler) => { (state.listeners = state.listeners || {})[name] = handler; return () => {}; }
     },
     dialog
   };
@@ -85,16 +93,45 @@ let tmpRoot;
 before(() => { tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aiphoto-bridge-')); });
 after(() => { fs.rmSync(tmpRoot, { recursive: true, force: true }); });
 
-test('bridge exposes isDesktop and bootstrap reads config from native_boot', async () => {
+test('bootstrap reads desktop configuration and OAuth status without starting analysis dependencies', async () => {
   const rootDir = path.join(tmpRoot, 'boot');
-  const { desktop, state, win } = makeHarness(rootDir);
+  const { desktop, state, win } = makeHarness(rootDir, {
+    chatgptStatus: { loggedIn: true, email: 'authorized@example.test' }
+  });
   assert.equal(desktop.isDesktop, true);
   assert.equal(await desktop.bootstrap(), true);
-  assert.equal(state.ensured, 1, 'bootstrap starts the local backend service');
+  assert.equal(state.ensured, 0);
+  assert.deepEqual(state.calls.map(([name]) => name), ['native_boot', 'native_chatgpt_status']);
   const config = desktop.loadConfigSync();
   assert.equal(config.analysisMode, 'local');
   assert.equal(config.imageKey, 'sk-image-secret');
+  assert.equal(config.authLoggedIn, true);
   assert.equal(win.location.pathname, '/index.html');
+});
+
+test('a missing Codex runtime prompts once and retries the same analysis after download', async () => {
+  const rootDir = path.join(tmpRoot, 'download');
+  const { desktop, state } = makeHarness(rootDir, {
+    confirmDownload: true,
+    chatgptStatus: { loggedIn: true },
+    analyze(args, state) {
+      if (!state.installed) throw 'AIPHOTO_CODEX_MISSING';
+      return { result: args.payload.images };
+    },
+    install(state) { state.installed = true; return { ok: true }; }
+  });
+  await desktop.bootstrap();
+  const payload = { images: ['before', 'after'] };
+  const result = await desktop.analyzeWithChatGpt('batch', payload);
+  assert.deepEqual(result, { result: payload.images });
+  assert.equal(state.prompts.length, 1);
+  assert.match(state.prompts[0], /Codex CLI/);
+  assert.deepEqual(state.calls.slice(-3), [
+    ['native_chatgpt_analyze', { kind: 'batch', payload }],
+    ['native_install_dependencies', {}],
+    ['native_chatgpt_analyze', { kind: 'batch', payload }]
+  ]);
+  assert.equal(desktop.loadConfigSync().authLoggedIn, true);
 });
 
 test('bootstrap redirects to setup.html on first run and stops initialization', async () => {
@@ -237,4 +274,32 @@ test('path helpers cover Windows separators and case-insensitive resolve', () =>
   assert.equal(relativeParts('C:\\Users\\Admin', 'C:\\Users\\Administrator'), null);
   assert.equal(baseName('C:\\Users\\Admin\\AIPhotoEditing'), 'AIPhotoEditing');
   assert.equal(trimTrailing('/Users/me/Pictures/AIPhotoEditing/'), '/Users/me/Pictures/AIPhotoEditing');
+});
+
+test('window close waits for the page save before acknowledging the shell', async () => {
+  const rootDir = path.join(tmpRoot, 'close-guard');
+  fs.mkdirSync(rootDir, { recursive: true });
+  const { win, state } = makeHarness(rootDir);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const listener = state.listeners && state.listeners['aiphoto-save-before-close'];
+  assert.equal(typeof listener, 'function', 'close guard subscribes to the native close event');
+  const order = [];
+  let finishSave;
+  win.AIPhotoSaveBeforeClose = () => new Promise((resolve) => {
+    order.push('save-start');
+    finishSave = () => { order.push('save-done'); resolve(); };
+  });
+  listener({ event: 'aiphoto-save-before-close', payload: null });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(order, ['save-start'], 'save starts before the shell is told to close');
+  assert.equal(state.closedReady || 0, 0, 'window is not released while the save is still running');
+  finishSave();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(order, ['save-start', 'save-done']);
+  assert.equal(state.closedReady, 1, 'native_close_ready runs only after the save resolves');
+
+  delete win.AIPhotoSaveBeforeClose;
+  listener({ event: 'aiphoto-save-before-close', payload: null });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(state.closedReady, 2, 'close still proceeds when the page exposes no save hook');
 });

@@ -2,7 +2,7 @@
 
 面向 Banana 3（Nano Banana 3）的图形化 AI 图层拆分 / 修图工作台：纯前端单页原型 + Tauri 2 跨平台桌面壳。
 
-**发布**：[Releases · v0.1.0](https://github.com/weimenet/AIPhotoEditing/releases/tag/v0.1.0) — Windows（便携 ZIP / MSI / NSIS，slim 与 full）、macOS arm64（dmg / pkg，slim 与 full）及 `SHA256SUMS.txt`。Docker 浏览器版：`ghcr.io/weimenet/aiphotoediting:latest`。
+**发布**见 [GitHub Releases](https://github.com/weimenet/AIPhotoEditing/releases/latest)。Windows 提供无签名 `setup.exe`，macOS 提供无签名 `.pkg`，均有精简版和完整版。Docker 浏览器版使用 `ghcr.io/weimenet/aiphotoediting:latest`。
 
 ## 目录
 
@@ -38,9 +38,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Edition both
 sh scripts/build-macos.sh both
 ```
 
-或在 GitHub Actions 页面手动触发 **Desktop installers (Windows + macOS)**，下载 artifacts 中的 `.exe` / `.msi` / `-portable.zip` / `.dmg` / `.pkg`。
-
-> Windows 除 NSIS `setup.exe` 外，同一 CI 还会产出 **便携 ZIP**（解压后直接运行 `aiphoto-workbench.exe`，不经过任何安装器）与 **MSI**（Windows Installer）。
+推送与桌面版本匹配的 `desktop-v*` 标签后，GitHub Actions 自动构建并验证安装包和 Docker 镜像，在 GitHub Releases 发布 `.exe`、`.pkg` 和校验清单，并将 Docker 镜像发布到 GHCR。
 > 如果安装时遇到 `NSIS Error: Error writing temporary file. Make sure your temp folder is valid.`，请改用便携 ZIP 或 MSI —— 那是用户电脑 `%TEMP%` 不可写导致的 NSIS 外壳报错，详见 [`desktop/README.md`](desktop/README.md) §4.1 / §7。
 
 ## Docker（浏览器版，GHCR）
@@ -56,7 +54,7 @@ docker run --rm -p 127.0.0.1:8766:8766 ghcr.io/weimenet/aiphotoediting:latest
 - 镜像 = 与桌面版同源的网页工作台（`prepare.js` 生成：CDN 依赖改为本地 vendor）+ 本机授权/识别代理 `auth_service.py`（仅 Python 标准库）。
 - 只映射到本机回环地址；通过环境变量 `AIPHOTO_HOST` / `AIPHOTO_PORT` 可改监听地址与端口（默认 `127.0.0.1:8766`）。
 - 配置（GPT 接入方式、API Key 等）保存在浏览器 localStorage；Docker 版推荐用 API Key 方式做 GPT 识别。不包含桌面壳的原生文件系统项目目录（仍使用浏览器版的项目保存方式）。
-- 由 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) 自动构建并推送 `ghcr.io/weimenet/aiphotoediting:latest` / `:0.1.0`。
+- Docker 版随正式发行发布版本标签和 `latest`。`main` 的预览镜像使用 `edge`。 [Docker 工作流](.github/workflows/docker.yml)
 
 ## 技术要点
 

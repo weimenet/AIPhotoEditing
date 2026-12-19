@@ -20,6 +20,12 @@ DESKTOP="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DESKTOP"
 
 EDITION="${1:-both}"
+FORMAT="${2:-all}"
+case "$FORMAT" in
+  pkg) BUNDLES="app" ;;
+  all) BUNDLES="app,dmg" ;;
+  *) echo "unsupported installer format: $FORMAT" >&2; exit 1 ;;
+esac
 case "$(uname -m)" in
   arm64) ARCH_LABEL="arm64"; TARGET_KEY="macos-arm64" ;;
   x86_64) ARCH_LABEL="x64"; TARGET_KEY="macos-x64" ;;
@@ -40,20 +46,19 @@ build_one() {
   if [ "$NAME" = "slim" ]; then
     rm -rf "$RUNTIME"
     node prepare.js
-    npx tauri build --bundles app,dmg
+    npx tauri build --bundles "$BUNDLES"
   else
     python3 scripts/fetch-deps.py --target "$TARGET_KEY"
     node prepare.js
-    npx tauri build --bundles app,dmg
+    npx tauri build --bundles "$BUNDLES"
   fi
   APP="src-tauri/target/release/bundle/macos/AI 图层工作台.app"
-  DMG="$(ls -t src-tauri/target/release/bundle/dmg/*.dmg | head -n 1)"
   SLUG="macos-$ARCH_LABEL-$NAME"
-  cp "$DMG" "$DIST/AIPhotoEditing-$VERSION-$SLUG.dmg"
-  # 带安装后脚本的 .pkg（需要 pkgbuild/productbuild，Xcode CLT 自带）
-  if command -v pkgbuild >/dev/null 2>&1 && [ -d "$APP" ]; then
-    sh scripts/package-macos-pkg.sh "$APP" "$DIST/AIPhotoEditing-$VERSION-$SLUG.pkg" || echo "warn: pkg packaging failed, dmg is still available" >&2
+  if [ "$FORMAT" = "all" ]; then
+    DMG="$(ls -t src-tauri/target/release/bundle/dmg/*.dmg | head -n 1)"
+    cp "$DMG" "$DIST/AIPhotoEditing-$VERSION-$SLUG.dmg"
   fi
+  sh scripts/package-macos-pkg.sh "$APP" "$DIST/AIPhotoEditing-$VERSION-$SLUG.pkg"
   for f in "$DIST"/AIPhotoEditing-"$VERSION"-"$SLUG".*; do
     [ -f "$f" ] && echo "artifact: $f ($(du -h "$f" | cut -f1)) sha256=$(shasum -a 256 "$f" | cut -d' ' -f1)"
   done

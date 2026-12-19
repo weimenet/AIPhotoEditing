@@ -1,10 +1,16 @@
 name: Docker image (GHCR)
 
-# 构建浏览器版工作台的 Docker 镜像并推送到 GitHub Container Registry：
-#   ghcr.io/<owner>/aiphotoediting:latest
-#   ghcr.io/<owner>/aiphotoediting:0.1.0
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    outputs:
+      image:
+        description: Published image reference with its digest
+        value: ${{ jobs.docker.outputs.image }}
   push:
     branches: [main]
     paths:
@@ -22,25 +28,56 @@ permissions:
 jobs:
   docker:
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    env:
+      VERSION: ${{ inputs.version || 'edge' }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - name: Resolve image name
+        id: image
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Build browser edition
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.image.outputs.ref }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke-test the container
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          container="$(docker run -d -p 127.0.0.1:8766:8766 "$IMAGE")"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          if ! curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8766/ > /tmp/aiphoto-index.html; then
+            docker logs "$container"
+            exit 1
+          fi
+          for asset in batch-workbench.js batch-retouch.js project-storage.js png-metadata.js vendor/jszip.min.js; do
+            grep -F "$asset" /tmp/aiphoto-index.html >/dev/null
+            curl -fsS "http://127.0.0.1:8766/$asset" >/dev/null
+          done
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/aiphotoediting:latest
-            ghcr.io/${{ github.repository_owner }}/aiphotoediting:0.1.0
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.description=AI Photo Editing Workbench - browser edition served from a container
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Push tested image
+        id: push
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          docker push "$IMAGE" | tee /tmp/aiphoto-docker-push.txt
+          digest="$(sed -n 's/.* digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' /tmp/aiphoto-docker-push.txt)"
+          test -n "$digest"
+          echo "image=${IMAGE%:*}@$digest" >> "$GITHUB_OUTPUT"

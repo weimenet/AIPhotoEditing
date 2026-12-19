@@ -29,7 +29,7 @@
     <!-- 1 运行环境 -->
     <section class="panel" data-panel="env" hidden>
       <h2>运行环境</h2>
-      <p class="lead">安装程序会联网补齐 Python 运行时与 Codex CLI；缺少组件不会阻止工作台打开，本地编辑、保存与导出可以直接使用。</p>
+      <p class="lead">浏览器授权可以直接完成。GPT 分析需要 Python 和 Codex，缺少时可在这里下载，也可在首次分析时下载。</p>
       <div class="dep-list" id="depList"><p class="muted">正在检测…</p></div>
       <div class="row gap">
         <button type="button" class="btn" id="redetectBtn">重新检测</button>
@@ -53,7 +53,7 @@
           <span class="dot" id="gptDot"></span>
           <div>
             <div id="gptAuthStatus">尚未授权</div>
-            <div class="small" id="gptAuthDetail">点击下方按钮后会打开系统默认浏览器，在浏览器里完成 ChatGPT / Codex 登录。</div>
+            <div class="small" id="gptAuthDetail">在系统默认浏览器中登录 ChatGPT 并授权给工作台。</div>
           </div>
         </div>
         <div class="row gap">
@@ -61,7 +61,7 @@
           <button type="button" class="btn" id="gptRefreshBtn">刷新状态</button>
           <span class="status-line" id="gptMessage"></span>
         </div>
-        <p class="hint">需要本机有 Codex CLI。浏览器中完成登录后回到这里，状态通常会自动变成「已连接」。账号授权只用于识别与账号额度查询，不消耗生图 API Key。</p>
+        <p class="hint">完成浏览器授权后，工作台会自动更新状态。首次分析时若缺少 Codex，会提示下载。</p>
       </div>
 
       <div id="gptKeyBox" hidden>

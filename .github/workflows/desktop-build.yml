@@ -1,9 +1,7 @@
 name: Desktop installers (Windows + macOS)
 
 # 手动触发，或推送 desktop-v* 标签时自动构建并发布 GitHub Release。
-# 每个平台产出（详细见 desktop/README.md）：
-#   windows：…-slim-setup.exe / …-full-setup.exe / …slim.msi / …full.msi / …slim-portable.zip / …full-portable.zip
-#   macos  ：…-macos-<arch>-slim.dmg|.pkg / -full.dmg|.pkg
+# 云端发行 Windows setup.exe、macOS .pkg 和 Docker 浏览器版。
 #
 # 发布是「构建好后直接在 runner 内发布」：publish-release job 用 actions/download-artifact 下载
 # 同一 run 的产物，生成 SHA256SUMS.txt，再用 gh release create/upload 上传到 GitHub Releases
@@ -23,7 +21,7 @@ on:
         default: false
         type: boolean
       release_tag:
-        description: "发布 tag（publish_release=true 时必填，例如 v0.1.0；已存在则更新该 Release 并覆盖同名附件）"
+        description: "发布 tag（publish_release=true 时必填，须与桌面版本一致，例如 v0.2.0）"
         required: false
         default: ""
         type: string
@@ -32,6 +30,26 @@ on:
       - "desktop-v*"
 
 jobs:
+  release-version:
+    if: ${{ github.event_name == 'push' || inputs.publish_release }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the release version
+        id: meta
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          tag="$REQUESTED_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then tag="${GITHUB_REF_NAME#desktop-}"; fi
+          version="$(jq -r '.version' desktop/src-tauri/tauri.conf.json)"
+          [[ "$tag" == "v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   windows:
     runs-on: windows-latest
     defaults:
@@ -54,15 +72,12 @@ jobs:
       - name: Install Tauri CLI
         run: npm install
       - name: Build Windows installers
-        run: pwsh -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Edition ${{ inputs.edition || 'both' }} -SkipInstall
+        run: pwsh -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Edition ${{ inputs.edition || 'both' }} -SkipInstall -PrimaryOnly
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4
         with:
           name: aiphoto-windows-installers-${{ github.ref_name }}
-          path: |
-            desktop/dist/*.exe
-            desktop/dist/*.msi
-            desktop/dist/*-portable.zip
+          path: desktop/dist/*-setup.exe
           if-no-files-found: error
 
   macos:
@@ -87,36 +102,35 @@ jobs:
       - name: Install Tauri CLI
         run: npm install
       - name: Build macOS installers
-        run: sh scripts/build-macos.sh ${{ inputs.edition || 'both' }}
+        run: sh scripts/build-macos.sh ${{ inputs.edition || 'both' }} pkg
       - name: Upload macOS installers
         uses: actions/upload-artifact@v4
         with:
           name: aiphoto-macos-installers-${{ github.ref_name }}
-          path: |
-            desktop/dist/*.dmg
-            desktop/dist/*.pkg
+          path: desktop/dist/*.pkg
           if-no-files-found: error
 
+  docker:
+    needs: release-version
+    uses: ./.github/workflows/docker.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.release-version.outputs.version }}
+
   publish-release:
-    needs: [windows, macos]
-    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
+    needs: [release-version, windows, macos, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
+      packages: write
+    env:
+      TAG: ${{ needs.release-version.outputs.tag }}
+      IMAGE: ${{ needs.docker.outputs.image }}
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve release tag
-        id: meta
-        run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${GITHUB_REF_NAME#desktop-}"   # desktop-v0.1.0 -> v0.1.0
-          else
-            TAG="${{ inputs.release_tag }}"
-          fi
-          if [ -z "$TAG" ]; then echo "publish_release=true requires release_tag (e.g. v0.1.0)" >&2; exit 1; fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Release tag: $TAG"
       - name: Download build artifacts (same run, runner-side only)
         uses: actions/download-artifact@v4
         with:
@@ -125,27 +139,52 @@ jobs:
       - name: Prepare checksums
         run: |
           cd release-assets
-          ls -la
-          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | LC_ALL=C sort | xargs -I{} sha256sum '{}' | sed 's#  \./#  #' > SHA256SUMS.txt
+          shopt -s nullglob
+          exe=(*-setup.exe)
+          pkg=(*.pkg)
+          expected=1
+          if [[ "$EDITION" == both ]]; then expected=2; fi
+          [[ "${#exe[@]}" == "$expected" && "${#pkg[@]}" == "$expected" ]]
+          sha256sum -- "${exe[@]}" "${pkg[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - name: Create or update Release and upload assets
+        env:
+          EDITION: ${{ inputs.edition || 'both' }}
+      - name: Stage the release and upload installers
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.meta.outputs.tag }}
           TARGET_SHA: ${{ github.sha }}
         run: |
           NOTES=".github/release-notes/${TAG}.md"
           TITLE="AI 图层工作台 ${TAG}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+            [[ "$(git rev-parse "refs/tags/$TAG^{}")" == "$TARGET_SHA" ]] || {
+              echo "$TAG already points to another commit" >&2
+              exit 1
+            }
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release exists: $TAG (update assets)"
             if [ -f "$NOTES" ]; then gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES"; fi
           elif [ -f "$NOTES" ]; then
-            gh release create "$TAG" --target "$TARGET_SHA" --title "$TITLE" --notes-file "$NOTES"
+            gh release create "$TAG" --draft --target "$TARGET_SHA" --title "$TITLE" --notes-file "$NOTES"
           else
-            gh release create "$TAG" --target "$TARGET_SHA" --title "$TITLE" --generate-notes
+            gh release create "$TAG" --draft --target "$TARGET_SHA" --title "$TITLE" --generate-notes
           fi
           gh release upload "$TAG" release-assets/* --clobber
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the installers and Docker image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker buildx imagetools create --tag "${IMAGE%@*}:latest" "$IMAGE"
+          gh release edit "$TAG" --draft=false --latest
+          printf 'Docker image: `%s`\n' "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
       - name: Release summary
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release view "${{ steps.meta.outputs.tag }}" --json url,name,tagName,assets --jq '{url,name,tagName,assets:[.assets[]|{name,size}]}'
+        run: gh release view "$TAG" --json url,name,tagName,assets --jq '{url,name,tagName,assets:[.assets[]|{name,size}]}'
