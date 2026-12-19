@@ -25,46 +25,57 @@
     return readFile(mime?file.slice(0,file.size,mime):file);
   }
 
+  // 分阶段分析：样图对比（2～3 张图）与逐张待修图定位（1 张图）各自独立请求、独立超时，
+  // 前一步结果写回批次后再进入下一步，避免单次长任务超时导致整批丢失。
   async function analyzeVision({images,prompt,schema,name}) {
     const config=loadConfig(), model=config.analysisModel||'';
-    const signal=AbortSignal.timeout(195000);
-    if(config.analysisMode==='local'||!config.analysisMode){
-      const data=await localServiceRequest('/api/batch-analyze',{images,model,prompt,schema},signal);
-      return data.result;
+    const locate=name==='retouch_regions';
+    const stage=locate?'locate':'sample';
+    const label=locate?'待修图分析':'样图分析';
+    try{
+      if(config.analysisMode==='local'||!config.analysisMode){
+        const signal=AbortSignal.timeout(locate?240000:400000);
+        const data=await localServiceRequest('/api/batch-analyze',{images,model,prompt,schema,stage},signal);
+        return data.result;
+      }
+      if(!config.analysisUrl||!config.analysisKey)throw new Error('请先在 API 设置配置能比较多张图片的识别模型');
+      const signal=AbortSignal.timeout(locate?210000:330000);
+      const compatible=/\/responses\/?(?:\?.*)?$/i.test(config.analysisUrl);
+      const body=compatible?{
+        model,input:[{role:'user',content:[{type:'input_text',text:prompt},
+          ...images.map(image_url=>({type:'input_image',image_url,detail:'high'}))]}],
+        text:{format:{type:'json_schema',name,strict:true,schema}}
+      }:{model,images,prompt,schema};
+      const response=await fetch(config.analysisUrl,{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.analysisKey},
+        body:JSON.stringify(body),signal
+      });
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(apiErrorMessage(response.status,data,'批量识别接口返回 '+response.status));
+      if(!compatible && !data.output && !data.output_text)return data.result||data;
+      const output=data.output_text||(data.output||[]).flatMap(item=>item.content||[])
+        .filter(part=>part.type==='output_text'||part.type==='text').map(part=>part.text).join('');
+      if(!output)throw new Error('识别模型未返回结构化结果');
+      try{return JSON.parse(output)}
+      catch(error){throw new Error('识别服务未返回有效 JSON')}
+    }catch(error){
+      if(error?.name==='TimeoutError'||error?.name==='AbortError')throw new Error(label+'超时，请稍后重试。');
+      throw error;
     }
-    if(!config.analysisUrl||!config.analysisKey)throw new Error('请先在 API 设置配置能比较多张图片的识别模型');
-    const compatible=/\/responses\/?(?:\?.*)?$/i.test(config.analysisUrl);
-    const body=compatible?{
-      model,input:[{role:'user',content:[{type:'input_text',text:prompt},
-        ...images.map(image_url=>({type:'input_image',image_url,detail:'high'}))]}],
-      text:{format:{type:'json_schema',name,strict:true,schema}}
-    }:{model,images,prompt,schema};
-    const response=await fetch(config.analysisUrl,{
-      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.analysisKey},
-      body:JSON.stringify(body),signal
-    });
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(apiErrorMessage(response.status,data,'批量识别接口返回 '+response.status));
-    if(!compatible && !data.output && !data.output_text)return data.result||data;
-    const output=data.output_text||(data.output||[]).flatMap(item=>item.content||[])
-      .filter(part=>part.type==='output_text'||part.type==='text').map(part=>part.text).join('');
-    if(!output)throw new Error('识别模型未返回结构化结果');
-    try{return JSON.parse(output)}
-    catch(error){throw new Error('识别服务未返回有效 JSON')}
   }
 
-  async function generateCrop({edit,source,outline,aspectRatio,references=[]}, label, onTask, resumeTaskId) {
+  async function generateEdit({edit,source,width,height,outline,references=[]}, label, onTask, resumeTaskId) {
     const config=loadConfig();
     if(!config.imageUrl||!config.imageKey)throw new Error('请先在 API 设置配置生图接口');
     const prompt=[
       edit.prompt,
-      '图 1 是带有少量上下文的裁片。保持完全相同的画幅比例、构图、像素对应位置、镜头和姿态。输出完整裁片，包括修改区域及周围上下文。',
+      '图 1 是完整原图。请在图 1 的基础上完成上述修图，保持相同的画幅比例、构图、像素对应位置、镜头、人物身份、姿态、服装与光线，输出完整画布的修图结果。',
       references.length?'图 2 起是供本次指令使用的参考图。保持图 1 的像素坐标与画幅。':'',
-      '只修改下列轮廓内需要修图的内容，轮廓坐标是裁片左上为原点的归一化坐标：'+JSON.stringify(outline),
-      '保持图片中其余画面、已完成的局部调整、衣料纹理和图案。几何修型须在新旧边缘间补全真实背景。不要在成图上画标记，也不要把周围区域变为透明。'
+      '目标部位在整张图上的大致范围（归一化坐标，x 向右、y 向下，仅用于定位，不是硬边界）：'+JSON.stringify(outline),
+      '按修图动机和目标幅度直接修改目标部位；允许新轮廓超出旧轮廓，并自然补全旧轮廓露出的背景，不要为了保守而缩小修改幅度。',
+      '目标部位以外不需要修改的画面、衣料纹理和图案保持原样。不要在成图上画标记，也不要把任何区域变为透明。'
     ].filter(Boolean).join('\n');
     const payload={model:config.imageModel||'nano-banana-3',image:[source,...references],prompt};
-    if(isGrsaiGenerateUrl(config.imageUrl))payload.aspectRatio=aspectRatio;
     return withGenerationTask(label,async task=>{
       const [result]=await generateImagesWithTask(config,payload,task,label,1,{onTask,resumeTaskId});
       return {...result,prompt}
@@ -73,7 +84,7 @@
 
   function validateManifest(data) {
     if(data?.format!==format||data.version!==version||!/^batch-retouch-[\w-]+$/.test(data.id)||
-      !Array.isArray(data.jobs)||!data.jobs.length||!Number.isInteger(data.revision)){
+      !Array.isArray(data.jobs)||!Number.isInteger(data.revision)){
       throw new Error('此文件夹没有有效的批量修图任务');
     }
     const ids=new Set();
@@ -104,9 +115,15 @@
     return data;
   }
 
+  function safeJobLayerKey(job){
+    let hash=2166136261;
+    for(let index=0;index<job.id.length;index++){hash^=job.id.charCodeAt(index);hash=Math.imul(hash,16777619)}
+    return (job.id.replace(/[^\w-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32)||'job')+'-'+(hash>>>0).toString(36);
+  }
+
   function sourceLayer(src,job,width,height){
     return {
-      id:'original-'+job.id,name:'原图',type:'image',src,sourceImage:true,naturalWidth:width,naturalHeight:height,
+      id:'original-'+safeJobLayerKey(job),name:'原图',type:'image',src,sourceImage:true,naturalWidth:width,naturalHeight:height,
       x:0,y:0,scale:1,scaleX:1,scaleY:1,rotation:0,opacity:1,visible:true,locked:true,
       versions:[{src,label:'原图',time:job.created}]
     };
@@ -137,14 +154,14 @@
   function rejectedLayer(edit,result,job){
     const image=result.image, src=result.src, time=Date.now();
     return {
-      id:'candidate-'+job.id+'-'+crypto.randomUUID(),candidateFor:edit.key,
+      id:'candidate-'+crypto.randomUUID(),candidateFor:edit.key,
       name:edit.label+' · 待审候选',type:'image',src,naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight,
       x:0,y:0,scale:1,scaleX:1,scaleY:1,rotation:0,opacity:1,visible:false,locked:false,
       generationPrompt:result.prompt,generationInfo:result.info,versions:[{src,label:'AI 返回候选',time}]
     };
   }
 
-  function createController({analyze=analyzeVision,generate=generateCrop,update=()=>{}}={}){
+  function createController({analyze=analyzeVision,generate=generateEdit,update=()=>{}}={}){
     let directory=null, batch=null, busy='', pause=false, active=null;
     const deferred=new Map();
     const snapshots=new Map();
@@ -177,7 +194,8 @@
 
     async function create(root,{before,after,files,skill,instructions}){
       return exclusive('创建批次',async()=>{
-        if(!files.length||files.some(file=>!imageFile(file)))throw new Error('请选择待处理的图片文件');
+        const list=[...(files||[])].filter(Boolean);
+        if(list.some(file=>!imageFile(file)))throw new Error('请选择待处理的图片文件');
         const imported=skill?retouch.validateSkill(skill):null;
         if((before||after)&&(!imageFile(before)||!imageFile(after)))throw new Error('请选择成对的原图和修后样图');
         if(!imported&&(!imageFile(before)||!imageFile(after)))throw new Error('请导入原图和修后样图，或导入已有 Skill');
@@ -191,7 +209,7 @@
           await putProjectFile(created,record.samples.before,before);
           await putProjectFile(created,record.samples.after,after);
         }
-        for(const [index,file] of files.entries()){
+        for(const [index,file] of list.entries()){
           const id=String(index+1).padStart(3,'0')+'-'+cleanName(file.name);
           const original=inputFolder+'/'+id+suffix(file);
           await putProjectFile(created,original,file);
@@ -203,6 +221,25 @@
       },false);
     }
 
+    async function addJobs(files){
+      return exclusive('添加待修图片',async()=>{
+        if(!batch)throw new Error('请先创建或打开批次');
+        const list=[...(files||[])].filter(Boolean);
+        if(!list.length)throw new Error('请选择要添加的图片');
+        if(list.some(file=>!imageFile(file)))throw new Error('请选择待处理的图片文件');
+        const now=Date.now(),added=[];
+        for(const [index,file] of list.entries()){
+          const id=String(batch.jobs.length+index+1).padStart(3,'0')+'-'+cleanName(file.name);
+          const original=inputFolder+'/'+id+suffix(file);
+          await putProjectFile(directory,original,file);
+          added.push({id,name:file.name,original,created:now,status:'pending',phase:'locate',corrections:[]});
+        }
+        batch.jobs.push(...added);
+        await persist();
+        return added;
+      });
+    }
+
     async function open(handle){
       return exclusive('打开批次',async()=>{
         const data=validateManifest(await readJson(handle,manifestName));
@@ -212,7 +249,7 @@
     }
 
     async function learn(instructions){
-      return exclusive('对比修前修后样图',async()=>{
+      return exclusive('分析样图',async()=>{
         if(!batch?.samples||batch.approved)throw new Error('此批次的 Skill 无法重新提炼');
         batch.instructions=String(instructions??batch.instructions).slice(0,1000);
         const [before,after]=await Promise.all([
@@ -263,7 +300,7 @@
     }
 
     async function locateAll(){
-      return exclusive('定位修改区域',async()=>{
+      return exclusive('逐张分析待修图',async()=>{
         if(!batch?.approved)throw new Error('请先确认 Skill');
         await core.runQueue(batch.jobs,job=>job.status==='pending'&&!deferred.has(job.id),job=>locateJob(job),{
           changed:async()=>{await persist();notify();await applyDeferred()}, cancelled:()=>pause
@@ -278,7 +315,7 @@
         throw new Error('这张图片当前无法重识别');
       }
       if(!correction?.trim() && job.status!=='error')throw new Error('请输入需要纠正的目标或范围');
-      if(busy==='定位修改区域'){
+      if(busy==='逐张分析待修图'){
         deferred.set(id,{correction:correction.trim().slice(0,1500)});notify();return
       }
       await exclusive('重新定位',()=>core.runQueue([job],()=>true,()=>locateJob(job,correction.trim().slice(0,1500)),{
@@ -289,7 +326,7 @@
     async function skip(id){
       const job=batch?.jobs.find(item=>item.id===id);
       if(!job||job.phase!=='locate'||!['pending','ready','uncertain','error'].includes(job.status))return;
-      if(busy==='定位修改区域'){deferred.set(id,{skip:true});notify();return;}
+      if(busy==='逐张分析待修图'){deferred.set(id,{skip:true});notify();return;}
       return exclusive('跳过图片',async()=>{job.status='skipped';await persist()});
     }
 
@@ -297,6 +334,7 @@
       const root=await directory.getDirectoryHandle(projectFolder,{create:true});
       const folder=await root.getDirectoryHandle(job.id,{create:true});
       const old=await exists(()=>folder.getFileHandle(PROJECT_FILE))?await readProjectFolder(folder):null;
+      if(old?.project)AIPhotoProjectStorage.repairLayerIds(old.project);
       const record={
         root,folder,job,src,width:image.naturalWidth,height:image.naturalHeight,
         layers:old?.project.layers.filter(layer=>!layer.sourceImage).reverse()||[]
@@ -432,11 +470,11 @@
     }
 
     return {
-      create,open,learn,approve,locateAll,correct,skip,renderAllJobs,projectHandle,previewJob,sampleImages,
+      create,addJobs,open,learn,approve,locateAll,correct,skip,renderAllJobs,projectHandle,previewJob,sampleImages,
       sampleSources,jobThumbnails,reset,
       requestPause:()=>{pause=true;notify()}, state:()=>({batch,directory,busy,pause,active,deferred})
     };
   }
 
-  globalThis.AIPhotoBatchWorkbench = {createController,analyzeVision,generateCrop};
+  globalThis.AIPhotoBatchWorkbench = {createController,analyzeVision,generateEdit};
 }());

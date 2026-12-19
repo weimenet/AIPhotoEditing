@@ -87,8 +87,8 @@ async function exerciseBatchRetouch(exifBase64) {
   const after=new File([await AIPhotoBatchEdit.canvasBlob(sample)],'after.png',{type:'image/png'});
   const box=(x,y,w,h)=>[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}];
   const regions=[
-    {polygon:box(.2,.25,.17,.17),instruction:'修左侧局部'},
-    {polygon:box(.62,.6,.16,.16),instruction:'修右侧局部'}
+    {polygon:box(.1,.15,.45,.45),instruction:'缩小头部并优化头肩比'},
+    {polygon:box(.62,.6,.16,.16),instruction:'修右侧肩线'}
   ];
   const makeTarget=(status,items,reason='')=>({
     summary:reason,targets:[
@@ -97,22 +97,27 @@ async function exerciseBatchRetouch(exifBase64) {
         regions:[{polygon:box(.24,.62,.13,.1),instruction:'适度提亮与减黄'}]}
     ]
   });
-  let located=0, learnAttachments=0, firstRegionalCalls=0, resumed=false, otherGenerated=0;
+  let located=0, learnAttachments=0, firstRegionalCalls=0, resumed=false, otherGenerated=0, fullImageSent=true;
+  const analysisLog=[];
   const provider={
     analyze:async request=>{
       if(request.name==='retouch_recipe'){
         learnAttachments=request.images.length;
+        analysisLog.push('sample:'+request.images.length);
         return {title:'测试修图 Skill', summary:'样图中有两个局部修法', rules:[{
-          label:'肩线修型',target:'模特肩部',before:'圆肩线',method:'generate',instruction:'把肩线改直',
+          label:'肩线修型',targetPart:'人物 / 上装 / 肩线',intent:'优化肩部廓形，让直角肩更利落',target:'模特肩部',
+          before:'圆肩线',method:'generate',instruction:'把肩线改直并向外舒展',magnitude:'中等：肩宽相对头宽增加约 3%–5%',
           expected:'保留原有光影的直角肩',protect:'保留面料纹理',scope:'local',targetColor:'',colorSamples:[],
           lightness:0,a:0,b:0
         },{
-          label:'肤色祛黄',target:'露出的皮肤',before:'偏黄',method:'adjust-color',instruction:'提亮并轻微减黄',
+          label:'肤色祛黄',targetPart:'人物 / 露出的皮肤',intent:'提亮肤色并减轻偏黄',target:'露出的皮肤',
+          before:'偏黄',method:'adjust-color',instruction:'提亮并轻微减黄',magnitude:'轻微',
           expected:'保留本图明暗层次',protect:'纹理自然',scope:'local',targetColor:'',colorSamples:[],
           lightness:8,a:0,b:-8
         }]};
       }
       located++;
+      analysisLog.push('locate:'+request.images.length);
       if(located<=2)return makeTarget('uncertain',[],'有两个相似边缘，无法直接定位');
       if(located===3)return makeTarget('apply',[regions[0]]);
       if(!request.prompt.includes('明确右边'))return makeTarget('uncertain',[],'仍需要说明可见部位');
@@ -120,22 +125,24 @@ async function exerciseBatchRetouch(exifBase64) {
     },
     generate:async(request,label,onTask,resume)=>{
       const source=await AIPhotoBatchEdit.loadImage(request.source);
-      if(request.crop.width>=80||request.crop.height>=120)throw new Error('送入了全图');
-      if(label.startsWith('photo-one')&&request.edit.key==='edit-1-1')firstRegionalCalls++;
-      if(label.startsWith('photo-one')&&request.edit.key==='edit-1-2'){
+      if(request.crop||source.naturalWidth!==80||source.naturalHeight!==120)fullImageSent=false;
+      if(label.startsWith('样图 一')&&request.edit.key==='edit-1-1')firstRegionalCalls++;
+      if(label.startsWith('样图 一')&&request.edit.key==='edit-1-2'){
         if(!resume){
           await onTask({id:'saved-provider-task',model:'example',origin:'https://image.example'});
           throw new Error('模拟取回连接暂时失败');
         }
         resumed=resume.id==='saved-provider-task';
       }
-      if(label.startsWith('photo-three'))otherGenerated++;
+      if(label.startsWith('样图三'))otherGenerated++;
       const generated=mk(source.naturalWidth,source.naturalHeight);
       const ctx=generated.getContext('2d');ctx.drawImage(source,0,0);
       ctx.fillStyle='#f03542';
       ctx.beginPath();
       request.outline.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](p.x*generated.width,p.y*generated.height));
       ctx.closePath();ctx.fill();
+      // 目标部位之外也画一块红色：生成不受限制，但回贴蒙版必须把它挡在外面。
+      ctx.fillRect(2,100,10,10);
       const src=generated.toDataURL('image/png');
       return {src,image:await AIPhotoBatchEdit.loadImage(src),prompt:request.edit.prompt,
         info:{model:'example',taskId:resume?.id||'example-result',time:new Date().toISOString()}};
@@ -143,7 +150,7 @@ async function exerciseBatchRetouch(exifBase64) {
   };
   let controller=AIPhotoBatchWorkbench.createController(provider);
   let batch=await controller.create(folderRoot,{before,after,files:[
-    makeSource('photo-one.jpg'),makeSource('photo-two.jpg'),makeSource('photo-three.jpg')
+    makeSource('样图 一 (1).jpg'),makeSource('样图二.jpg'),makeSource('样图三.jpg')
   ]});
   const folder=controller.state().directory;
   const skill=await controller.learn('');
@@ -171,7 +178,7 @@ async function exerciseBatchRetouch(exifBase64) {
     ctx.drawImage(image,0,0);
     return Array.from(ctx.getImageData(x,y,1,1).data);
   };
-  const outside=pixel(actual,4,4).join(',')===pixel(original,4,4).join(',');
+  const outside=pixel(actual,4,4).join(',')===pixel(original,4,4).join(',')&&pixel(actual,5,105).join(',')===pixel(original,5,105).join(',');
   const inside=pixel(actual,22,38);
   const bytes=await (await fetch(output)).arrayBuffer();
   const metadata=new TextDecoder().decode(bytes).includes('2024:06:07 11:22:33');
@@ -181,6 +188,15 @@ async function exerciseBatchRetouch(exifBase64) {
   const versions=resumedLayer.versions.length;
   const undo=completeProject.undo.entries.length;
   const historicalTask=resumedLayer.generationInfo.taskId;
+  const originalId=completeProject.project.layers.find(layer=>layer.sourceImage)?.id||'';
+  const legacy=validateProject({
+    width:120,height:80,originalSrc:completeProject.project.originalSrc,elements:[],selectedLayerIds:['original-001-样图 一 (1)'],
+    layers:[
+      {id:'original-001-样图 一 (1)',name:'原图',src:completeProject.project.originalSrc},
+      {id:'adjust-曲线 1',name:'曲线',type:'adjustment',clip:true,clipTarget:'original-001-样图 一 (1)'}
+    ]
+  });
+  const legacyRepair=!/[^\w-]/.test(legacy.layers[0].id)&&legacy.layers[0].id===legacy.layers[1].clipTarget&&legacy.selectedLayerIds[0]===legacy.layers[0].id;
   await openProjectDirectory(project);
   const originalProjectPath=projectSession.folder.path;
   const localColor=state.layers.find(layer=>layer.batchRegion?.method==='adjust-color');
@@ -194,9 +210,19 @@ async function exerciseBatchRetouch(exifBase64) {
   markDirty();
   const nestedSave=await saveProject(true)&&projectSession.folder.path===originalProjectPath;
   const savedRules=(await readProjectFolder(project)).project.batch.skill.rules.length;
+  const savedSkill=(await readProjectFolder(project)).project.batch.skill;
+  const semantic=savedSkill.version===2&&skill.rules.every(rule=>rule.targetPart&&rule.intent&&rule.magnitude);
+  const relaxed=window.AIPhotoBatchRetouch.validatePlan({summary:'',targets:[
+    {ruleId:'edit-1',status:'apply',confidence:.9,reason:'',regions:[{polygon:box(0,0,1,1),instruction:'整体缩头'}]},
+    {ruleId:'edit-2',status:'absent',confidence:.9,reason:'无',regions:[]}
+  ]},skill,{width:120,height:80});
+  const envelopeRelaxed=relaxed.regions.length===1&&relaxed.issues.length===0&&/修图动机/.test(relaxed.regions[0].prompt);
   return {
-    learnAttachments,initial,stillUncertain,blocked,beforeResume,partialLayers:partial.project.layers.length,
+    learnAttachments,analysisLog,fullImageSent,semantic,envelopeRelaxed,
+    staged:analysisLog[0]==='sample:'+learnAttachments&&analysisLog.slice(1,4).join(',')==='locate:1,locate:1,locate:1'&&analysisLog.slice(1).every(entry=>/^locate:[12]$/.test(entry)),
+    initial,stillUncertain,blocked,beforeResume,partialLayers:partial.project.layers.length,
     final,firstRegionalCalls,resumed,otherGenerated,outside,inside,metadata,versions,undo,historicalTask,nestedSave,savedRules,adjusted,
+    originalId,legacyRepair,
     files:[...window.__mock.files.keys()].filter(path=>path.startsWith(folder.path)&&path.includes('/审查 PNG/')).length,
     width:actual.naturalWidth,height:actual.naturalHeight
   };
@@ -354,7 +380,8 @@ function mockInstaller() {
 
   const m = {
     files: new Map(), dirs: new Set(['/', '/mock', '/mock/Pictures', '/mock/Pictures/AIPhotoEditing']),
-    calls: [], opened: [], savedConfig: null, finishCalls: 0, pickResult: null, saveResult: null
+    calls: [], opened: [], savedConfig: null, finishCalls: 0, pickResult: null, saveResult: null,
+    codexReady: location.pathname !== '/setup.html'
   };
   function ensureParents(p) {
     let d = dirname(p);
@@ -371,18 +398,20 @@ function mockInstaller() {
     switch (command) {
       case 'native_boot': return JSON.parse(JSON.stringify(BOOT));
       case 'native_chatgpt_status': return { loggedIn: !!m.authorized, email: m.authorized ? 'studio@example.test' : null, pending: false };
-      case 'native_chatgpt_authorize': m.authorized = true; return { pending: true };
+      case 'native_chatgpt_authorize':
+        if (!m.codexReady) throw 'AIPHOTO_CODEX_MISSING';
+        m.authorized = true; return { pending: true };
       case 'native_chatgpt_models': return { models: [{ slug: 'test-vision', display_name: 'Test Vision' }] };
       case 'native_ensure_backend': return { ok: false, error: '集成测试未启动本机模型代理' };
       case 'native_check_dependencies': return {
-        platform: 'macos', pythonReady: true, codexDetected: false,
+        platform: 'macos', pythonReady: true, codexDetected: m.codexReady,
         items: [
           { id: 'python', label: 'Python 运行时', detail: '用于启动本机授权与模型代理服务。', ok: true, version: 'Python 3.12.16', path: '/runtime/python/bin/python3', required: false, manualUrl: 'https://www.python.org/downloads/', manualHint: '' },
-          { id: 'codex', label: 'Codex CLI', detail: '用于 GPT 识图与分析。', ok: false, version: null, path: null, required: false, manualUrl: 'https://github.com/openai/codex/releases', manualHint: '手动安装后点击重新检测。' },
+          { id: 'codex', label: 'Codex CLI', detail: '用于浏览器授权与 GPT 分析。', ok: m.codexReady, version: null, path: null, required: false, manualUrl: 'https://github.com/openai/codex/releases', manualHint: '手动安装后点击重新检测。' },
           { id: 'backend', label: '本机授权服务脚本', detail: 'auth_service.py', ok: true, version: null, path: '/installer/backend/auth_service.py', required: true, manualUrl: '', manualHint: '' }
         ]
       };
-      case 'native_install_dependencies': return { ok: true, stdout: 'mock' };
+      case 'native_install_dependencies': m.codexReady = true; return { ok: true, stdout: 'mock' };
       case 'native_stat': {
         const p = norm(args.path);
         return { exists: m.dirs.has(p) || m.files.has(p), isDir: m.dirs.has(p), isFile: m.files.has(p), size: m.files.has(p) ? m.files.get(p).bytes.length : 0 };
@@ -619,7 +648,7 @@ async function main() {
     check(info.folderRoot === '/mock/Pictures/AIPhotoEditing', '默认项目目录来自 native_boot', info.folderRoot);
     check(info.calls.includes('native_boot') && info.calls.includes('native_chatgpt_status') && !info.calls.includes('native_ensure_backend'), '启动时读取桌面授权状态，不启动分析进程', info.calls);
     await cdp.evaluate("$('#settingsBtn').click(); document.querySelector('[data-auth-mode=local]').click(); $('#browserAuth').click(); 1");
-    await cdp.waitFor("$('#authStatus').textContent==='ChatGPT 已授权' && $('#cfgAnalysisModel').value==='test-vision'", 8000);
+    await cdp.waitFor("$('#authStatus').textContent==='Codex 已登录' && $('#cfgAnalysisModel').value==='test-vision'", 8000);
     const settingsAuth = await cdp.evaluate(`({
       email: $('#authDetail').textContent, model: $('#cfgAnalysisModel').value,
       backendCalls: window.__mock.calls.filter(c=>c[0]==='native_ensure_backend').length,
@@ -841,16 +870,19 @@ async function main() {
     check(closeGuard.listener && closeGuard.dirty === false && closeGuard.writes > 0 && closeGuard.closeReady === 1,
       '桌面壳关闭窗口前先完成保存再通知关闭', closeGuard);
     const batch = await cdp.evaluate('('+exerciseBatchRetouch.toString()+')('+JSON.stringify(jpegMetadataFixture().toString('base64'))+')');
-    check(batch.learnAttachments>=2 && batch.initial.join(',')==='uncertain,uncertain,ready' && batch.stillUncertain && batch.blocked,
-      '双图提炼、逐张定位和重复纠正先于生图', batch);
+    check(batch.staged && batch.learnAttachments>=2 && batch.initial.join(',')==='uncertain,uncertain,ready' && batch.stillUncertain && batch.blocked,
+      '批量分析分阶段执行（先样图对比、再逐张单图定位），重复纠正先于生图', { staged: batch.staged, analysisLog: batch.analysisLog });
     check(batch.beforeResume.join(',')==='error,skipped,done' && batch.partialLayers===3 &&
       batch.final.join(',')==='done,skipped,done' && batch.firstRegionalCalls===1 && batch.otherGenerated===1 && batch.resumed,
       '失败后打开批次续跑，保留成功区域和原生图任务，跳过图不生图', batch);
     check(batch.outside && batch.inside[0]>185 && batch.metadata && batch.files===2 && batch.width===80 && batch.height===120,
-      '最小裁片通过蒙版回贴，输出原图尺寸和原图 EXIF', batch);
+      '生成阶段发送完整原图，回贴只保留语义包络内实际变化的像素，输出原图尺寸和原图 EXIF', batch);
+    check(batch.fullImageSent && batch.semantic && batch.envelopeRelaxed,
+      'Skill 记录语义部位、动机与相对幅度，样图规则可接受覆盖整图的语义包络', { fullImageSent: batch.fullImageSent, semantic: batch.semantic, envelopeRelaxed: batch.envelopeRelaxed });
     check(batch.versions===3 && batch.undo===3 && batch.historicalTask==='saved-provider-task' && batch.nestedSave && batch.savedRules===2,
       '每张保留工作台图层和生图历史，重新打开后保存到原工程', batch);
     check(batch.adjusted, '打开批次工程后可从处理前裁片重调颜色并新增版本', batch);
+    check(/^[\w-]+$/.test(batch.originalId) && batch.legacyRepair, '含中文和空格的待修文件名生成合法图层 id，旧版检查点图层 id 自动修复', { originalId: batch.originalId, legacyRepair: batch.legacyRepair });
     const transport=await cdp.evaluate('('+exerciseGenerationResume.toString()+')()');
     check(transport.posts===1&&transport.polls===2&&transport.uploadedRatio==='4:3'&&transport.transient&&
       transport.taskId==='mock-task'&&transport.resultCount===1,'异步生图适配器在连接失败后继续查询同一任务',transport);
@@ -888,15 +920,19 @@ async function main() {
     check(wizard.activePanel === 'env' && wizard.steps[0] === 'active', '首次运行自动进入 setup.html 的「运行环境」步骤', wizard);
     check(wizard.depItems.length === 3 && wizard.depItems[0].includes('ok') && wizard.depItems[1].includes('missing'), '依赖检测列表渲染（已就绪 / 缺失）', wizard.depItems);
 
-    await cdp.evaluate("document.querySelector('#nextBtn').click(); document.querySelector('[data-gpt-mode=local]').click(); document.querySelector('#gptLoginBtn').click(); 1");
+    await cdp.evaluate("window.confirm=(message)=>{window.__mock.downloadPrompt=message;return true}; document.querySelector('#nextBtn').click(); document.querySelector('[data-gpt-mode=local]').click(); document.querySelector('#gptLoginBtn').click(); 1");
     await cdp.waitFor("document.querySelector('#gptAuthStatus').textContent.includes('已连接')", 7000);
     const oauth = await cdp.evaluate(`({
       detail: document.querySelector('#gptAuthDetail').textContent,
-      calls: window.__mock.calls.map(call => call[0])
+      calls: window.__mock.calls.map(call => call[0]),
+      prompt: window.__mock.downloadPrompt
     })`);
-    check(oauth.detail === 'studio@example.test' && oauth.calls.includes('native_chatgpt_authorize') &&
-      !oauth.calls.includes('native_ensure_backend') && !oauth.calls.includes('native_install_dependencies'),
-    '精简版缺少 Codex 时仍能直接发起浏览器授权并更新账号状态', oauth);
+    check(oauth.detail === 'studio@example.test' && oauth.prompt?.includes('Codex CLI') &&
+      oauth.calls.filter(name => name === 'native_chatgpt_authorize').length === 2 &&
+      oauth.calls.indexOf('native_install_dependencies') > oauth.calls.indexOf('native_chatgpt_authorize') &&
+      oauth.calls.lastIndexOf('native_chatgpt_authorize') > oauth.calls.indexOf('native_install_dependencies') &&
+      !oauth.calls.includes('native_ensure_backend'),
+    '精简版缺少 Codex 时先提示下载，安装后继续浏览器授权', oauth);
     await cdp.evaluate("document.querySelector('[data-gpt-mode=key]').click(); 1");
 
     // click "下一步" through image / folder to finish

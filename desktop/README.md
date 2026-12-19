@@ -66,9 +66,9 @@ macOS `~/Library/Application Support/com.aiphoto.workbench/`）。结构：`{ "s
 
 ### 2.3 浏览器授权与 GPT 分析
 
-- 桌面向导和工作台设置通过 `native_chatgpt_authorize` 打开系统默认浏览器。Tauri 接收 OpenAI 回调，并把凭据写入当前用户的 `app_config_dir()/chatgpt/`。该流程可在 Python 和 Codex 都未安装时使用。 [OpenAI 授权流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
-- 单图识图和批量分析通过 `native_chatgpt_analyze` 启动 Python 分析进程，由它将图片、提示词和结果格式交给 `codex app-server`。Codex 使用工作台已获授权的 ChatGPT 套餐权限，工作台在凭据临近过期时续期。GPT 模型列表来自已授权账号，底栏的「GPT 已授权」可打开 ChatGPT 用量页。 [OpenAI Codex 接入方式](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
-- 完整版优先使用随包的 Codex 和 Python。精简版可复用已安装的组件，缺失时在发起分析后提示下载。下载通过已有安装脚本校验，用户确认后安装到应用数据目录并重试原分析。
+- 桌面向导和工作台设置向 `codex app-server` 请求登录链接，并直接打开系统默认浏览器。Codex 接收回调、保存和续期会话。工作台为 Codex 使用独立的 `app_config_dir()/codex/` 目录，首次使用时在工作台发起一次浏览器登录。 [官方 Codex 登录接口](https://learn.chatgpt.com/docs/app-server#3-log-in-with-chatgpt-browser-flow)
+- 单图识图和批量分析经 `native_chatgpt_analyze` 启动 Python 分析进程，将图片、提示词和结果格式交给同一配置下的 `codex app-server`。模型列表读取工作台 Codex 的模型目录。
+- 完整版优先使用随包的 Codex 和 Python。精简版可复用已安装的组件。浏览器授权时缺少 Codex，或分析时缺少 Codex 或 Python，工作台会提示下载。用户确认后，安装脚本校验组件，并在安装完成后重试当前操作。
 - 非内置生图供应商的模型列表仍按需使用 `native_ensure_backend` 启动本机 HTTP 代理，日志写入 `app_log_dir()/auth_service.log`。浏览器版继续使用 `auth_service.py` 的本机 HTTP 路径。
 
 ## 3. 版本锁定（`config/dependencies.json`）

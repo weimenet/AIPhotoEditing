@@ -307,10 +307,23 @@
   }
 
   /* ── 上传：待修区 / 样图对比 ───────────────────────────────────── */
-  function addPendingFiles(fileList){
-    if(controller.state().batch)return;
+  async function addPendingFiles(fileList){
     const files=[...(fileList||[])].filter(isImageFile);
     if(!files.length){say('请选择图片文件');return}
+    const current=controller.state();
+    if(current.busy){say('正在'+current.busy+'，请稍后再添加');return}
+    if(current.batch){
+      error='';
+      try{
+        await controller.addJobs(files);
+        void loadJobThumbs();
+        refresh();
+      }catch(caught){
+        if(caught?.name!=='AbortError')error=caught?.message||String(caught);
+        refresh();
+      }
+      return;
+    }
     const fresh=files.filter(file=>!draft.files.some(item=>item.name===file.name&&item.size===file.size));
     if(!fresh.length){say('这些图片已在待修区');return}
     fresh.forEach(file=>pendingUrls.set(file,URL.createObjectURL(file)));
@@ -367,9 +380,9 @@
     const count=$('#batchPendingCount'),empty=$('#batchPendingEmpty'),drop=$('#batchDropZone');
     if(batch){
       const jobs=batch.jobs;
-      if(count)count.textContent=jobs.length+' 张';
-      if(drop)drop.hidden=true;
-      if(empty){empty.hidden=jobs.length>0;empty.textContent='当前批次没有待修图片'}
+      if(count)count.textContent=jobs.length?jobs.length+' 张':'';
+      if(drop)drop.hidden=false;
+      if(empty){empty.hidden=jobs.length>0;empty.textContent='还没有待修图片'}
       host.innerHTML=jobs.map(job=>{
         const thumb=jobThumbUrls[job.id];
         return `<button type="button" class="batch-thumb${selectedJobId===job.id?' active':''}" data-thumb-job="${esc(job.id)}" data-status="${esc(job.status)}" title="${esc(job.name)} · ${esc(stateNames[job.status]||job.status)}">
@@ -415,13 +428,13 @@
       body=`<p class="small batch-comment">已生成「${esc(batch.skill.title)}」· ${batch.skill.rules.length} 条规则，请在下方编辑修正。</p>`
         +(batch.samples?`<label class="batch-field">样图补充说明（可选）<textarea id="batchGuidance" rows="2" maxlength="1000" placeholder="例如：样图裁切可忽略，肩型按成片处理">${esc(draft.guidance||batch.instructions||'')}</textarea></label>`:'');
     }else{
-      const canAnalyze=batch?!!batch.samples:draft.files.length>0&&((!!draft.before&&!!draft.after)||!!draft.imported);
+      const canAnalyze=batch?!!batch.samples:((!!draft.before&&!!draft.after)||!!draft.imported);
       body=`<p class="small batch-comment">${summaryLine(batch)}</p>
         <label class="batch-field">样图补充说明（可选）<textarea id="batchGuidance" rows="2" maxlength="1000" placeholder="例如：样图裁切可忽略，肩型按成片处理">${esc(draft.guidance||batch?.instructions||'')}</textarea></label>
         ${batch?'':`<label class="batch-field">已有 Skill（可选）<input id="batchImportedSkill" type="file" accept=".json,application/json">${draft.imported?`<span class="small">${esc(draft.imported.name)}（将跳过样图分析）</span>`:''}</label>`}
         <div class="tool-row-buttons">${btn('learn','自动分析',!!busy||!canAnalyze,true)}</div>`;
     }
-    const badge=approved?'已完成':hasSkill?'待编辑修正':busy==='对比修前修后样图'?'分析中':batch?'待分析':'待开始';
+    const badge=approved?'已完成':hasSkill?'待编辑修正':busy==='分析样图'?'分析中':batch?'待分析':'待开始';
     return `<section class="batch-stage" data-stage="analyze" data-state="${approved?'done':'on'}">
       <div class="batch-stage-head"><h3><span class="batch-step">1</span>自动分析</h3><span class="batch-stage-badge">${badge}</span></div>
       ${body}
@@ -437,8 +450,11 @@
       <summary>${esc(rule.label)} · ${esc(methodNames[rule.method]||rule.method)}</summary>
       <div class="batch-file-grid">
         ${ruleField(index,'label','规则名称',rule.label)}
+        ${ruleField(index,'targetPart','目标部位',rule.targetPart)}
+        ${ruleField(index,'intent','修图动机',rule.intent,true)}
         ${ruleField(index,'target','如何定位',rule.target,true)}
         ${ruleField(index,'instruction','怎么改',rule.instruction,true)}
+        ${ruleField(index,'magnitude','相对幅度',rule.magnitude)}
         ${ruleField(index,'expected','目标效果',rule.expected,true)}
         ${ruleField(index,'protect','保护细节',rule.protect,true)}
         ${rule.method==='match-color'?ruleField(index,'targetColor','成片目标色',rule.targetColor):''}
@@ -458,10 +474,10 @@
     }else if(hasSkill&&batch){
       const skill=skillDraft||batch.skill;
       body=`<label class="batch-field">Skill 名称<input id="batchSkillTitle" value="${esc(skill.title)}" maxlength="100"></label>
-        <p class="small batch-comment">${esc(skill.summary||'检查每条规则的定位目标、修改方式和目标效果。')}</p>
+        <p class="small batch-comment">${esc(skill.summary||'检查每条规则的修图动机、目标部位、相对幅度和目标效果。')}</p>
         ${skill.rules.map((rule,index)=>ruleEditor(rule,index,busy)).join('')}
         ${skill.rules.length?'':'<p class="small">没有可执行的修改规则。可以补充说明后重新分析。</p>'}
-        <div class="tool-row-buttons">${batch.samples?btn('learn','重新分析',!!busy):''}${btn('approve','确认 Skill',!!busy,true)}</div>`;
+        <div class="tool-row-buttons">${batch.samples?btn('learn','重新分析',!!busy):''}${batch.jobs.some(job=>job.status==='pending')?btn('approve-locate','确认并逐张分析待修图',!!busy,true):btn('approve','确认 Skill',!!busy,true)}</div>`;
     }else{
       body='<p class="small batch-comment">完成自动分析后，可在这里检查并修正每条修图规则。</p>';
     }
@@ -473,7 +489,7 @@
   function jobCard(job,busy,deferred){
     const correctable=job.phase==='locate'&&['uncertain','error'].includes(job.status);
     const canSkip=job.phase==='locate'&&['pending','ready','uncertain','error'].includes(job.status);
-    const canQueue=!busy||busy==='定位修改区域';
+    const canQueue=!busy||busy==='逐张分析待修图';
     const rowButton=(action,label,disabled=false)=>`<button type="button" class="btn" data-batch-job="${esc(job.id)}" data-batch-action="${action}" ${disabled?'disabled':''}>${label}</button>`;
     const messages=[...(job.error?[job.error]:[]),...(job.plan?.issues||[]),...(job.warnings||[])];
     const explanation=messages.length?`<ul class="batch-issues">${messages.map(message=>'<li>'+esc(message)+'</li>').join('')}</ul>`
@@ -482,7 +498,7 @@
       <header><strong>${esc(job.name)}</strong><span class="batch-status">${esc(stateNames[job.status]||job.status)}
         ${deferred.has(job.id)?' · 已排队':''}${job.activeRegion?' · '+esc(job.activeRegion):''}</span></header>
       ${explanation}
-      ${job.plan?.regions?.length?`<p class="small">${job.plan.regions.length} 个区域 · ${esc(job.plan.regions.map(region=>region.label).join('、'))}</p>`:''}
+      ${job.plan?.regions?.length?`<p class="small">${job.plan.regions.length} 个部位 · ${esc(job.plan.regions.map(region=>region.label).join('、'))}</p>`:''}
       ${job.plan?.absent?.length?`<p class="small">本图无需应用 · ${esc(job.plan.absent.map(item=>item.label).join('、'))}</p>`:''}
       ${correctable?`<label class="batch-field">纠正识别<textarea rows="2" maxlength="1500" data-batch-correction="${esc(job.id)}" placeholder="例如：只修画面右侧清楚可见的肩线">${esc(corrections.get(job.id)||'')}</textarea></label>`:''}
       <div class="tool-row-buttons">
@@ -495,11 +511,11 @@
       </div>
     </article>`;
   }
-  function runStage(batch,busy,pause,deferred){
+  function runStage(batch,busy,pause,deferred,active){
     if(!batch?.approved){
       return `<section class="batch-stage" data-stage="run" data-state="off">
         <div class="batch-stage-head"><h3><span class="batch-step">3</span>批量执行</h3><span class="batch-stage-badge">未开始</span></div>
-        <p class="small batch-comment">确认 Skill 后，可定位修改区域并开始批量修图。</p>
+        <p class="small batch-comment">确认 Skill 后，可逐张分析待修图并开始批量修图。</p>
       </section>`;
     }
     const {jobs}=batch;
@@ -508,27 +524,30 @@
     const ready=jobs.filter(job=>job.status==='ready').length;
     const done=jobs.filter(job=>job.status==='done').length;
     const skipped=jobs.filter(job=>job.status==='skipped').length;
-    const locating=busy==='定位修改区域',rendering=busy==='批量修图';
-    const badge=locating?'定位中':rendering?'修图中':done===jobs.length?'已完成':'进行中';
-    return `<section class="batch-stage" data-stage="run" data-state="${done===jobs.length?'done':'on'}">
+    const locating=busy==='逐张分析待修图',rendering=busy==='批量修图';
+    const activeJob=locating?jobs.find(job=>job.id===active):null;
+    const analyzed=jobs.filter(job=>job.phase==='locate'&&!['pending','locating'].includes(job.status)).length;
+    const allDone=jobs.length>0&&done===jobs.length;
+    const badge=locating?'分析中':rendering?'修图中':!jobs.length?'待上传':allDone?'已完成':'进行中';
+    return `<section class="batch-stage" data-stage="run" data-state="${allDone?'done':jobs.length?'on':'off'}">
       <div class="batch-stage-head"><h3><span class="batch-step">3</span>批量执行</h3><span class="batch-stage-badge">${badge}</span></div>
       <div class="tool-row-buttons">
-        ${btn('locate','定位修改区域',!!busy||!pending,true)}
+        ${btn('locate','逐张分析待修图',!!busy||!pending,true)}
         ${btn('render','开始批量修图',!!busy||!ready||!!pending||!!issues,true)}
         ${locating||rendering?btn('pause',pause?'正在暂停':'暂停',pause):''}
       </div>
-      <p class="small batch-comment">${jobs.length} 张 · ${ready} 待修 · ${issues} 待纠正 · ${done} 已输出 · ${skipped} 已跳过</p>
+      <p class="small batch-comment">${locating?(activeJob?`正在分析：${esc(activeJob.name)}（${analyzed} / ${jobs.length}）`:`逐张分析待修图（${analyzed} / ${jobs.length}）`):jobs.length?`${jobs.length} 张 · ${ready} 待修 · ${issues} 待纠正 · ${done} 已输出 · ${skipped} 已跳过`:'待修区还没有图片，上传后即可逐张分析待修图。'}</p>
       <div class="batch-jobs">${jobs.map(job=>jobCard(job,busy,deferred)).join('')}</div>
     </section>`;
   }
   function taskHtml(){
-    const {batch,directory,busy,pause,deferred}=controller.state();
+    const {batch,directory,busy,pause,deferred,active}=controller.state();
     return `${directory?`<p class="small batch-location">批次目录：${esc(directory.path||directory.name)}</p>`:''}
       <p class="batch-live small" aria-live="polite">${esc(busy?'正在'+busy+'…':notice)}</p>
       ${error?`<p class="batch-error" role="alert">${esc(error)}</p>`:''}
       ${analyzeStage(batch,busy)}
       ${refineStage(batch,busy)}
-      ${runStage(batch,busy,pause,deferred)}`;
+      ${runStage(batch,busy,pause,deferred,active)}`;
   }
   function renderPreview(){
     const host=$('#batchPreview');if(!host)return;
@@ -587,7 +606,7 @@
     panel.addEventListener('keydown',event=>{
       if(event.target.closest?.('#batchDropZone')&&(event.key==='Enter'||event.key===' ')){
         event.preventDefault();
-        if(canUpload())$('#batchSourceFiles')?.click();
+        $('#batchSourceFiles')?.click();
       }
     });
     panel.querySelectorAll('.batch-pane-view').forEach(view=>{
@@ -620,13 +639,13 @@
     });
     const drop=$('#batchDropZone');
     drop.addEventListener('click',event=>{
-      if(event.target.closest('input')||!canUpload())return;
+      if(event.target.closest('input'))return;
       $('#batchSourceFiles')?.click();
     });
     drop.addEventListener('dragover',event=>{
       if(!hasFiles(event))return;
       event.preventDefault();
-      if(canUpload()){event.stopPropagation();drop.classList.add('drag-over')}
+      event.stopPropagation();drop.classList.add('drag-over');
     });
     drop.addEventListener('dragleave',event=>{
       if(!drop.contains(event.relatedTarget))drop.classList.remove('drag-over');
@@ -634,7 +653,7 @@
     drop.addEventListener('drop',event=>{
       event.preventDefault();event.stopPropagation();
       drop.classList.remove('drag-over');
-      if(canUpload())addPendingFiles(event.dataTransfer.files);
+      addPendingFiles(event.dataTransfer.files);
     });
   }
   function onClick(event){
@@ -758,7 +777,6 @@
     }
     if(action==='learn'){
       if(!batch){
-        if(!draft.files.length)throw new Error('请先在待修区上传待修图片');
         const imported=draft.imported?retouchSkillFromFile(await draft.imported.text()):null;
         if(!imported&&(!draft.before||!draft.after))throw new Error('请上传原图和修后样图，或导入已有 Skill');
         const root=await writableProjectRoot(true);
@@ -777,9 +795,10 @@
         skillDraft=structuredClone(skill);
       }
     }
-    if(action==='approve'){
+    if(action==='approve'||action==='approve-locate'){
       await controller.approve(skillDraft||batch.skill);
       skillDraft=null;
+      if(action==='approve-locate'&&controller.state().batch?.jobs.some(job=>job.status==='pending'))await controller.locateAll();
     }
     if(action==='export-skill'){
       await download(new Blob([JSON.stringify(batch.skill,null,2)],{type:'application/json'}),safeProjectName(batch.skill.title)+'.skill.json');

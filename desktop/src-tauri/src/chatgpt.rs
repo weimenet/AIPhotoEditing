@@ -1,34 +1,20 @@
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
-use reqwest::{blocking::Client, redirect::Policy, Url};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
-use tiny_http::{Header, Response, Server, StatusCode};
-use uuid::Uuid;
+use tempfile::TempDir;
+use url::Url;
 
-const ISSUER: &str = "https://auth.openai.com";
-const AUTHORIZE: &str = "https://auth.openai.com/api/accounts/authorize";
-const TOKEN: &str = "https://auth.openai.com/api/accounts/oauth/token";
-const JWKS: &str = "https://auth.openai.com/.well-known/jwks.json";
-const RESOURCE: &str = "https://api.openai.com/v1";
-const APP_ID: &str = "aiphoto-workbench";
-const PLAN_SCOPE: &str = "chatgpt.tokens.use.direct";
-const NOT_AUTHORIZED: &str = "请先在工作台设置中使用浏览器授权 ChatGPT。";
+const NEED_LOGIN: &str = "请先在工作台设置中通过浏览器登录 Codex。";
+const RPC_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
-pub struct Authorization {
-    attempt: Mutex<Attempt>,
-    credentials: Mutex<()>,
-}
+pub struct Authorization(Mutex<Attempt>);
 
 #[derive(Default)]
 struct Attempt {
@@ -36,511 +22,345 @@ struct Attempt {
     error: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
-struct Session {
-    client_id: String,
-    subject: String,
-    email: Option<String>,
-    access_token: String,
-    refresh_token: String,
-    scope: String,
-    expires_at: u64,
-}
-
-impl Session {
-    fn authorized(&self) -> bool {
-        !self.refresh_token.is_empty()
-            && self
-                .scope
-                .split_whitespace()
-                .any(|scope| scope == PLAN_SCOPE)
-    }
-}
-
-#[derive(Deserialize)]
-struct Tokens {
-    access_token: String,
-    refresh_token: Option<String>,
-    id_token: Option<String>,
-    scope: Option<String>,
-    expires_in: u64,
-}
-
-#[derive(Deserialize)]
-struct Identity {
-    sub: String,
-    email: Option<String>,
-    nonce: String,
-}
-
-fn directory(app: &AppHandle) -> Result<PathBuf, String> {
+fn home(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
-        .map(|dir| dir.join("chatgpt"))
-        .map_err(|_| "无法定位工作台的授权目录。".into())
+        .map(|directory| directory.join("codex"))
+        .map_err(|_| "无法定位工作台的 Codex 配置目录。".into())
 }
 
-fn save(path: &Path, data: &[u8]) -> Result<(), String> {
-    let directory = path.parent().ok_or("授权路径无效。")?;
-    let write = || -> std::io::Result<()> {
-        fs::create_dir_all(directory)?;
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        file.write_all(data)?;
-        file.as_file().sync_all()?;
-        file.persist(path).map_err(|error| error.error)?;
-        Ok(())
-    };
-    write().map_err(|_| "无法保存工作台授权凭据。".into())
+fn cache(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "无法定位工作台的 Codex 缓存。")?
+        .join("codex-analysis");
+    fs::create_dir_all(&directory).map_err(|_| "无法创建工作台的 Codex 缓存。")?;
+    Ok(directory)
 }
 
-fn read_session(dir: &Path) -> Result<Option<Session>, String> {
-    match fs::read(dir.join("session.json")) {
-        Ok(value) => serde_json::from_slice(&value)
-            .map(Some)
-            .map_err(|_| "工作台保存的授权记录无法读取。".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("无法读取工作台授权凭据。".into()),
+fn prepare_home(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = home(app)?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&directory)
+        .map_err(|_| "无法创建工作台的 Codex 配置目录。")?;
+    Ok(directory)
+}
+
+fn configure_process(command: &mut Command, codex_home: &Path) {
+    command.env("CODEX_HOME", codex_home);
+    for name in [
+        "CODEX_ACCESS_TOKEN",
+        "CODEX_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "CODEX_PROFILE",
+        "CODEX_SQLITE_HOME",
+        "CODEX_LOG",
+        "AIPHOTO_CHATGPT_TOKEN",
+        "RUST_LOG",
+        "RUST_BACKTRACE",
+    ] {
+        command.env_remove(name);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
     }
 }
 
-fn save_session(dir: &Path, session: &Session) -> Result<(), String> {
-    let data = serde_json::to_vec(session).map_err(|_| "无法编码工作台授权凭据。")?;
-    save(&dir.join("session.json"), &data)
+struct AppServer {
+    child: Child,
+    stdin: ChildStdin,
+    events: mpsc::Receiver<Value>,
+    next_id: u64,
+    _scratch: TempDir,
 }
 
-fn host_id(dir: &Path) -> Result<String, String> {
-    let path = dir.join("host-id");
-    match fs::read_to_string(&path) {
-        Ok(id) => Ok(id),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let id = format!("urn:uuid:{}", Uuid::new_v4());
-            save(&path, id.as_bytes())?;
-            Ok(id)
-        }
-        Err(_) => Err("无法读取工作台的授权设备标识。".into()),
-    }
-}
-
-fn http() -> Result<Client, String> {
-    Client::builder()
-        .timeout(Duration::from_secs(25))
-        .redirect(Policy::none())
-        .build()
-        .map_err(|_| "无法初始化 OpenAI 网络连接。".into())
-}
-
-fn validate_identity(
-    http: &Client,
-    token: &str,
-    client_id: &str,
-    nonce: &str,
-) -> Result<Identity, String> {
-    let invalid = "OpenAI 返回的账号身份无法验证，请重新授权。";
-    let header = decode_header(token).map_err(|_| invalid)?;
-    if header.alg != Algorithm::RS256 {
-        return Err(invalid.into());
-    }
-    let keys: JwkSet = http
-        .get(JWKS)
-        .send()
-        .and_then(|response| response.error_for_status())
-        .and_then(|response| response.json())
-        .map_err(|_| "无法获取 OpenAI 身份验证公钥。")?;
-    let jwk = keys
-        .find(header.kid.as_deref().ok_or(invalid)?)
-        .ok_or(invalid)?;
-    let key = DecodingKey::from_jwk(jwk).map_err(|_| invalid)?;
-    let mut validation = Validation::new(Algorithm::RS256);
-    validation.set_issuer(&[ISSUER]);
-    validation.set_audience(&[client_id]);
-    validation.set_required_spec_claims(&["iss", "aud", "exp", "sub"]);
-    let identity = decode::<Identity>(token, &key, &validation)
-        .map_err(|_| invalid)?
-        .claims;
-    if identity.nonce != nonce || identity.sub.is_empty() {
-        return Err(invalid.into());
-    }
-    Ok(identity)
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
-struct BrowserLogin {
-    server: Server,
-    callback: Url,
-    state: String,
-    nonce: String,
-    verifier: String,
-    saved: Option<Session>,
-}
-
-impl BrowserLogin {
-    fn new(saved: Option<Session>) -> Result<Self, String> {
-        let server = Server::http("127.0.0.1:0").map_err(|_| "无法开启本机授权回调端口。")?;
-        let address = server.server_addr().to_ip().ok_or("授权回调地址无效。")?;
-        let callback = Url::parse(&format!("http://{address}/auth/callback"))
-            .map_err(|_| "授权回调地址无效。")?;
-        Ok(Self {
-            server,
-            callback,
-            saved,
-            state: Uuid::new_v4().to_string(),
-            nonce: Uuid::new_v4().to_string(),
-            verifier: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
-        })
-    }
-
-    fn url(&self, host: &str) -> Result<Url, String> {
-        let mut url = Url::parse(AUTHORIZE).map_err(|_| "授权地址无效。")?;
-        let mut query = url.query_pairs_mut();
-        query.extend_pairs([
-            (
-                "client_id",
-                self.saved
-                    .as_ref()
-                    .map_or("dynamic_agent_client", |session| &session.client_id),
-            ),
-            ("ext_agent_host_id", host),
-            ("response_type", "code"),
-            ("redirect_uri", self.callback.as_str()),
-            ("resource", RESOURCE),
-            (
-                "scope",
-                "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
-            ),
-            ("state", &self.state),
-            ("nonce", &self.nonce),
-            ("code_challenge_method", "S256"),
-            (
-                "code_challenge",
-                &URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes())),
-            ),
-        ]);
-        if let Some(saved) = &self.saved {
-            if let Some(email) = &saved.email {
-                query.append_pair("login_hint", email);
-            }
-        } else {
-            query.append_pair("agent_name_hint", APP_ID);
-        }
-        drop(query);
-        Ok(url)
-    }
-
-    fn finish(&self, app: &AppHandle, dir: &Path) -> Result<(), String> {
-        let deadline = Instant::now() + Duration::from_secs(300);
-        while let Some(request) = self
-            .server
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| "无法接收授权回调。")?
-        {
-            if Instant::now() >= deadline {
-                break;
-            }
-            let callback = Url::parse(&format!(
-                "{}{}",
-                self.callback.origin().ascii_serialization(),
-                request.url()
-            ))
-            .ok();
-            let parameters = callback
-                .as_ref()
-                .filter(|url| {
-                    url.path() == self.callback.path()
-                        && url.origin() == self.callback.origin()
-                        && request.method() == &tiny_http::Method::Get
-                })
-                .map(|url| {
-                    url.query_pairs()
-                        .collect::<std::collections::HashMap<_, _>>()
-                });
-            if let Some(parameters) = parameters.filter(|params| {
-                params.get("state").map(|value| value.as_ref()) == Some(self.state.as_str())
-            }) {
-                let result = self.exchange(app, dir, &parameters);
-                let (code, message) = if result.is_ok() {
-                    (200, "Authorization complete. Return to AI Photo Editing.")
-                } else {
-                    (
-                        400,
-                        "Authorization did not complete. Return to AI Photo Editing for details.",
-                    )
-                };
-                let response = Response::from_string(message)
-                    .with_status_code(StatusCode(code))
-                    .with_header(
-                        Header::from_bytes("Cache-Control", "no-store").expect("static header"),
-                    )
-                    .with_header(
-                        Header::from_bytes("Referrer-Policy", "no-referrer")
-                            .expect("static header"),
-                    );
-                let _ = request.respond(response);
-                return result;
-            }
-            let _ = request.respond(Response::empty(StatusCode(404)));
-        }
-        Err("浏览器授权已超时，可以重新发起。".into())
-    }
-
-    fn exchange(
-        &self,
-        app: &AppHandle,
-        dir: &Path,
-        parameters: &std::collections::HashMap<
-            std::borrow::Cow<'_, str>,
-            std::borrow::Cow<'_, str>,
-        >,
-    ) -> Result<(), String> {
-        if parameters.contains_key("error") {
-            return Err("ChatGPT 授权未获批准或已取消。".into());
-        }
-        let code = parameters.get("code").ok_or("OpenAI 未返回授权码。")?;
-        let returned = parameters.get("client_id").map(|value| value.as_ref());
-        let client_id = match &self.saved {
-            Some(saved) if returned.is_none() || returned == Some(saved.client_id.as_str()) => {
-                saved.client_id.as_str()
-            }
-            Some(_) => return Err("OpenAI 返回的授权客户端与当前账号不匹配。".into()),
-            None => returned
-                .filter(|id| !id.is_empty() && *id != "dynamic_agent_client")
-                .ok_or("OpenAI 未返回工作台的注册标识。")?,
-        };
-        let http = http()?;
-        let auth = app.state::<Authorization>();
-        let _guard = auth.credentials.lock().map_err(|_| "授权存储暂不可用。")?;
-        let _file = credential_lock(dir)?;
-        let tokens: Tokens = http
-            .post(TOKEN)
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", client_id),
-                ("code", code.as_ref()),
-                ("code_verifier", &self.verifier),
-                ("redirect_uri", self.callback.as_str()),
-                ("resource", RESOURCE),
+impl AppServer {
+    fn start(app: &AppHandle, binary: &Path, codex_home: &Path) -> Result<Self, String> {
+        let scratch =
+            tempfile::tempdir_in(cache(app)?).map_err(|_| "无法创建 Codex 的临时目录。")?;
+        let mut command = Command::new(binary);
+        configure_process(&mut command, codex_home);
+        command
+            .args([
+                "app-server",
+                "--listen",
+                "stdio://",
+                "-c",
+                "model_provider=\"openai\"",
+                "-c",
+                "cli_auth_credentials_store=\"file\"",
             ])
-            .send()
-            .and_then(|response| response.error_for_status())
-            .and_then(|response| response.json())
-            .map_err(|_| "OpenAI 未能完成授权，请重新尝试。")?;
-        let identity = validate_identity(
-            &http,
-            tokens
-                .id_token
-                .as_deref()
-                .ok_or("OpenAI 未返回账号身份。")?,
-            client_id,
-            &self.nonce,
-        )?;
-        if self
-            .saved
-            .as_ref()
-            .is_some_and(|saved| saved.subject != identity.sub)
-        {
-            return Err("浏览器登录的账号与工作台当前账号不一致。".into());
-        }
-        if tokens.access_token.is_empty() {
-            return Err("OpenAI 未返回可用的访问凭据。".into());
-        }
-        let session = Session {
-            client_id: client_id.into(),
-            subject: identity.sub,
-            email: identity.email,
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token.unwrap_or_default(),
-            scope: tokens.scope.unwrap_or_default(),
-            expires_at: now().saturating_add(tokens.expires_in),
+            .current_dir(scratch.path())
+            .env("TEMP", scratch.path())
+            .env("TMP", scratch.path())
+            .env("TMPDIR", scratch.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().map_err(|_| "无法启动 Codex 后台。")?;
+        let stdin = child.stdin.take().expect("piped stdin");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (sender, events) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(event) = serde_json::from_str::<Value>(&line) {
+                    if sender.send(event).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let mut server = Self {
+            child,
+            stdin,
+            events,
+            next_id: 1,
+            _scratch: scratch,
         };
-        if !session.authorized() {
-            return Err("此 ChatGPT 账号尚未授予工作台使用套餐额度的权限。".into());
+        server.request(
+            "initialize",
+            json!({ "clientInfo": {
+                "name": "aiphoto-workbench", "title": "AI Photo Editing",
+                "version": app.package_info().version.to_string()
+            }}),
+        )?;
+        server.send(&json!({ "method": "initialized" }))?;
+        Ok(server)
+    }
+
+    fn send(&mut self, value: &Value) -> Result<(), String> {
+        serde_json::to_writer(&mut self.stdin, value).map_err(|_| "无法联系 Codex 后台。")?;
+        self.stdin
+            .write_all(b"\n")
+            .and_then(|_| self.stdin.flush())
+            .map_err(|_| "无法联系 Codex 后台。".into())
+    }
+
+    fn receive(&self, deadline: Instant) -> Result<Value, String> {
+        self.events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => "Codex 后台响应超时。".into(),
+                mpsc::RecvTimeoutError::Disconnected => "Codex 后台已退出，请检查运行环境。".into(),
+            })
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({ "id": id, "method": method, "params": params }))?;
+        let deadline = Instant::now() + RPC_TIMEOUT;
+        while Instant::now() < deadline {
+            let event = self.receive(deadline)?;
+            if event["id"].as_u64() == Some(id) && event.get("method").is_none() {
+                return event
+                    .get("result")
+                    .cloned()
+                    .ok_or_else(|| codex_error(&event["error"]));
+            }
         }
-        save_session(dir, &session)
+        Err("Codex 后台响应超时。".into())
     }
 }
 
-#[tauri::command]
-pub fn native_chatgpt_status(app: AppHandle) -> Result<Value, String> {
-    let auth = app.state::<Authorization>();
-    let attempt = auth.attempt.lock().map_err(|_| "无法读取授权状态。")?;
-    let session = read_session(&directory(&app)?)?;
-    Ok(json!({
-        "loggedIn": session.as_ref().is_some_and(Session::authorized),
-        "email": session.as_ref().and_then(|item| item.email.as_deref()),
-        "pending": attempt.pending, "error": attempt.error
-    }))
+impl Drop for AppServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
-#[tauri::command]
-pub fn native_chatgpt_authorize(app: AppHandle) -> Result<Value, String> {
-    let auth = app.state::<Authorization>();
-    let mut attempt = auth.attempt.lock().map_err(|_| "无法启动授权。")?;
-    if attempt.pending {
-        return Ok(json!({ "pending": true }));
+fn codex_error(error: &Value) -> String {
+    let detail = error.to_string().to_ascii_lowercase();
+    if detail.contains("policy")
+        || detail.contains("not allowed")
+        || detail.contains("access_denied")
+    {
+        return "Codex 拒绝了授权或访问。请在浏览器中查看账号和工作区权限。".into();
     }
-    let dir = directory(&app)?;
-    let host = host_id(&dir)?;
-    let saved = read_session(&dir)?;
-    let login = BrowserLogin::new(saved)?;
-    let url = login.url(&host)?;
+    "Codex 后台操作未完成。请查看浏览器登录结果或重试。".into()
+}
+
+fn read_account(server: &mut AppServer) -> Result<Value, String> {
+    let state = server.request("account/read", json!({ "refreshToken": false }))?;
+    Ok(state["account"].clone())
+}
+
+fn authorize(app: &AppHandle, binary: &Path) -> Result<(AppServer, String), String> {
+    let mut server = AppServer::start(app, binary, &prepare_home(app)?)?;
+    let result = server.request(
+        "account/login/start",
+        json!({ "type": "chatgpt", "useHostedLoginSuccessPage": true }),
+    )?;
+    let login_id = result["loginId"].as_str().ok_or("Codex 未返回授权会话。")?;
+    let url = result["authUrl"]
+        .as_str()
+        .and_then(|url| Url::parse(url).ok())
+        .filter(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.port().is_none()
+                && matches!(url.host_str(), Some("auth.openai.com" | "chatgpt.com"))
+        })
+        .ok_or("Codex 未返回有效的 OpenAI 授权地址。")?;
     app.opener()
         .open_url(url.as_str(), None::<&str>)
         .map_err(|_| "无法打开默认浏览器。")?;
-    attempt.pending = true;
-    attempt.error = None;
-    let runtime = app.clone();
-    std::thread::spawn(move || {
-        let result = login.finish(&runtime, &dir);
-        let auth = runtime.state::<Authorization>();
-        if let Ok(mut attempt) = auth.attempt.lock() {
-            attempt.pending = false;
-            attempt.error = result.err();
-        };
-    });
-    Ok(json!({ "pending": true }))
+    Ok((server, login_id.to_owned()))
 }
 
-fn credential_lock(dir: &Path) -> Result<fs::File, String> {
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(dir.join("session.lock"))
-        .map_err(|_| "无法打开工作台授权锁。")?;
-    file.lock().map_err(|_| "无法锁定工作台授权记录。")?;
-    Ok(file)
-}
-
-fn access_token(app: &AppHandle) -> Result<String, String> {
-    let auth = app.state::<Authorization>();
-    let _guard = auth.credentials.lock().map_err(|_| "授权存储暂不可用。")?;
-    let directory = directory(app)?;
-    if !directory.exists() {
-        return Err(NOT_AUTHORIZED.into());
-    }
-    let _file = credential_lock(&directory)?;
-    let mut session = read_session(&directory)?
-        .filter(Session::authorized)
-        .ok_or(NOT_AUTHORIZED)?;
-    if session.expires_at > now() + 90 {
-        return Ok(session.access_token);
-    }
-    let response = http()?
-        .post(TOKEN)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", &session.client_id),
-            ("refresh_token", &session.refresh_token),
-            ("resource", RESOURCE),
-        ])
-        .send()
-        .map_err(|_| "无法连接 OpenAI 更新工作台授权。")?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body: Value = response.json().unwrap_or_default();
-        if status.as_u16() == 401 || body["error"].as_str() == Some("invalid_grant") {
-            session.refresh_token.clear();
-            session.access_token.clear();
-            save_session(&directory, &session)?;
-            return Err("工作台的 ChatGPT 授权已失效，请重新使用浏览器授权。".into());
+fn wait_for_login(server: &AppServer, login_id: &str) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while Instant::now() < deadline {
+        let event = server.receive(deadline)?;
+        let params = &event["params"];
+        if event["method"] == "account/login/completed" && params["loginId"] == login_id {
+            return if params["success"] == true {
+                Ok(())
+            } else {
+                Err(codex_error(&params["error"]))
+            };
         }
-        return Err("OpenAI 暂时无法更新工作台授权。".into());
     }
-    let tokens: Tokens = response.json().map_err(|_| "OpenAI 返回的续期结果无效。")?;
-    session.access_token = tokens.access_token;
-    session.expires_at = now().saturating_add(tokens.expires_in);
-    if let Some(token) = tokens.refresh_token {
-        session.refresh_token = token;
-    }
-    if let Some(scope) = tokens.scope {
-        session.scope = scope;
-    }
-    save_session(&directory, &session)?;
-    if !session.authorized() || session.access_token.is_empty() {
-        return Err(NOT_AUTHORIZED.into());
-    }
-    Ok(session.access_token)
+    Err("Codex 浏览器授权已超时，请重新发起。".into())
 }
 
-fn models(token: &str) -> Result<Vec<Value>, String> {
-    let response: Value = http()?
-        .get(format!("{RESOURCE}/models"))
-        .bearer_auth(token)
-        .send()
-        .and_then(|response| response.error_for_status())
-        .and_then(|response| response.json())
-        .map_err(|_| "无法获取已授权 ChatGPT 账号的模型列表。")?;
-    let models = response["models"]
-        .as_array()
-        .ok_or("OpenAI 未返回账号模型列表。")?;
-    Ok(models
-        .iter()
-        .filter(|model| model["visibility"] == "list" && model["slug"].is_string())
-        .cloned()
-        .collect())
+#[tauri::command]
+pub async fn native_chatgpt_authorize(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let binary = super::resolve_codex(&app).ok_or("AIPHOTO_CODEX_MISSING")?;
+        let auth = app.state::<Authorization>();
+        {
+            let mut attempt = auth.0.lock().map_err(|_| "无法启动授权。")?;
+            if attempt.pending {
+                return Ok(json!({ "pending": true }));
+            }
+            attempt.pending = true;
+            attempt.error = None;
+        }
+        match authorize(&app, &binary) {
+            Ok((server, login_id)) => {
+                let runtime = app.clone();
+                std::thread::spawn(move || {
+                    let result = wait_for_login(&server, &login_id);
+                    drop(server);
+                    let auth = runtime.state::<Authorization>();
+                    if let Ok(mut attempt) = auth.0.lock() {
+                        attempt.pending = false;
+                        attempt.error = result.err();
+                    };
+                });
+                Ok(json!({ "pending": true }))
+            }
+            Err(error) => {
+                if let Ok(mut attempt) = auth.0.lock() {
+                    attempt.pending = false;
+                    attempt.error = Some(error.clone());
+                }
+                Err(error)
+            }
+        }
+    })
+    .await
+    .map_err(|_| "Codex 授权任务未完成。")?
+}
+
+#[tauri::command]
+pub async fn native_chatgpt_status(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let auth = app.state::<Authorization>();
+        let (pending, error) = {
+            let attempt = auth.0.lock().map_err(|_| "无法读取授权状态。")?;
+            (attempt.pending, attempt.error.clone())
+        };
+        let directory = home(&app)?;
+        if pending || !directory.is_dir() {
+            return Ok(json!({ "loggedIn": false, "pending": pending, "error": error }));
+        }
+        let Some(binary) = super::resolve_codex(&app) else {
+            return Ok(json!({
+                "loggedIn": false,
+                "error": "未检测到 Codex，点击浏览器授权可下载组件。"
+            }));
+        };
+        let account = read_account(&mut AppServer::start(&app, &binary, &directory)?)?;
+        let logged_in = account["type"] == "chatgpt";
+        Ok(json!({ "loggedIn": logged_in, "email": account["email"], "error": error }))
+    })
+    .await
+    .map_err(|_| "读取 Codex 授权状态的任务未完成。")?
 }
 
 #[tauri::command]
 pub async fn native_chatgpt_models(app: AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let models = models(&access_token(&app)?)?;
-        Ok(json!({ "models": models }))
+        let binary = super::resolve_codex(&app).ok_or("AIPHOTO_CODEX_MISSING")?;
+        let directory = home(&app)?;
+        if !directory.is_dir() {
+            return Err(NEED_LOGIN.into());
+        }
+        let mut server = AppServer::start(&app, &binary, &directory)?;
+        if read_account(&mut server)?["type"] != "chatgpt" {
+            return Err(NEED_LOGIN.into());
+        }
+        let result = server.request("model/list", json!({ "includeHidden": false }))?;
+        let records = result["data"].as_array().ok_or("Codex 未返回模型列表。")?;
+        let models: Vec<Value> = records
+            .iter()
+            .filter_map(|model| {
+                let slug = model["model"].as_str()?;
+                Some(json!({
+                    "slug": slug, "display_name": model["displayName"],
+                    "isDefault": model["isDefault"]
+                }))
+            })
+            .collect();
+        let default_model = models
+            .iter()
+            .find(|model| model["isDefault"] == true)
+            .and_then(|model| model["slug"].as_str());
+        Ok(json!({ "models": models, "defaultModel": default_model }))
     })
     .await
-    .map_err(|_| "读取模型列表的任务未完成。")?
+    .map_err(|_| "读取 Codex 模型列表的任务未完成。")?
 }
 
 #[tauri::command]
 pub async fn native_chatgpt_analyze(
     app: AppHandle,
     kind: String,
-    mut payload: Value,
+    payload: Value,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !matches!(kind.as_str(), "single" | "batch") || !payload.is_object() {
             return Err("分析参数无效。".into());
         }
-        if !read_session(&directory(&app)?)?
-            .as_ref()
-            .is_some_and(Session::authorized)
-        {
-            return Err(NOT_AUTHORIZED.into());
-        }
         let codex = super::resolve_codex(&app).ok_or("AIPHOTO_CODEX_MISSING")?;
+        let directory = home(&app)?;
+        if !directory.is_dir() {
+            return Err(NEED_LOGIN.into());
+        }
         let python = super::resolve_python(&app).ok_or("AIPHOTO_PYTHON_MISSING")?;
         let script = super::resolve_backend_script(&app).ok_or("找不到工作台的分析服务脚本。")?;
-        let cache = app
-            .path()
-            .app_cache_dir()
-            .map_err(|_| "无法定位工作台分析缓存。")?
-            .join("codex-analysis");
-        fs::create_dir_all(&cache).map_err(|_| "无法创建工作台分析缓存。")?;
-        let token = access_token(&app)?;
-        if payload["model"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-        {
-            let list = models(&token)?;
-            payload["model"] = list
-                .first()
-                .and_then(|model| model["slug"].as_str())
-                .ok_or("授权账号没有可用模型。")?
-                .into();
-        }
-        let request =
-            serde_json::to_vec(&json!({ "kind": kind, "payload": payload, "token": token }))
-                .map_err(|_| "无法编码 Codex 分析任务。")?;
+        let request = serde_json::to_vec(&json!({ "kind": kind, "payload": payload }))
+            .map_err(|_| "无法编码 Codex 分析任务。")?;
         if request.len() > 24 * 1024 * 1024 {
             return Err("分析请求超过 24 MB，请压缩图片后重试。".into());
         }
         let mut command = Command::new(&python);
+        configure_process(&mut command, &directory);
         if python.file_stem().is_some_and(|name| name == "py") {
             command.arg("-3");
         }
@@ -549,7 +369,7 @@ pub async fn native_chatgpt_analyze(
             .arg(script)
             .arg("--desktop-analysis")
             .env("CODEX_PATH", codex)
-            .env("AIPHOTO_ANALYSIS_CACHE", cache)
+            .env("AIPHOTO_ANALYSIS_CACHE", cache(&app)?)
             .env("PYTHONUTF8", "1")
             .env(
                 "AIPHOTO_APP_VERSION",
@@ -558,11 +378,6 @@ pub async fn native_chatgpt_analyze(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
         let mut child = command.spawn().map_err(|_| "无法启动工作台分析服务。")?;
         let mut stdin = child.stdin.take().expect("piped stdin");
         let sent = stdin.write_all(&request);

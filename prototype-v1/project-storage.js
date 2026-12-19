@@ -169,5 +169,47 @@
       Math.max(0,(decoded.undo?.entries?.length||0)-entries.length))}};
   }
 
-  globalThis.AIPhotoProjectStorage={copy,equal,encode,decode};
+  const validLayerId=id=>typeof id==='string'&&/^[\w-]+$/.test(id);
+
+  // 旧版批量修图检查点把文件名直接拼进图层 id（如 original-001-样图 (1)），
+  // 复查这些工程时把不合法的图层 id 稳定替换为合法字符，并同步更新项目内的图层引用。
+  function repairLayerIds(project) {
+    if(!project||typeof project!=='object'||!Array.isArray(project.layers))return project;
+    const map=new Map(),used=new Set();
+    const collect=layers=>{
+      for(const layer of layers||[]){
+        if(layer&&validLayerId(layer.id))used.add(layer.id);
+        if(layer?.children)collect(layer.children);
+      }
+    };
+    collect(project.layers);
+    const replace=id=>{
+      if(typeof id!=='string'||validLayerId(id))return id;
+      if(map.has(id))return map.get(id);
+      let hash=2166136261;
+      for(let index=0;index<id.length;index++){hash^=id.charCodeAt(index);hash=Math.imul(hash,16777619)}
+      const stem=id.replace(/[^\w-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,48)||'layer';
+      const tail=(hash>>>0).toString(36);
+      let next=stem+'-'+tail;
+      for(let suffix=2;used.has(next);suffix++)next=stem+'-'+tail+'-'+suffix;
+      map.set(id,next);used.add(next);
+      return next;
+    };
+    const rewrite=layers=>{
+      for(const layer of layers||[]){
+        if(!layer||typeof layer!=='object')continue;
+        layer.id=replace(layer.id);
+        if(typeof layer.clipTarget==='string')layer.clipTarget=replace(layer.clipTarget);
+        if(layer.children)rewrite(layer.children);
+      }
+    };
+    rewrite(project.layers);
+    if(map.size){
+      if(Array.isArray(project.selectedLayerIds))project.selectedLayerIds=project.selectedLayerIds.map(id=>map.get(id)??id);
+      if(Array.isArray(project.collapsedGroups))project.collapsedGroups=project.collapsedGroups.map(id=>map.get(id)??id);
+    }
+    return project;
+  }
+
+  globalThis.AIPhotoProjectStorage={copy,equal,encode,decode,repairLayerIds};
 }());

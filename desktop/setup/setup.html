@@ -29,7 +29,7 @@
     <!-- 1 运行环境 -->
     <section class="panel" data-panel="env" hidden>
       <h2>运行环境</h2>
-      <p class="lead">浏览器授权可以直接完成。GPT 分析需要 Python 和 Codex，缺少时可在这里下载，也可在首次分析时下载。</p>
+      <p class="lead">浏览器授权需要 Codex。GPT 分析还需要 Python，缺失组件可在这里下载。</p>
       <div class="dep-list" id="depList"><p class="muted">正在检测…</p></div>
       <div class="row gap">
         <button type="button" class="btn" id="redetectBtn">重新检测</button>
@@ -44,7 +44,7 @@
       <h2>GPT 授权</h2>
       <p class="lead">用于「AI 分析 / 重新识别」：把图片交给 GPT 生成元素列表与框选范围。生成图层仍使用下一步的生图 API。</p>
       <div class="segmented">
-        <button type="button" class="btn selected" data-gpt-mode="local">用 ChatGPT 账号授权</button>
+        <button type="button" class="btn selected" data-gpt-mode="local">Codex 浏览器授权</button>
         <button type="button" class="btn" data-gpt-mode="key">使用 OpenAI API Key</button>
       </div>
 
@@ -53,7 +53,7 @@
           <span class="dot" id="gptDot"></span>
           <div>
             <div id="gptAuthStatus">尚未授权</div>
-            <div class="small" id="gptAuthDetail">在系统默认浏览器中登录 ChatGPT 并授权给工作台。</div>
+            <div class="small" id="gptAuthDetail">在默认浏览器中登录工作台的 Codex。</div>
           </div>
         </div>
         <div class="row gap">
@@ -61,7 +61,7 @@
           <button type="button" class="btn" id="gptRefreshBtn">刷新状态</button>
           <span class="status-line" id="gptMessage"></span>
         </div>
-        <p class="hint">完成浏览器授权后，工作台会自动更新状态。首次分析时若缺少 Codex，会提示下载。</p>
+        <p class="hint">缺少 Codex 时可以先下载。登录后工作台会自动更新状态。</p>
       </div>
 
       <div id="gptKeyBox" hidden>

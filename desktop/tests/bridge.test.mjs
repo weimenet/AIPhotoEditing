@@ -48,6 +48,7 @@ function makeHarness(rootDir, options = {}) {
           case 'native_boot': return JSON.parse(JSON.stringify(state.boot));
           case 'native_ensure_backend': state.ensured += 1; return { ok: true };
           case 'native_chatgpt_status': return options.chatgptStatus || { loggedIn: false };
+          case 'native_chatgpt_authorize': return options.authorize(state);
           case 'native_chatgpt_analyze': return options.analyze(args, state);
           case 'native_install_dependencies': return options.install(state);
           case 'native_stat': {
@@ -132,6 +133,31 @@ test('a missing Codex runtime prompts once and retries the same analysis after d
     ['native_chatgpt_analyze', { kind: 'batch', payload }]
   ]);
   assert.equal(desktop.loadConfigSync().authLoggedIn, true);
+});
+
+test('browser authorization downloads a missing Codex runtime and retries authorization', async () => {
+  const { desktop, state } = makeHarness(path.join(tmpRoot, 'auth-download'), {
+    confirmDownload: true,
+    authorize(state) {
+      if (!state.installed) throw 'AIPHOTO_CODEX_MISSING';
+      return { pending: true };
+    },
+    install(state) { state.installed = true; return { ok: true }; }
+  });
+  assert.deepEqual(await desktop.authorizeChatGpt(), { pending: true });
+  assert.match(state.prompts[0], /浏览器授权需要 Codex CLI/);
+  assert.deepEqual(state.calls.map(([name]) => name), [
+    'native_chatgpt_authorize', 'native_install_dependencies', 'native_chatgpt_authorize'
+  ]);
+});
+
+test('authorization errors are reported without attempting a different login path', async () => {
+  const { desktop, state } = makeHarness(path.join(tmpRoot, 'auth-denied'), {
+    authorize() { throw new Error('Codex 拒绝了授权或访问。'); }
+  });
+  await assert.rejects(desktop.authorizeChatGpt(), /拒绝了授权/);
+  assert.deepEqual(state.calls.map(([name]) => name), ['native_chatgpt_authorize']);
+  assert.equal(state.prompts.length, 0);
 });
 
 test('bootstrap redirects to setup.html on first run and stops initialization', async () => {

@@ -366,19 +366,35 @@
     const result = await backendReady;
     if (!result?.ok) throw new Error(result?.error || '本机模型列表服务不可用。');
   }
-  async function downloadAnalysisDependencies(error) {
+  async function downloadDependencies(error, purpose) {
     const message = String(error?.message || error);
     if (!['AIPHOTO_CODEX_MISSING', 'AIPHOTO_PYTHON_MISSING'].includes(message)) throw error;
     const component = message === 'AIPHOTO_CODEX_MISSING' ? 'Codex CLI' : 'Python 运行时';
     if (!dependencyDownload) {
-      const question = 'GPT 分析需要 ' + component + '。现在下载并安装缺失组件？';
-      if (!root.confirm(question)) throw new Error('缺少 ' + component + '。可在运行环境向导中下载，ChatGPT 授权仍有效。');
-      if (typeof root.toast === 'function') root.toast('正在下载并校验分析组件…');
+      const question = purpose + '需要 ' + component + '。现在下载并安装缺失组件？';
+      if (!root.confirm(question)) throw new Error('缺少 ' + component + '。可在「运行环境」向导中下载。');
+      if (typeof root.toast === 'function') root.toast('正在下载并校验组件…');
       dependencyDownload = invokeNative('native_install_dependencies')
         .finally(() => { dependencyDownload = null; });
     }
     const result = await dependencyDownload;
     if (!result?.ok) throw new Error('缺失组件未能下载，请检查网络后重试。');
+  }
+
+  async function authorizeChatGpt() {
+    try {
+      return await invokeNative('native_chatgpt_authorize');
+    } catch (error) {
+      await downloadDependencies(error, '浏览器授权');
+    }
+    try {
+      return await invokeNative('native_chatgpt_authorize');
+    } catch (error) {
+      if (String(error?.message || error) === 'AIPHOTO_CODEX_MISSING') {
+        throw new Error('下载后仍未检测到 Codex，请在「运行环境」中重新检测。');
+      }
+      throw error;
+    }
   }
 
   async function analyzeWithChatGpt(kind, payload, signal) {
@@ -390,7 +406,7 @@
       return result;
     } catch (error) {
       signal?.throwIfAborted();
-      await downloadAnalysisDependencies(error);
+      await downloadDependencies(error, 'GPT 分析');
     }
     signal?.throwIfAborted();
     const result = await invokeNative('native_chatgpt_analyze', args);
@@ -458,6 +474,7 @@
     showDirectoryPicker: pickDirectory,
     saveBlob: saveBlob,
     saveBeforeClose: saveBeforeWindowClose,
+    authorizeChatGpt: authorizeChatGpt,
     chatGptStatus: chatGptStatus,
     ensureImageModelsBackend: ensureImageModelsBackend,
     analyzeWithChatGpt: analyzeWithChatGpt,

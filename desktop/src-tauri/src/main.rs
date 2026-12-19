@@ -504,9 +504,9 @@ fn check_dependencies(app: &AppHandle) -> Value {
             "id": "codex",
             "label": "Codex CLI",
             "detail": if codex.is_some() && !codex_ok {
-                "已找到 Codex，但 Windows 或 macOS 无法启动它。浏览器授权仍可使用。"
+                "已找到 Codex，但系统无法启动它。请检查运行环境。"
             } else {
-                "用于 GPT 识图和分析。精简版可按需下载。"
+                "用于浏览器授权、GPT 识图和分析。精简版可按需下载。"
             },
             "ok": codex_ok,
             "version": codex_version,

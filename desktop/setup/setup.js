@@ -164,8 +164,9 @@
       draft.authLoggedIn = data.loggedIn === true;
       draft.authDetail = data.email || '';
       dot.className = draft.authLoggedIn ? 'dot ok' : 'dot';
-      $('#gptAuthStatus').textContent = draft.authLoggedIn ? '已连接（ChatGPT 账号）' : '尚未授权';
-      $('#gptAuthDetail').textContent = draft.authDetail || '点击「用浏览器授权」打开系统默认浏览器。';
+      $('#gptAuthStatus').textContent = draft.authLoggedIn ? '已连接（Codex）' : '尚未授权';
+      $('#gptAuthDetail').textContent = draft.authDetail || '点击「用浏览器授权」在默认浏览器中登录 Codex。';
+      $('#gptLoginBtn').disabled = data.pending === true;
       if (data.pending) startPolling();
       else if (polling) {
         clearInterval(polling);
@@ -175,6 +176,7 @@
     } catch (error) {
       dot.className = 'dot';
       draft.authLoggedIn = false;
+      $('#gptLoginBtn').disabled = false;
       $('#gptAuthStatus').textContent = '无法读取工作台授权状态';
       $('#gptAuthDetail').textContent = errText(error);
     }
@@ -190,16 +192,32 @@
 
   async function gptLogin() {
     const button = $('#gptLoginBtn');
+    let waiting = false;
     button.disabled = true;
     setLine($('#gptMessage'), '正在准备浏览器授权…');
     try {
-      await invoke('native_chatgpt_authorize');
-      setLine($('#gptMessage'), '请在默认浏览器中登录并授权，完成后这里会自动更新。');
+      try {
+        await invoke('native_chatgpt_authorize');
+      } catch (error) {
+        if (errText(error) !== 'AIPHOTO_CODEX_MISSING') throw error;
+        if (!window.confirm('浏览器授权需要 Codex CLI。现在下载并安装缺失组件？')) {
+          setLine($('#gptMessage'), '可在「运行环境」中下载 Codex，安装后再授权。');
+          return;
+        }
+        setLine($('#gptMessage'), '正在下载并校验 Codex…');
+        const result = await invoke('native_install_dependencies');
+        await refreshDeps();
+        if (!result?.ok) throw new Error('组件下载未完成，请到「运行环境」查看结果并重试。');
+        await invoke('native_chatgpt_authorize');
+      }
+      waiting = true;
+      setLine($('#gptMessage'), '请在默认浏览器中登录，完成后这里会自动更新。');
       startPolling();
     } catch (error) {
-      setLine($('#gptMessage'), errText(error), 'error');
+      const message = errText(error);
+      setLine($('#gptMessage'), message === 'AIPHOTO_CODEX_MISSING' ? '下载后仍未检测到 Codex，请在「运行环境」中重新检测。' : message, 'error');
     } finally {
-      button.disabled = false;
+      button.disabled = waiting;
     }
   }
 

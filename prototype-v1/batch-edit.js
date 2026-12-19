@@ -160,80 +160,101 @@
     return adjustColor(base,coverage,edit).toDataURL('image/png');
   }
 
-  function borderDifference(source, output, mask) {
-    const width = Math.min(96,source.width), height = Math.max(1,Math.round(source.height*width/source.width));
-    const read = image => {
-      const canvas = createCanvas(width,height), ctx = canvas.getContext('2d');
-      ctx.drawImage(image,0,0,width,height);
-      return ctx.getImageData(0,0,width,height).data;
-    };
-    const input = read(source), result = read(output), alpha = read(mask);
-    let sum=0, count=0;
-    for (let i=0; i<input.length; i+=4) {
-      if (alpha[i+3] || input[i+3]<250 || result[i+3]<250) continue;
-      sum+=Math.abs(input[i]-result[i])+Math.abs(input[i+1]-result[i+1])+Math.abs(input[i+2]-result[i+2]);
-      count+=3;
+  // 生成范围是整张图；回贴只保留“语义包络 ∩ 生成前后实际变化”的像素，
+  // 未变化区域保持原图，避免整图被重绘发灰，同时允许大幅修改超出旧轮廓。
+  function changeMask(base, generated, points, width, height) {
+    const bounds = inspectPolygon(points);
+    if (!bounds) throw new Error('修改范围的轮廓无效');
+    const scale = Math.min(1, cropLimit/Math.max(width,height));
+    const mw = Math.max(1, Math.round(width*scale)), mh = Math.max(1, Math.round(height*scale));
+    const sourceCanvas = createCanvas(mw,mh), generatedCanvas = createCanvas(mw,mh);
+    sourceCanvas.getContext('2d').drawImage(base,0,0,mw,mh);
+    generatedCanvas.getContext('2d').drawImage(generated,0,0,mw,mh);
+    const original = sourceCanvas.getContext('2d').getImageData(0,0,mw,mh).data;
+    const edited = generatedCanvas.getContext('2d').getImageData(0,0,mw,mh).data;
+    const envelope = createCanvas(mw,mh), ectx = envelope.getContext('2d', {willReadFrequently:true});
+    ectx.beginPath();
+    points.forEach(({x,y}, index) => ectx[index ? 'lineTo' : 'moveTo'](x*mw, y*mh));
+    ectx.closePath();
+    ectx.fillStyle = '#fff';
+    ectx.fill();
+    const inside = ectx.getImageData(0,0,mw,mh).data;
+    const mask = createCanvas(mw,mh), mctx = mask.getContext('2d');
+    const out = mctx.createImageData(mw,mh);
+    let changed = 0, envelopeCount = 0, outside = 0;
+    let minX = mw, minY = mh, maxX = -1, maxY = -1;
+    for (let i=0, p=0; i<edited.length; i+=4, p++) {
+      const delta = (Math.abs(edited[i]-original[i])+Math.abs(edited[i+1]-original[i+1])+Math.abs(edited[i+2]-original[i+2]))/3;
+      const inEnvelope = inside[i+3] >= 128;
+      if (inEnvelope) envelopeCount++;
+      const alpha = delta<=12 ? 0 : delta>=40 ? 255 : Math.round((delta-12)/28*255);
+      if (!alpha) continue;
+      if (!inEnvelope) { if (delta>=18) outside++; continue; }
+      out.data[i]=255; out.data[i+1]=255; out.data[i+2]=255; out.data[i+3]=alpha;
+      changed++;
+      const x = p%mw, y = (p/mw)|0;
+      if (x<minX) minX=x; if (x>maxX) maxX=x;
+      if (y<minY) minY=y; if (y>maxY) maxY=y;
     }
-    return count>=60 ? sum/count : 0;
-  }
-
-  function modelFrame(input) {
-    const ratios=[[1,1],[4,3],[3,4],[16,9],[9,16]];
-    const aspect=input.width/input.height;
-    const [rw,rh]=ratios.reduce((best,ratio)=>Math.abs(Math.log(aspect/(ratio[0]/ratio[1])))<
-      Math.abs(Math.log(aspect/(best[0]/best[1])))?ratio:best);
-    const fit=Math.min(1,cropLimit/Math.max(input.width,input.height));
-    const unit=Math.min(Math.floor(cropLimit/Math.max(rw,rh)),
-      Math.max(1,Math.ceil(Math.max(input.width/rw,input.height/rh)*fit)));
-    const frame=createCanvas(rw*unit,rh*unit), ctx=frame.getContext('2d');
-    const scale=Math.min(1,frame.width/input.width,frame.height/input.height);
-    const width=Math.max(1,Math.round(input.width*scale)),height=Math.max(1,Math.round(input.height*scale));
-    const x=Math.floor((frame.width-width)/2),y=Math.floor((frame.height-height)/2);
-    ctx.fillStyle='#fff';ctx.fillRect(0,0,frame.width,frame.height);
-    // Extend edge pixels into the provider's aspect-ratio padding.
-    ctx.drawImage(input,x,y,width,height);
-    if(x)ctx.drawImage(input,0,0,1,input.height,0,y,x,height);
-    if(frame.width>x+width)ctx.drawImage(input,input.width-1,0,1,input.height,x+width,y,frame.width-x-width,height);
-    if(y)ctx.drawImage(frame,0,y,frame.width,1,0,0,frame.width,y);
-    if(frame.height>y+height)ctx.drawImage(frame,0,y+height-1,frame.width,1,0,y+height,frame.width,frame.height-y-height);
-    return {frame,x,y,width,height,aspectRatio:rw+':'+rh};
+    if (!changed) return null;
+    mctx.putImageData(out,0,0);
+    // 轻微柔化回贴边缘，避免硬边接缝。
+    const soft = createCanvas(mw,mh), sctx = soft.getContext('2d');
+    sctx.filter = 'blur(1px)';
+    sctx.drawImage(mask,0,0);
+    sctx.filter = 'none';
+    sctx.globalCompositeOperation = 'source-in';
+    sctx.drawImage(mask,0,0);
+    const pad = Math.max(2, Math.ceil(4/scale));
+    const x = Math.max(0, Math.floor(minX/scale)-pad), y = Math.max(0, Math.floor(minY/scale)-pad);
+    const right = Math.min(width, Math.ceil((maxX+1)/scale)+pad), bottom = Math.min(height, Math.ceil((maxY+1)/scale)+pad);
+    const outsidePixels = Math.max(1, mw*mh-envelopeCount);
+    return {
+      mask: soft, bbox: {x, y, width: Math.max(1, right-x), height: Math.max(1, bottom-y)},
+      changedRatio: changed/(mw*mh), outsideChange: outside/outsidePixels
+    };
   }
 
   async function makePatch(base, edit, {generate,references=[]}) {
     const {width,height} = sizeOf(base);
-    const crop = regionCrop(edit.polygon,width,height,edit.method==='generate');
+    if (edit.method==='generate') {
+      // 生成阶段发送完整原图（不裁切、不按紧轮廓限制），由模型按语义部位和动机自由修改。
+      const source = base.toDataURL('image/jpeg',.94);
+      const result = await generate({edit, source, width, height, outline: edit.polygon, references});
+      const {image} = result;
+      const size = sizeOf(image);
+      const info = result.info, prompt = result.prompt, raw = result.src, rawSize = size;
+      const aspectError = Math.abs(Math.log((size.width/size.height)/(width/height)));
+      if (!Number.isFinite(aspectError) || aspectError>.16) {
+        throw Object.assign(new Error('生成图构图比例变化过大，已保留候选图供查看'), {candidate:result});
+      }
+      const generated = createCanvas(width,height);
+      generated.getContext('2d').drawImage(image,0,0,width,height);
+      const diff = changeMask(base, generated, edit.polygon, width, height);
+      if (!diff || diff.changedRatio<0.00002) {
+        throw Object.assign(new Error('生成结果与原图差异过小，未检测到目标部位的修改'), {candidate:result});
+      }
+      const crop = diff.bbox;
+      const input = createCanvas(crop.width,crop.height), ictx = input.getContext('2d');
+      ictx.drawImage(base,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
+      const output = createCanvas(crop.width,crop.height), octx = output.getContext('2d');
+      octx.drawImage(generated,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
+      const mask = createCanvas(crop.width,crop.height), mctx = mask.getContext('2d');
+      const k = diff.mask.width/width;
+      mctx.drawImage(diff.mask,crop.x*k,crop.y*k,crop.width*k,crop.height*k,0,0,crop.width,crop.height);
+      const warning = diff.outsideChange>.12 ? '生成图在目标部位以外的区域变化较大，已仅回贴目标部位内的修改' : '';
+      return {crop, input, output, mask, raw, rawSize, info, prompt, warning};
+    }
+    const crop = regionCrop(edit.polygon,width,height,false);
     const input = createCanvas(crop.width,crop.height);
     input.getContext('2d').drawImage(base,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
     // Feather into the editable area only. Alpha outside the polygon is zero.
     const feather = edit.scope==='global'?0:clamp(Math.round(Math.min(crop.width,crop.height)/100),1,8);
     const mask = regionMask(edit.polygon,crop,width,height,feather);
-    let output, info, prompt, warning, raw, rawSize;
-    if (edit.method==='generate') {
-      const fitted = modelFrame(input), {frame,x,y}=fitted;
-      const result = await generate({
-        edit, crop, source: frame.toDataURL('image/jpeg',.94),aspectRatio:fitted.aspectRatio,references,
-        outline: edit.polygon.map(({x,y}) => ({
-          x: Math.round((fitted.x+(x*width-crop.x)/crop.width*fitted.width)/frame.width*1000)/1000,
-          y: Math.round((fitted.y+(y*height-crop.y)/crop.height*fitted.height)/frame.height*1000)/1000
-        }))
-      });
-      const {image} = result;
-      const size = sizeOf(image);
-      info = result.info; prompt = result.prompt; raw = result.src; rawSize=size;
-      const aspectError = Math.abs(Math.log((size.width/size.height)/(frame.width/frame.height)));
-      if (!Number.isFinite(aspectError) || aspectError>.16) {
-        throw Object.assign(new Error('生成图构图比例变化过大，已保留候选图供查看'), {candidate:result});
-      }
-      output = createCanvas(crop.width,crop.height);
-      const sx=size.width/frame.width,sy=size.height/frame.height;
-      output.getContext('2d').drawImage(image,x*sx,y*sy,fitted.width*sx,fitted.height*sy,0,0,crop.width,crop.height);
-      if (borderDifference(input,output,mask)>37) warning='生成图的参照边缘变化较大，请检查位置和接缝';
-    } else {
-      output = adjustColor(input,mask,edit);
-      info = {method:edit.method,time:new Date().toISOString()};
-      prompt = edit.prompt;
-    }
-    return {crop, input, output, mask, raw, rawSize, info, prompt, warning};
+    const output = adjustColor(input,mask,edit);
+    const info = {method:edit.method,time:new Date().toISOString()};
+    const prompt = edit.prompt;
+    return {crop, input, output, mask, raw:null, rawSize:null, info, prompt, warning:''};
   }
 
   function patchLayer(patch, edit, width, height, id) {
