@@ -57,7 +57,8 @@ jobs:
         run: |
           container="$(docker run -d -p 127.0.0.1:8766:8766 "$IMAGE")"
           trap 'docker rm -f "$container" >/dev/null' EXIT
-          if ! curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8766/ > /tmp/aiphoto-index.html; then
+          if ! curl -fsS --retry 12 --retry-all-errors --retry-delay 1 --max-time 5 \
+            --output /tmp/aiphoto-index.html http://127.0.0.1:8766/; then
             docker logs "$container"
             exit 1
           fi

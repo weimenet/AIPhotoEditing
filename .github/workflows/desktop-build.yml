@@ -135,6 +135,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          pattern: aiphoto-*-installers-*
           merge-multiple: true
       - name: Prepare checksums
         run: |
