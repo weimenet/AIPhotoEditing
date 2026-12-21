@@ -15,10 +15,11 @@
 
   const draft={before:null,after:null,files:[],imported:null,guidance:''};
   const corrections=new Map();
+  let editStep='',analysisDraft=null,editingJobId=null;
   const pendingUrls=new Map();
   let jobThumbUrls={};
-  let panel=null, skillDraft=null, review=null, error='', notice='', lastUncertain=0, reviewToken=0, selectedJobId=null;
-  let compare={linked:true,before:emptySide(),after:emptySide()};
+  let panel=null, skillDraft=null, error='', notice='', lastUncertain=0, selectedJobId=null;
+  const compare={linked:true,before:emptySide(),after:emptySide(),stack:emptySide(),review:emptySide()};
   let drag=null, keyBound=false, switching=false;
   const controller=AIPhotoBatchWorkbench.createController({update:()=>refresh()});
 
@@ -36,6 +37,7 @@
     const app=appEl();if(!app)return;
     app.dataset.workspace=mode;
     mountFooter(mode);
+    if(typeof renderGenerationStatus==='function')renderGenerationStatus();
     if(mode==='batch')requestAnimationFrame(()=>refitCompare());
     else if(typeof fitStage==='function')fitStage();
   }
@@ -68,7 +70,7 @@
         <button type="button" class="btn" data-cmp-zoom="fit" data-cmp-side="${side}" title="适应窗口">适应</button>
         <button type="button" class="btn" data-cmp-zoom="actual" data-cmp-side="${side}" title="按实际像素 1:1 显示">1:1</button>
       </div>
-      ${sync}
+      ${side==='review'?'<select id="batchReviewVersion" aria-label="成片版本" hidden></select>':sync}
     </div>`;
   }
   function paneHtml(side,title,inputId){
@@ -77,6 +79,7 @@
         <span class="batch-pane-title">${title}</span>
         <span class="batch-pane-name" data-pane-name="${side}"></span>
         <button type="button" class="btn batch-pane-change" data-pane-change="${side}" hidden>更换</button>
+        ${side==='after'?'<button type="button" class="btn batch-pane-change" id="batchStackBtn" data-stack="open" aria-controls="batchSampleStack" hidden>叠加对比</button>':''}
       </div>
       <div class="batch-pane-view" data-side="${side}">
         <img class="batch-pane-img" alt="${title}" draggable="false" hidden>
@@ -88,7 +91,9 @@
   }
   function shellHtml(){
     return `<aside class="batch-col batch-pending">
-      <header class="batch-col-head"><h2>待修区</h2><span class="batch-col-meta" id="batchPendingCount"></span></header>
+      <header class="batch-col-head"><h2>待修区</h2><span class="batch-col-meta" id="batchPendingCount"></span>
+        <button type="button" class="btn" data-review="start" hidden>审查成片</button>
+      </header>
       <div class="batch-pending-body">
         <div class="batch-drop" id="batchDropZone" role="button" tabindex="0" aria-label="上传待修图片">
           <span class="batch-drop-plus">＋</span>
@@ -103,7 +108,38 @@
       <div class="batch-compare-panes">
         ${paneHtml('before','原图','batchSampleBefore')}
         ${paneHtml('after','修好样图','batchSampleAfter')}
-        <div class="batch-preview" id="batchPreview" hidden></div>
+        <section class="batch-preview" id="batchSampleStack" aria-label="样图叠加对比" hidden>
+          <div class="batch-pane-head">
+            <strong class="batch-pane-title" aria-live="polite"></strong>
+            <span class="batch-pane-name"></span>
+            <button type="button" class="btn canvas-compare" data-stack="compare" aria-pressed="false">
+              ${$('#compareBtn svg').outerHTML}<span>对比原图</span>
+            </button>
+            <button type="button" class="btn" data-stack="close" title="返回左右并排视图（Esc）">并排对比</button>
+          </div>
+          <div class="batch-pane-view" data-side="stack"></div>
+          ${paneStatusHtml('stack','样图')}
+        </section>
+        <section class="batch-preview" id="batchPreview" aria-label="批量审查" hidden>
+          <div class="batch-pane-head">
+            <strong class="batch-pane-title" id="batchReviewTitle" aria-live="polite"></strong>
+            <span class="batch-col-meta" id="batchLocationHint" hidden>蓝色为定位参考，生成后自动确定回贴范围</span>
+            <span class="batch-pane-name" id="batchReviewName"></span>
+            <button type="button" class="btn canvas-compare" id="batchCompareBtn" data-review="compare" aria-pressed="false">
+              ${$('#compareBtn svg').outerHTML}<span>对比原图</span>
+            </button>
+            <div class="batch-review-nav">
+              <button type="button" class="btn" data-review="prev" title="上一张（←）">上一张</button>
+              <span id="batchReviewCount"></span>
+              <button type="button" class="btn" data-review="next" title="下一张（→）">下一张</button>
+            </div>
+            <button type="button" class="btn" data-review="close" title="关闭（Esc）">退出审查</button>
+          </div>
+          <div class="batch-pane-view" data-side="review">
+            <span id="batchReviewMessage" role="status"></span>
+          </div>
+          ${paneStatusHtml('review','预览')}
+        </section>
       </div>
     </section>
     <aside class="batch-col batch-tasks">
@@ -123,6 +159,7 @@
 
   /* ── 对比区缩放 / 拖动 / 联动 ──────────────────────────────────── */
   const paneOf=side=>panel.querySelector(`.batch-pane-view[data-side="${side}"]`);
+  const zoomTargets=side=>SIDES.includes(side)&&compare.linked?SIDES:[side];
   function fitScale(side){
     const s=compare[side],view=paneOf(side);
     if(!view||!s.w||!s.h)return 1;
@@ -130,17 +167,15 @@
     return clamp(Math.min(w/s.w,h/s.h),.02,8);
   }
   function fitSide(side){
-    const s=compare[side];if(!s.src||!s.w)return;
+    const s=compare[side];if(!s.w)return;
     s.scale=fitScale(side);s.panX=0;s.panY=0;s.fitted=true;
   }
   function fitLoadedSide(side){
-    fitSide(side);
-    const otherKey=side==='before'?'after':'before',other=compare[otherKey];
-    if(compare.linked&&other.src&&other.w&&other.fitted){
-      fitSide(otherKey);
-      const both=Math.min(compare[side].scale,other.scale);
-      compare[side].scale=both;other.scale=both;
-    }
+    const other=compare[side==='before'?'after':'before'];
+    if(!compare.linked||!other.w){fitSide(side);return}
+    if(other.fitted){fitAll();return}
+    const {scale,panX,panY}=other;
+    Object.assign(compare[side],{scale,panX,panY,fitted:false});
   }
   function fitAll(){
     const ready=SIDES.filter(side=>compare[side].src&&compare[side].w);
@@ -153,6 +188,9 @@
   }
   function refitCompare(){
     if(!panel?.isConnected)return;
+    for(const side of ['stack','review']){
+      if(compare[side].w&&compare[side].fitted){fitSide(side);renderViewport(side)}
+    }
     const ready=SIDES.filter(side=>compare[side].src&&compare[side].w);
     if(!ready.length){renderCompare();return}
     ready.forEach(side=>{if(compare[side].fitted)fitSide(side)});
@@ -162,67 +200,50 @@
     }
     renderCompare();
   }
-  function applyZoom(side,nextScale,anchor){
-    const targets=compare.linked?SIDES:[side];
-    let changed=false;
-    for(const key of targets){
-      const s=compare[key];if(!s.src||!s.w)continue;
-      const next=clamp(nextScale,.02,16),ratio=next/s.scale;
-      if(!Number.isFinite(ratio)||ratio<=0||Math.abs(ratio-1)<1e-4)continue;
-      const view=paneOf(key);
-      const ax=anchor&&key===side?anchor.x-view.clientWidth/2:0;
-      const ay=anchor&&key===side?anchor.y-view.clientHeight/2:0;
-      s.panX=ax-(ax-s.panX)*ratio;
-      s.panY=ay-(ay-s.panY)*ratio;
-      s.scale=next;s.fitted=false;changed=true;
+  function applyZoom(side,nextScale,ax=0,ay=0){
+    const source=compare[side],scale=clamp(nextScale,.02,16),ratio=scale/source.scale;
+    if(!Number.isFinite(ratio)||ratio<=0||Math.abs(ratio-1)<1e-4)return;
+    // 以操作侧画布中心为原点，只计算一次指针锚定后的偏移，两侧共用。
+    const panX=ax-(ax-source.panX)*ratio,panY=ay-(ay-source.panY)*ratio;
+    for(const key of zoomTargets(side)){
+      if(!compare[key].w)continue;
+      Object.assign(compare[key],{scale,panX,panY,fitted:false});
+      renderViewport(key);
     }
-    if(changed)renderCompare();
   }
   function handleZoom(kind,side='before'){
+    const targets=zoomTargets(side);
     if(kind==='fit'){
-      if(compare.linked)fitAll();else fitSide(side);
-      renderCompare();return;
+      if(targets===SIDES)fitAll();else fitSide(side);
+      targets.forEach(renderViewport);return;
     }
     if(kind==='actual'){
-      for(const key of (compare.linked?SIDES:[side])){
-        const s=compare[key];if(s.src&&s.w){s.scale=1;s.panX=0;s.panY=0;s.fitted=false}
+      for(const key of targets){
+        const s=compare[key];if(s.w){s.scale=1;s.panX=0;s.panY=0;s.fitted=false}
       }
-      renderCompare();return;
+      targets.forEach(renderViewport);return;
     }
     const factor=kind==='in'?1.25:1/1.25;
-    if(compare.linked){
-      const s=compare[side];
-      if(s.src&&s.w)applyZoom(side,s.scale*factor,null);
-      else{
-        const ref=SIDES.find(key=>compare[key].src&&compare[key].w);
-        if(ref)applyZoom(ref,compare[ref].scale*factor,null);
-      }
-    }else{
-      const s=compare[side];if(s.src&&s.w)applyZoom(side,s.scale*factor,null);
-    }
+    const ref=compare[side].w?side:targets.find(key=>compare[key].w);
+    if(ref)applyZoom(ref,compare[ref].scale*factor);
   }
   function toggleLink(){
     compare.linked=!compare.linked;
-    if(compare.linked){
-      const ref=SIDES.find(side=>compare[side].src&&compare[side].w);
-      if(ref)for(const side of SIDES){
-        const s=compare[side];
-        if(s.src&&s.w&&side!==ref){s.scale=compare[ref].scale;s.fitted=false}
-      }
-    }
+    if(compare.linked&&compare.before.w&&compare.after.w)fitLoadedSide('after');
     renderCompare();
   }
   function onWheel(event,side){
-    const s=compare[side];if(!s.src||!s.w)return;
+    const s=compare[side];if(!s.w)return;
     event.preventDefault();
     const view=event.currentTarget,rect=view.getBoundingClientRect();
     const unit=event.deltaMode===1?18:event.deltaMode===2?rect.height:1;
     const delta=clamp(event.deltaY*unit,-180,180);
-    applyZoom(side,s.scale*Math.exp(-delta*.0018),{x:event.clientX-rect.left,y:event.clientY-rect.top});
+    applyZoom(side,s.scale*Math.exp(-delta*.0018),
+      event.clientX-rect.left-rect.width/2,event.clientY-rect.top-rect.height/2);
   }
   function onPanePointerDown(event,side){
     const view=event.currentTarget,s=compare[side];
-    if(event.button!==0||!s.src||!s.w)return;
+    if(event.button!==0||!s.w)return;
     drag={side,pointerId:event.pointerId,view,x:event.clientX,y:event.clientY};
     view.classList.add('dragging');
     try{view.setPointerCapture(event.pointerId)}catch(_){}
@@ -233,11 +254,12 @@
     const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
     if(!dx&&!dy)return;
     drag.x=event.clientX;drag.y=event.clientY;
-    for(const key of (compare.linked?SIDES:[drag.side])){
-      const s=compare[key];if(!s.src||!s.w)continue;
+    const targets=zoomTargets(drag.side);
+    for(const key of targets){
+      const s=compare[key];if(!s.w)continue;
       s.panX+=dx;s.panY+=dy;s.fitted=false;
     }
-    renderCompare();
+    targets.forEach(renderViewport);
   }
   function onPanePointerUp(event){
     if(!drag||event.pointerId!==drag.pointerId)return;
@@ -249,6 +271,7 @@
   const canUpload=()=>!controller.state().batch;
 
   function setCompareSide(side,{src,name='',objectUrl=null}){
+    closeSampleStack();
     const s=compare[side];
     if(s.objectUrl&&s.objectUrl!==objectUrl)URL.revokeObjectURL(s.objectUrl);
     Object.assign(s,{src,name,objectUrl:objectUrl||null,w:0,h:0,scale:1,panX:0,panY:0,fitted:true});
@@ -264,6 +287,8 @@
     renderCompare();
   }
   function resetCompare(){
+    closeSampleStack();
+    closePreview();
     for(const side of SIDES){
       const s=compare[side];
       if(s.objectUrl)URL.revokeObjectURL(s.objectUrl);
@@ -272,9 +297,21 @@
     compare.linked=true;
     if(panel)renderCompare();
   }
+  function renderViewport(side){
+    const s=compare[side];
+    const img=SIDES.includes(side)?paneOf(side).querySelector('.batch-pane-img'):(s.showOriginal?s.original:s.result);
+    if(img&&s.w){
+      img.style.width=s.w+'px';img.style.height=s.h+'px';
+      img.style.transform=`translate(-50%, -50%) translate(${s.panX.toFixed(2)}px, ${s.panY.toFixed(2)}px) scale(${s.scale})`;
+    }
+    img?.classList.toggle('show-checker',!!s.checker);
+    panel.querySelector(`[data-pane-checker="${side}"]`).setAttribute('aria-pressed',String(!!s.checker));
+    panel.querySelector(`[data-pane-zoom="${side}"]`).textContent=s.w?Math.round(s.scale*100)+'%':'—';
+  }
   function renderCompare(){
     if(!panel?.isConnected)return;
     const link=$('#batchLinkBtn');if(!link)return;
+    $('#batchStackBtn').hidden=!compare.before.w||!compare.after.w;
     link.classList.toggle('selected',compare.linked);
     link.setAttribute('aria-pressed',String(compare.linked));
     const locked=!!controller.state().batch;
@@ -287,23 +324,53 @@
       if(s.src&&s.w){
         if(img.getAttribute('src')!==s.src)img.setAttribute('src',s.src);
         img.hidden=false;empty.hidden=true;
-        img.style.width=s.w+'px';img.style.height=s.h+'px';
-        img.style.transform=`translate(-50%, -50%) translate(${s.panX.toFixed(2)}px, ${s.panY.toFixed(2)}px) scale(${s.scale})`;
       }else{
         img.hidden=true;if(img.hasAttribute('src'))img.removeAttribute('src');empty.hidden=false;
       }
-      img.classList.toggle('show-checker',!!s.checker);
-      const checker=panel.querySelector(`[data-pane-checker="${side}"]`);
-      if(checker)checker.setAttribute('aria-pressed',String(!!s.checker));
+      renderViewport(side);
       if(name)name.textContent=s.name||'';
       if(change)change.hidden=!s.src||locked;
     }
-    for(const side of SIDES){
-      const label=panel.querySelector(`[data-pane-zoom="${side}"]`);
-      if(!label)continue;
-      const s=compare[side];
-      label.textContent=s.src&&s.w?Math.round(s.scale*100)+'%':'—';
-    }
+  }
+
+  function renderComparison(side,toggle,returnLabel){
+    const s=compare[side];
+    toggle.disabled=!s.original;
+    toggle.classList.toggle('selected',!!s.showOriginal);
+    toggle.setAttribute('aria-pressed',String(!!s.showOriginal));
+    toggle.querySelector('span').textContent=s.showOriginal?returnLabel:'对比原图';
+    if(s.result)s.result.hidden=!!s.showOriginal;
+    if(s.original)s.original.hidden=!s.showOriginal;
+    renderViewport(side);
+  }
+  function renderSampleStack(){
+    const host=$('#batchSampleStack'),s=compare.stack;
+    const source=s.showOriginal?compare.before:compare.after;
+    host.querySelector('.batch-pane-title').textContent=s.showOriginal?'原图':'修好样图';
+    const name=host.querySelector('.batch-pane-name');
+    name.textContent=name.title=source.name;
+    renderComparison('stack',host.querySelector('[data-stack="compare"]'),'返回修好样图');
+  }
+  function openSampleStack(){
+    if(!compare.before.w||!compare.after.w||compare.stack.w)return;
+    const {w,h,scale,panX,panY,fitted,checker}=compare.after;
+    const [original,result]=SIDES.map(side=>paneOf(side).querySelector('img').cloneNode(false));
+    Object.assign(compare.stack,{w,h,scale,panX,panY,fitted,checker,original,result});
+    paneOf('stack').replaceChildren(original,result);
+    $('#batchSampleStack').hidden=false;
+    if(fitted)fitSide('stack');
+    renderSampleStack();
+    renderPreview();
+    $('[data-stack="compare"]').focus({preventScroll:true});
+  }
+  function closeSampleStack(){
+    if(!compare.stack.w)return;
+    if(drag?.side==='stack')onPanePointerUp(drag);
+    compare.stack=emptySide();
+    paneOf('stack').replaceChildren();
+    $('#batchSampleStack').hidden=true;
+    renderPreview();
+    $('#batchStackBtn').focus({preventScroll:true});
   }
 
   /* ── 上传：待修区 / 样图对比 ───────────────────────────────────── */
@@ -410,6 +477,7 @@
     const card=panel.querySelector(`[data-batch-job-card="${CSS.escape(id)}"]`);
     if(card)card.scrollIntoView({block:'nearest',behavior:'smooth'});
     renderThumbs();
+    panel.querySelector('.batch-thumb.active')?.scrollIntoView({block:'nearest'});
   }
 
   /* ── 右栏：任务区（自动分析 / 编辑修正 / 批量执行） ───────────────── */
@@ -422,11 +490,27 @@
   function analyzeStage(batch,busy){
     const approved=!!batch?.approved,hasSkill=!!batch?.skill;
     let body;
-    if(approved){
-      body=`<p class="small batch-comment">${esc(batch.skill.title)} · ${batch.skill.rules.length} 条规则</p>`;
+    if(approved&&editStep==='analyze'){
+      const analysis=batch.analysis||batch.skill;
+      body=`<p class="small batch-comment">${esc(analysis.summary||analysis.title)}</p>
+        ${analysis.rules.map(rule=>`<details class="batch-rule"><summary>${esc(rule.label)}</summary>
+          <p class="small">${esc(rule.subject)} · ${esc(rule.targetPart)} · ${esc(rule.magnitude)}</p>
+          <p class="small">动机　${esc(rule.intent)}</p>
+          <p class="small">定位　${esc(rule.target)}</p>
+          ${rule.before?`<p class="small">修前　${esc(rule.before)}</p>`:''}
+          <p class="small">手法　${esc(rule.instruction)}</p>
+          <p class="small">效果　${esc(rule.expected)}</p>
+          <p class="small">保护　${esc(rule.protect)}</p></details>`).join('')}
+        ${batch.samples?`<label class="batch-field">样图补充说明<textarea id="batchGuidance" maxlength="1000" rows="3">${esc(draft.guidance)}</textarea></label>`
+          :'<p class="small">当前批次使用导入的 Skill，可在第二步修改规则。</p>'}
+        <div class="tool-row-buttons">${batch.samples?btn('learn','重新分析样图',!!busy,true):''}
+          ${btn('use-analysis','用此分析编辑',!!busy)}${btn('cancel-edit','取消',!!busy)}</div>`;
+    }else if(approved){
+      body=`<p class="small batch-comment">${esc(batch.skill.title)} · ${batch.skill.rules.length} 条规则</p>
+        <div class="tool-row-buttons">${btn('edit-analysis','检查分析',!!busy||!!editStep)}</div>`;
     }else if(hasSkill){
       body=`<p class="small batch-comment">已生成「${esc(batch.skill.title)}」· ${batch.skill.rules.length} 条规则，请在下方编辑修正。</p>`
-        +(batch.samples?`<label class="batch-field">样图补充说明（可选）<textarea id="batchGuidance" rows="2" maxlength="1000" placeholder="例如：样图裁切可忽略，肩型按成片处理">${esc(draft.guidance||batch.instructions||'')}</textarea></label>`:'');
+        +(batch.samples?`<label class="batch-field">样图补充说明（可选）<textarea id="batchGuidance" rows="2" maxlength="1000" placeholder="例如：样图裁切可忽略，肩型按成片处理">${esc(draft.guidance)}</textarea></label>`:'');
     }else{
       const canAnalyze=batch?!!batch.samples:((!!draft.before&&!!draft.after)||!!draft.imported);
       body=`<p class="small batch-comment">${summaryLine(batch)}</p>
@@ -434,8 +518,8 @@
         ${batch?'':`<label class="batch-field">已有 Skill（可选）<input id="batchImportedSkill" type="file" accept=".json,application/json">${draft.imported?`<span class="small">${esc(draft.imported.name)}（将跳过样图分析）</span>`:''}</label>`}
         <div class="tool-row-buttons">${btn('learn','自动分析',!!busy||!canAnalyze,true)}</div>`;
     }
-    const badge=approved?'已完成':hasSkill?'待编辑修正':busy==='分析样图'?'分析中':batch?'待分析':'待开始';
-    return `<section class="batch-stage" data-stage="analyze" data-state="${approved?'done':'on'}">
+    const badge=editStep==='analyze'?'检查中':approved?'已完成':hasSkill?'待编辑修正':busy==='分析样图'?'分析中':batch?'待分析':'待开始';
+    return `<section class="batch-stage" data-stage="analyze" data-state="${approved&&editStep!=='analyze'?'done':'on'}">
       <div class="batch-stage-head"><h3><span class="batch-step">1</span>自动分析</h3><span class="batch-stage-badge">${badge}</span></div>
       ${body}
     </section>`;
@@ -450,6 +534,7 @@
       <summary>${esc(rule.label)} · ${esc(methodNames[rule.method]||rule.method)}</summary>
       <div class="batch-file-grid">
         ${ruleField(index,'label','规则名称',rule.label)}
+        ${rule.method==='generate'?ruleField(index,'subject','完整主体（同一人及穿戴物填同名）',rule.subject):''}
         ${ruleField(index,'targetPart','目标部位',rule.targetPart)}
         ${ruleField(index,'intent','修图动机',rule.intent,true)}
         ${ruleField(index,'target','如何定位',rule.target,true)}
@@ -467,17 +552,24 @@
     </details>`;
   }
   function refineStage(batch,busy){
-    const approved=!!batch?.approved,hasSkill=!!batch?.skill;
+    const revising=editStep==='refine',approved=!!batch?.approved&&!revising,hasSkill=!!batch?.skill;
     let body;
     if(approved){
-      body=`<div class="batch-skill-confirmed"><p class="small">${esc(batch.skill.rules.map(rule=>rule.label).join(' · ')||'样图中没有明确的修改规则')}</p>${btn('export-skill','导出 Skill')}</div>`;
+      body=`<p class="small batch-comment">${esc(batch.skill.rules.map(rule=>rule.label).join(' · ')||'样图中没有明确的修改规则')}</p>
+        <div class="tool-row-buttons">${btn('edit-skill','修改规则',!!busy||!!editStep)}${btn('export-skill','导出 Skill')}</div>`;
     }else if(hasSkill&&batch){
       const skill=skillDraft||batch.skill;
-      body=`<label class="batch-field">Skill 名称<input id="batchSkillTitle" value="${esc(skill.title)}" maxlength="100"></label>
+      body=`${revising?`<p class="small batch-comment">仅改强度、调色参数或保护细节时优先复用定位。目标变化则重新定位。已有成片和工程保留为历史版本，修图需另行启动。</p>
+        <div class="tool-row-buttons">${btn('cancel-edit','取消修改',!!busy)}
+          ${batch.skillHistory?.length?`<select id="batchSkillHistory" aria-label="载入历史规则"><option value="">载入历史规则</option>
+            ${batch.skillHistory.map((entry,i)=>`<option value="${i}">V${i+1} · ${esc(entry.skill.title)}</option>`).reverse().join('')}</select>`:''}</div>`:''}
+        <label class="batch-field">Skill 名称<input id="batchSkillTitle" value="${esc(skill.title)}" maxlength="100"></label>
         <p class="small batch-comment">${esc(skill.summary||'检查每条规则的修图动机、目标部位、相对幅度和目标效果。')}</p>
         ${skill.rules.map((rule,index)=>ruleEditor(rule,index,busy)).join('')}
         ${skill.rules.length?'':'<p class="small">没有可执行的修改规则。可以补充说明后重新分析。</p>'}
-        <div class="tool-row-buttons">${batch.samples?btn('learn','重新分析',!!busy):''}${batch.jobs.some(job=>job.status==='pending')?btn('approve-locate','确认并逐张分析待修图',!!busy,true):btn('approve','确认 Skill',!!busy,true)}</div>`;
+        <div class="tool-row-buttons">${revising?
+          btn('revise','保存规则',!!busy)+btn('revise-locate','确认并重新定位',!!busy,true):
+          (batch.samples?btn('learn','重新分析',!!busy):'')+(batch.jobs.some(job=>job.status==='pending')?btn('approve-locate','确认并逐张分析待修图',!!busy,true):btn('approve','确认 Skill',!!busy,true))}</div>`;
     }else{
       body='<p class="small batch-comment">完成自动分析后，可在这里检查并修正每条修图规则。</p>';
     }
@@ -486,29 +578,42 @@
       ${body}
     </section>`;
   }
+  const versionsOf=job=>[...(job.history||[]),job];
+  const latestOutput=job=>versionsOf(job).findLastIndex(entry=>entry.png);
   function jobCard(job,busy,deferred){
+    const groups=job.pipeline==='regions'?[]:AIPhotoBatchSubject.groupEdits(job.plan?.regions||[]);
     const correctable=job.phase==='locate'&&['uncertain','error'].includes(job.status);
+    const editing=editingJobId===job.id;
     const canSkip=job.phase==='locate'&&['pending','ready','uncertain','error'].includes(job.status);
     const canQueue=!busy||busy==='逐张分析待修图';
-    const rowButton=(action,label,disabled=false)=>`<button type="button" class="btn" data-batch-job="${esc(job.id)}" data-batch-action="${action}" ${disabled?'disabled':''}>${label}</button>`;
+    const rowButton=(action,label,disabled=false,index='')=>`<button type="button" class="btn" data-batch-job="${esc(job.id)}" data-batch-action="${action}" data-version="${index}" ${disabled?'disabled':''}>${label}</button>`;
     const messages=[...(job.error?[job.error]:[]),...(job.plan?.issues||[]),...(job.warnings||[])];
     const explanation=messages.length?`<ul class="batch-issues">${messages.map(message=>'<li>'+esc(message)+'</li>').join('')}</ul>`
       :job.plan?.summary?`<p class="small">${esc(job.plan.summary)}</p>`:'';
     return `<article class="batch-job batch-job-card" data-batch-job-card="${esc(job.id)}" data-status="${esc(job.status)}">
-      <header><strong>${esc(job.name)}</strong><span class="batch-status">${esc(stateNames[job.status]||job.status)}
+      <header><strong>${esc(job.name)}</strong><span class="batch-status">${job.history?.length?'V'+(job.history.length+1)+' · ':''}${esc(stateNames[job.status]||job.status)}
         ${deferred.has(job.id)?' · 已排队':''}${job.activeRegion?' · '+esc(job.activeRegion):''}</span></header>
       ${explanation}
+      ${groups.length?`<p class="small">按主体合并 · ${groups.map(g=>esc(g.subject)+'（'+g.regions.length+' 处）').join('、')}</p>`:''}
       ${job.plan?.regions?.length?`<p class="small">${job.plan.regions.length} 个部位 · ${esc(job.plan.regions.map(region=>region.label).join('、'))}</p>`:''}
       ${job.plan?.absent?.length?`<p class="small">本图无需应用 · ${esc(job.plan.absent.map(item=>item.label).join('、'))}</p>`:''}
-      ${correctable?`<label class="batch-field">纠正识别<textarea rows="2" maxlength="1500" data-batch-correction="${esc(job.id)}" placeholder="例如：只修画面右侧清楚可见的肩线">${esc(corrections.get(job.id)||'')}</textarea></label>`:''}
+      ${correctable||editing?`<label class="batch-field">${editing?'定位说明（留空则按规则重新识别）':'纠正识别'}<textarea rows="2" maxlength="1500" data-batch-correction="${esc(job.id)}" placeholder="例如：只修画面右侧清楚可见的肩线">${esc(corrections.get(job.id)||'')}</textarea></label>`:''}
       <div class="tool-row-buttons">
-        ${correctable?rowButton('correct',job.status==='error'?'重试定位':'纠正并重识别',!canQueue):''}
+        ${editing?rowButton('relocate','重新定位此图',!!busy)+rowButton('cancel-location','取消',!!busy):
+          correctable?rowButton('correct',job.status==='error'?'重试定位':'纠正并重识别',!canQueue):
+          rowButton('edit-location',job.status==='skipped'?'恢复定位':'修正定位',!!busy)}
         ${canSkip?rowButton('skip','跳过',!canQueue):''}
         ${job.status==='error'&&job.phase==='render'?rowButton('retry','继续修图',!!busy):''}
-        ${job.plan&&job.status!=='done'?rowButton('preview','查看选区'):''}
+        ${job.plan?rowButton('selection','查看选区'):''}
         ${job.png?rowButton('preview','查看成片')+rowButton('save-png','另存 PNG'):''}
+        ${job.status==='ready'?rowButton('retry',job.checkpoint?'继续修图':'修这张',!!busy):''}
+        ${job.png&&job.plan?rowButton('rerender','重新修图',!!busy):''}
         ${job.checkpoint?rowButton('project','打开工程',!!busy):''}
       </div>
+      ${job.history?.length?`<details class="batch-history"><summary>历史版本（${job.history.length}）</summary>
+        ${job.history.map((entry,index)=>`<div class="tool-row-buttons"><span>V${index+1}${entry.png?'':' · 未完成'}</span>
+          ${entry.png?rowButton('preview','查看',false,index)+rowButton('save-png','另存 PNG',false,index):''}
+          ${entry.checkpoint?rowButton('project','打开工程',!!busy,index):''}</div>`).reverse().join('')}</details>`:''}
     </article>`;
   }
   function runStage(batch,busy,pause,deferred,active){
@@ -519,6 +624,7 @@
       </section>`;
     }
     const {jobs}=batch;
+    if(editStep)busy='修改规则';
     const pending=jobs.filter(job=>job.status==='pending').length;
     const issues=jobs.filter(job=>job.phase==='locate'&&['uncertain','error'].includes(job.status)).length;
     const ready=jobs.filter(job=>job.status==='ready').length;
@@ -535,7 +641,10 @@
         ${btn('locate','逐张分析待修图',!!busy||!pending,true)}
         ${btn('render','开始批量修图',!!busy||!ready||!!pending||!!issues,true)}
         ${locating||rendering?btn('pause',pause?'正在暂停':'暂停',pause):''}
+        ${jobs.some(job=>job.plan&&job.status!=='skipped')?btn('relocate-all','全部重新定位',!!busy):''}
+        ${done?btn('rerender-all','重修已出图',!!busy):''}
       </div>
+      ${ready?`<p class="small batch-comment">每个主体首次分离、补全背景各一次，再集中修改一次。${batch.samples?'集中修改时附上修前、修后样张，只参考已确认规则的相对变化。':'当前批次无样张，按已确认规则修改。'}重修优先复用已拆素材。调色在本地完成。</p>`:''}
       <p class="small batch-comment">${locating?(activeJob?`正在分析：${esc(activeJob.name)}（${analyzed} / ${jobs.length}）`:`逐张分析待修图（${analyzed} / ${jobs.length}）`):jobs.length?`${jobs.length} 张 · ${ready} 待修 · ${issues} 待纠正 · ${done} 已输出 · ${skipped} 已跳过`:'待修区还没有图片，上传后即可逐张分析待修图。'}</p>
       <div class="batch-jobs">${jobs.map(job=>jobCard(job,busy,deferred)).join('')}</div>
     </section>`;
@@ -549,14 +658,34 @@
       ${refineStage(batch,busy)}
       ${runStage(batch,busy,pause,deferred,active)}`;
   }
+  const reviewJobs=()=>controller.state().batch?.jobs.filter(job=>latestOutput(job)>=0)||[];
   function renderPreview(){
-    const host=$('#batchPreview');if(!host)return;
-    if(!review){host.hidden=true;host.innerHTML='';return}
-    host.hidden=false;
-    host.innerHTML=`<div class="batch-preview-card">
-      <div class="batch-preview-head"><strong>${esc(review.name)}${review.output?' · 成片':' · 选区'}</strong>${btn('close-preview','关闭预览')}</div>
-      <img src="${review.src}" alt="${review.output?'成片预览':'原图和已识别的修改轮廓'}">
-    </div>`;
+    const r=compare.review,jobs=reviewJobs(),host=$('#batchPreview');
+    $('[data-review="start"]').hidden=!jobs.length||!!r.output;
+    host.hidden=!r.job;
+    $('#batchSampleStack').inert=!!r.job;
+    panel.querySelectorAll('.batch-pane').forEach(pane=>pane.inert=!!r.job||!!compare.stack.w);
+    if(!r.job)return;
+    const index=jobs.findIndex(job=>job.id===r.job.id);
+    const version=$('#batchReviewVersion');
+    const entries=versionsOf(jobs[index]||r.job);
+    version.hidden=!r.output||entries.length<2;
+    if(!version.hidden){
+      version.innerHTML=entries.map((item,i)=>item.png?`<option value="${i}">${i===entries.length-1?'当前':'历史'} V${i+1}</option>`:'').reverse().join('');
+      version.value=String(r.index);
+    }
+    $('#batchReviewTitle').textContent=r.output?(r.showOriginal?'原图':'成片'):'选区';
+    $('#batchLocationHint').hidden=r.output||!r.job.plan?.regions?.some(region=>region.method==='generate');
+    $('#batchReviewName').textContent=$('#batchReviewName').title=r.job.name;
+    $('#batchReviewMessage').textContent=r.message;
+    $('.batch-review-nav').hidden=!r.output;
+    $('#batchReviewCount').textContent=`${index+1} / ${jobs.length}`;
+    $('[data-review="prev"]').disabled=index<=0;
+    $('[data-review="next"]').disabled=index<0||index>=jobs.length-1;
+    $('[data-review="close"]').textContent=r.output?'退出审查':'关闭预览';
+    const toggle=$('#batchCompareBtn');
+    toggle.hidden=!r.output;
+    renderComparison('review',toggle,'返回成片');
   }
 
   function refresh(){
@@ -616,6 +745,7 @@
       view.addEventListener('pointermove',onPanePointerMove);
       view.addEventListener('pointerup',onPanePointerUp);
       view.addEventListener('pointercancel',onPanePointerUp);
+      if(!SIDES.includes(side))return;
       view.addEventListener('click',event=>{
         if(compare[side].src||!canUpload()||event.target.closest('input'))return;
         event.preventDefault();
@@ -657,6 +787,16 @@
     });
   }
   function onClick(event){
+    const stackAction=event.target.closest('[data-stack]')?.dataset.stack;
+    if(stackAction==='open')return openSampleStack();
+    if(stackAction==='close')return closeSampleStack();
+    if(stackAction==='compare'){
+      compare.stack.showOriginal=!compare.stack.showOriginal;
+      renderSampleStack();
+      return;
+    }
+    const reviewButton=event.target.closest('[data-review]');
+    if(reviewButton){reviewAction(reviewButton.dataset.review);return}
     const remove=event.target.closest('[data-remove-rule]');
     if(remove){
       const {batch}=controller.state();
@@ -668,7 +808,8 @@
       const {batch}=controller.state();
       const job=batch?.jobs.find(item=>item.id===actionButton.dataset.batchJob);
       actionButton.disabled=true;
-      perform(actionButton.dataset.batchAction,job).catch(caught=>{
+      const index=actionButton.dataset.version;
+      perform(actionButton.dataset.batchAction,job,index?Number(index):undefined).catch(caught=>{
         if(caught?.name!=='AbortError')error=caught?.message||String(caught);
         refresh();
       }).finally(()=>{if(actionButton.isConnected)actionButton.disabled=false});
@@ -677,7 +818,7 @@
     const checkerButton=event.target.closest('[data-pane-checker]');
     if(checkerButton){
       const s=compare[checkerButton.dataset.paneChecker];
-      if(s){s.checker=!s.checker;renderCompare()}
+      if(s){s.checker=!s.checker;renderViewport(checkerButton.dataset.paneChecker)}
       return;
     }
     const zoomButton=event.target.closest('[data-cmp-zoom]');
@@ -688,7 +829,13 @@
     const thumbRemove=event.target.closest('[data-thumb-remove]');
     if(thumbRemove){removePending(Number(thumbRemove.dataset.thumbRemove));return}
     const thumbJob=event.target.closest('[data-thumb-job]');
-    if(thumbJob){focusJob(thumbJob.dataset.thumbJob);return}
+    if(thumbJob){
+      const id=thumbJob.dataset.thumbJob;
+      const job=controller.state().batch?.jobs.find(item=>item.id===id);
+      if(job&&latestOutput(job)>=0)void showPreview(job);
+      else{closePreview();focusJob(id)}
+      return;
+    }
   }
   function onInput(event){
     const element=event.target,{batch}=controller.state();
@@ -701,11 +848,26 @@
     if(element.dataset.ruleField&&batch?.skill){
       skillDraft??=structuredClone(batch.skill);
       const field=element.dataset.ruleField;
-      skillDraft.rules[Number(element.dataset.rule)][field]=['lightness','a','b'].includes(field)?Number(element.value):element.value;
+      const rule=skillDraft.rules[Number(element.dataset.rule)];
+      rule[field]=['lightness','a','b'].includes(field)?Number(element.value):element.value;
+      if(field==='label')element.closest('.batch-rule').querySelector('summary').textContent=rule.label+' · '+(methodNames[rule.method]||rule.method);
     }
   }
   function onChange(event){
     const element=event.target;
+    if(element.id==='batchReviewVersion'){
+      const job=reviewJobs().find(item=>item.id===compare.review.job?.id);
+      if(job)void showPreview(job,Number(element.value));
+      return;
+    }
+    if(element.id==='batchSkillHistory'&&element.value!==''){
+      const entry=controller.state().batch.skillHistory[Number(element.value)];
+      skillDraft=structuredClone(entry.skill);
+      analysisDraft=entry.analysis||entry.skill;
+      draft.guidance=entry.instructions||'';
+      refresh();
+      return;
+    }
     if(element.id==='batchSourceFiles'){
       addPendingFiles(element.files);
       element.value='';
@@ -725,41 +887,124 @@
   }
 
   /* ── 预览 ─────────────────────────────────────────────────────── */
-  async function showPreview(job){
-    const token=++reviewToken,id=controller.state().batch?.id;
-    const src=await controller.previewJob(job);
-    const canvas=AIPhotoBatchEdit.preview(await AIPhotoBatchEdit.loadImage(src),900);
-    if(!job.png){
-      const ctx=canvas.getContext('2d');
-      for(const region of job.plan?.regions||[]){
-        ctx.beginPath();
-        region.polygon.forEach((point,index)=>ctx[index?'lineTo':'moveTo'](point.x*canvas.width,point.y*canvas.height));
-        ctx.closePath();
-        ctx.fillStyle='rgba(54,118,222,.18)';ctx.fill();
-        ctx.strokeStyle='#73afff';ctx.lineWidth=2;ctx.stroke();
-      }
+  function closePreview(){
+    if(!compare.review.job)return;
+    if(drag?.side==='review')onPanePointerUp(drag);
+    compare.review.result?.remove();
+    compare.review.original?.remove();
+    compare.review=emptySide();
+    renderPreview();
+  }
+  function reviewAction(action){
+    const r=compare.review;
+    if(action==='close'){closePreview();return}
+    if(action==='compare'){
+      if(r.original){r.showOriginal=!r.showOriginal;renderPreview()}
+      return;
     }
-    if(id!==controller.state().batch?.id||token!==reviewToken)return;
-    review={name:job.name,src:canvas.toDataURL('image/jpeg',.94),output:!!job.png};
-    refresh();
+    const jobs=reviewJobs();
+    const job=action==='start'?(jobs.find(item=>item.id===selectedJobId)||jobs[0])
+      :jobs[jobs.findIndex(item=>item.id===r.job.id)+(action==='next'?1:-1)];
+    if(job)void showPreview(job);
+  }
+  async function loadReviewImage(job,original){
+    const url=URL.createObjectURL(await controller.previewFile(job,original));
+    try{return await AIPhotoBatchEdit.loadImage(url)}
+    finally{URL.revokeObjectURL(url)}
+  }
+  function selectionPreview(image,job){
+    const canvas=AIPhotoBatchEdit.preview(image,900),ctx=canvas.getContext('2d');
+    for(const region of job.plan?.regions||[]){
+      ctx.beginPath();
+      region.polygon.forEach((point,index)=>ctx[index?'lineTo':'moveTo'](point.x*canvas.width,point.y*canvas.height));
+      ctx.closePath();
+      ctx.fillStyle='rgba(54,118,222,.18)';ctx.fill();
+      ctx.strokeStyle='#73afff';ctx.lineWidth=2;ctx.stroke();
+    }
+    canvas.setAttribute('aria-label','原图和已识别的修改定位区域');
+    return canvas;
+  }
+  async function showPreview(job,index=latestOutput(job)){
+    const previous=compare.review;
+    closePreview();
+    const r=compare.review;
+    const output=index>=0;
+    Object.assign(r,{job,index,output,message:'正在加载…'});
+    focusJob(job.id);
+    renderPreview();
+    try{
+      const [image,original]=await Promise.all([
+        loadReviewImage(output?versionsOf(job)[index]:job,!output),
+        r.output?loadReviewImage(job,true).catch(()=>null):null
+      ]);
+      // 切图或关闭后，旧请求不能覆盖当前画面。
+      if(compare.review!==r)return;
+      const result=r.output?image:selectionPreview(image,job);
+      image.alt='成片';
+      if(original)original.alt='原图';
+      Object.assign(r,{result,original,w:result.naturalWidth||result.width,h:result.naturalHeight||result.height,
+        message:r.output&&!original?'原图加载失败，仅显示成片':''});
+      for(const element of [result,original]){
+        if(!element)continue;
+        element.className='batch-pane-img';
+        element.draggable=false;
+        paneOf('review').appendChild(element);
+      }
+      if(output&&previous.output&&previous.job.id===job.id&&previous.w===r.w&&previous.h===r.h){
+        const {scale,panX,panY,fitted,checker}=previous;
+        Object.assign(r,{scale,panX,panY,fitted,checker});
+      }else fitSide('review');
+    }catch(caught){
+      if(compare.review!==r)return;
+      r.message='预览加载失败：'+(caught.message||String(caught));
+    }
+    renderPreview();
   }
 
   /* ── 动作 ─────────────────────────────────────────────────────── */
+  function endRevision(){
+    editStep='';analysisDraft=null;skillDraft=null;editingJobId=null;
+    draft.guidance=controller.state().batch?.instructions||'';
+  }
   function resetDraft(){
     if(controller.state().busy)return;
     if(controller.state().batch&&!window.confirm('新建批次将关闭当前批次面板（批次文件仍保留在磁盘，可稍后用“打开批次”继续）。是否继续？'))return;
+    endRevision();
     controller.reset();
-    skillDraft=null;review=null;error='';notice='';selectedJobId=null;
+    skillDraft=null;error='';notice='';selectedJobId=null;
     corrections.clear();jobThumbUrls={};
     clearPending();
     draft.before=null;draft.after=null;draft.imported=null;draft.guidance='';
     resetCompare();
     refresh();
   }
-  async function perform(action,job){
+  async function perform(action,job,index){
     error='';notice='';
     const {batch}=controller.state();
-    if(action==='close-preview'){reviewToken++;review=null;refresh();return}
+    if(action==='preview')return showPreview(job,index);
+    if(action==='selection')return showPreview(job,-1);
+    if(action==='edit-analysis'||action==='edit-skill'||action==='use-analysis'){
+      closePreview();
+      endRevision();
+      editStep=action==='edit-analysis'?'analyze':'refine';
+      if(editStep==='refine')skillDraft=structuredClone(action==='use-analysis'?(batch.analysis||batch.skill):batch.skill);
+      refresh();
+      panel.querySelector(`[data-stage="${editStep}"]`).scrollIntoView({block:'start'});
+      return;
+    }
+    if(action==='cancel-edit'){endRevision();refresh();return}
+    if(action==='edit-location'){
+      editingJobId=job.id;
+      corrections.set(job.id,(job.corrections||[]).join('\n').slice(-1500));
+      if(job.plan)void showPreview(job,-1);
+      refresh();
+      panel.querySelector(`[data-batch-correction="${CSS.escape(job.id)}"]`)?.focus();
+      return;
+    }
+    if(action==='cancel-location'){
+      corrections.delete(job.id);editingJobId=null;
+      if(compare.review.job===job&&!compare.review.output)closePreview();
+    }
     if(action==='new'){resetDraft();return}
     if(action==='open'){
       if(!window.showDirectoryPicker)throw new Error('请在桌面版或支持本地目录的浏览器打开批次');
@@ -767,9 +1012,9 @@
       if(typeof folderRoot!=='undefined'&&folderRoot)options.startIn=folderRoot;
       const handle=await showDirectoryPicker(options);
       await controller.open(handle);
-      skillDraft=null;review=null;error='';selectedJobId=null;corrections.clear();jobThumbUrls={};
+      endRevision();
+      error='';selectedJobId=null;corrections.clear();jobThumbUrls={};
       clearPending();draft.before=null;draft.after=null;draft.imported=null;
-      draft.guidance=controller.state().batch?.instructions||'';
       resetCompare();
       refresh();
       void loadSampleImages();
@@ -782,17 +1027,22 @@
         const root=await writableProjectRoot(true);
         if(!root)return;
         await controller.create(root,{before:draft.before,after:draft.after,files:draft.files,skill:imported,instructions:draft.guidance});
-        clearPending();draft.imported=null;skillDraft=null;review=null;corrections.clear();selectedJobId=null;
+        clearPending();draft.imported=null;skillDraft=null;corrections.clear();selectedJobId=null;
         refresh();
         void loadJobThumbs();
         if(imported)return;
         const skill=await controller.learn(draft.guidance);
         skillDraft=structuredClone(skill);
       }else{
-        if(batch.approved)throw new Error('此批次的 Skill 已经确认');
         if(!batch.samples)throw new Error('当前批次没有样图，无法重新分析');
-        const skill=await controller.learn(draft.guidance||batch.instructions);
+        const skill=await controller.learn(draft.guidance);
         skillDraft=structuredClone(skill);
+        if(batch.approved){
+          editStep='refine';analysisDraft=skill;
+          refresh();
+          panel.querySelector('[data-stage="refine"]').scrollIntoView({block:'start'});
+          return;
+        }
       }
     }
     if(action==='approve'||action==='approve-locate'){
@@ -803,6 +1053,35 @@
     if(action==='export-skill'){
       await download(new Blob([JSON.stringify(batch.skill,null,2)],{type:'application/json'}),safeProjectName(batch.skill.title)+'.skill.json');
     }
+    if(action==='revise'||action==='revise-locate'){
+      await controller.approve(skillDraft,{revise:true,analysis:analysisDraft,instructions:draft.guidance});
+      endRevision();corrections.clear();closePreview();
+      notice='规则已更新，旧成片和工程可从历史版本查看。';
+      refresh();
+      panel.querySelector('[data-stage="run"]').scrollIntoView({block:'start'});
+      if(action==='revise-locate')await controller.locateAll();
+    }
+    if(action==='relocate'||action==='relocate-all'){
+      if(!job&&!window.confirm('重新分析所有未跳过的图片？已有成片和工程将保留为历史版本，定位后可检查选区再修图。'))return;
+      const correction=job?corrections.get(job.id):undefined;
+      closePreview();editingJobId=null;
+      await controller.locateAll({restart:true,id:job?.id,correction});
+      if(job){
+        corrections.delete(job.id);
+        const updated=batch.jobs.find(item=>item.id===job.id);
+        if(updated.plan)await showPreview(updated,-1);
+      }else corrections.clear();
+    }
+    if(action==='rerender'||action==='rerender-all'){
+      const target=job?'这张图片':batch.jobs.filter(item=>item.png).length+' 张已出图的图片';
+      if(!window.confirm('沿用当前选区重新生成'+target+'？将保留历史成片和工程，重新生成可能消耗积分。'))return;
+      closePreview();editingJobId=null;
+      await controller.renderAllJobs(job?.id,{restart:true});
+      if(job){
+        const updated=batch.jobs.find(item=>item.id===job.id);
+        if(updated.png)await showPreview(updated);
+      }
+    }
     if(action==='locate')await controller.locateAll();
     if(action==='render')await controller.renderAllJobs();
     if(action==='pause')controller.requestPause();
@@ -811,14 +1090,16 @@
       corrections.delete(job.id);
     }
     if(action==='skip')await controller.skip(job.id);
-    if(action==='retry')await controller.renderAllJobs(job.id);
-    if(action==='preview')await showPreview(job);
+    if(action==='retry'){
+      await controller.renderAllJobs(job.id);
+      if(job.png)await showPreview(job);
+    }
     if(action==='save-png'){
-      const response=await fetch(await controller.previewJob(job));
-      await download(await response.blob(),job.png);
+      const entry=index===undefined?job:job.history[index];
+      await download(await controller.previewFile(entry),entry.png);
     }
     if(action==='project'){
-      await openProjectDirectory(await controller.projectHandle(job));
+      await openProjectDirectory(await controller.projectHandle(job,index));
       close();
       return;
     }
@@ -838,9 +1119,18 @@
       if(!keyBound){
         keyBound=true;
         document.addEventListener('keydown',event=>{
-          if(event.key!=='Escape'||!inBatch()||!review||$('#modalBackdrop').classList.contains('open'))return;
-          event.stopImmediatePropagation();
-          reviewToken++;review=null;refresh();
+          if(!inBatch()||$('#modalBackdrop').classList.contains('open'))return;
+          if(!compare.review.job){
+            if(compare.stack.w&&event.key==='Escape'){event.stopImmediatePropagation();closeSampleStack()}
+            return;
+          }
+          if(event.key==='Escape'){event.stopImmediatePropagation();closePreview();return}
+          if(!compare.review.output||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey||
+             event.target.closest?.('input,textarea,select,[contenteditable]'))return;
+          if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+            event.preventDefault();event.stopImmediatePropagation();
+            reviewAction(event.key==='ArrowLeft'?'prev':'next');
+          }
         },true);
         window.addEventListener('resize',()=>{if(inBatch())refitCompare()});
       }

@@ -57,8 +57,8 @@
     const bounds = inspectPolygon(points);
     if (!bounds) throw new Error('修改范围的轮廓无效');
     const wide = (bounds.right-bounds.left)*width, tall = (bounds.bottom-bounds.top)*height;
-    // Context is visible to the model. Only the polygon is written back.
-    const pad = generate ? clamp(Math.ceil(Math.min(wide, tall)*.16), 12, 144) : 2;
+    // 局部调色的裁片要容纳轮廓外的羽化带。
+    const pad = generate ? clamp(Math.ceil(Math.min(wide, tall)*.16), 12, 144) : 10;
     const x = Math.max(0, Math.floor(bounds.left*width)-pad);
     const y = Math.max(0, Math.floor(bounds.top*height)-pad);
     return {
@@ -68,21 +68,20 @@
     };
   }
 
-  function regionMask(points, crop, width, height, feather) {
+  function regionMask(polygons, crop, width, height, feather) {
     const hard = createCanvas(crop.width, crop.height), ctx = hard.getContext('2d');
-    ctx.beginPath();
-    points.forEach(({x,y}, index) => ctx[index ? 'lineTo' : 'moveTo'](x*width-crop.x, y*height-crop.y));
-    ctx.closePath();
     ctx.fillStyle = '#fff';
-    ctx.fill();
+    for(const points of polygons){
+      ctx.beginPath();
+      points.forEach(({x,y}, index) => ctx[index ? 'lineTo' : 'moveTo'](x*width-crop.x, y*height-crop.y));
+      ctx.closePath();ctx.fill();
+    }
     if (!feather) return hard;
-    const soft = createCanvas(crop.width, crop.height), sx = soft.getContext('2d');
-    sx.filter = 'blur('+feather+'px)';
-    sx.drawImage(hard, 0, 0);
-    sx.filter = 'none';
-    sx.globalCompositeOperation = 'destination-in';
-    sx.drawImage(hard, 0, 0);
-    return soft;
+    const alpha=ctx.getImageData(0,0,crop.width,crop.height).data;
+    const bits=new Uint8Array(crop.width*crop.height);
+    for(let i=0;i<bits.length;i++)bits[i]=alpha[4*i+3]>=128?1:0;
+    return AIPhotoBatchSubject.maskCanvas(
+      AIPhotoBatchSubject.roundedMask(bits,crop.width,crop.height,feather,polygons.length>1?feather:0),crop.width,crop.height);
   }
 
   function rgbToLab(r, g, b) {
@@ -162,57 +161,16 @@
 
   // 生成范围是整张图；回贴只保留“语义包络 ∩ 生成前后实际变化”的像素，
   // 未变化区域保持原图，避免整图被重绘发灰，同时允许大幅修改超出旧轮廓。
-  function changeMask(base, generated, points, width, height) {
-    const bounds = inspectPolygon(points);
-    if (!bounds) throw new Error('修改范围的轮廓无效');
-    const scale = Math.min(1, cropLimit/Math.max(width,height));
-    const mw = Math.max(1, Math.round(width*scale)), mh = Math.max(1, Math.round(height*scale));
-    const sourceCanvas = createCanvas(mw,mh), generatedCanvas = createCanvas(mw,mh);
-    sourceCanvas.getContext('2d').drawImage(base,0,0,mw,mh);
-    generatedCanvas.getContext('2d').drawImage(generated,0,0,mw,mh);
-    const original = sourceCanvas.getContext('2d').getImageData(0,0,mw,mh).data;
-    const edited = generatedCanvas.getContext('2d').getImageData(0,0,mw,mh).data;
-    const envelope = createCanvas(mw,mh), ectx = envelope.getContext('2d', {willReadFrequently:true});
-    ectx.beginPath();
-    points.forEach(({x,y}, index) => ectx[index ? 'lineTo' : 'moveTo'](x*mw, y*mh));
-    ectx.closePath();
-    ectx.fillStyle = '#fff';
-    ectx.fill();
-    const inside = ectx.getImageData(0,0,mw,mh).data;
-    const mask = createCanvas(mw,mh), mctx = mask.getContext('2d');
-    const out = mctx.createImageData(mw,mh);
-    let changed = 0, envelopeCount = 0, outside = 0;
-    let minX = mw, minY = mh, maxX = -1, maxY = -1;
-    for (let i=0, p=0; i<edited.length; i+=4, p++) {
-      const delta = (Math.abs(edited[i]-original[i])+Math.abs(edited[i+1]-original[i+1])+Math.abs(edited[i+2]-original[i+2]))/3;
-      const inEnvelope = inside[i+3] >= 128;
-      if (inEnvelope) envelopeCount++;
-      const alpha = delta<=12 ? 0 : delta>=40 ? 255 : Math.round((delta-12)/28*255);
-      if (!alpha) continue;
-      if (!inEnvelope) { if (delta>=18) outside++; continue; }
-      out.data[i]=255; out.data[i+1]=255; out.data[i+2]=255; out.data[i+3]=alpha;
-      changed++;
-      const x = p%mw, y = (p/mw)|0;
-      if (x<minX) minX=x; if (x>maxX) maxX=x;
-      if (y<minY) minY=y; if (y>maxY) maxY=y;
+  // 旧工程续跑仍按单个选区生成，边缘也使用相同的外侧羽化。
+  function changeMask(base,generated,edit,width,height){
+    const {alpha,warning}=AIPhotoBatchSubject.difference(base,generated,[edit],width,height,{flat:true});
+    let left=width,top=height,right=0,bottom=0;
+    for(let i=0;i<alpha.length;i++)if(alpha[i]){
+      const x=i%width,y=Math.floor(i/width);
+      left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
     }
-    if (!changed) return null;
-    mctx.putImageData(out,0,0);
-    // 轻微柔化回贴边缘，避免硬边接缝。
-    const soft = createCanvas(mw,mh), sctx = soft.getContext('2d');
-    sctx.filter = 'blur(1px)';
-    sctx.drawImage(mask,0,0);
-    sctx.filter = 'none';
-    sctx.globalCompositeOperation = 'source-in';
-    sctx.drawImage(mask,0,0);
-    const pad = Math.max(2, Math.ceil(4/scale));
-    const x = Math.max(0, Math.floor(minX/scale)-pad), y = Math.max(0, Math.floor(minY/scale)-pad);
-    const right = Math.min(width, Math.ceil((maxX+1)/scale)+pad), bottom = Math.min(height, Math.ceil((maxY+1)/scale)+pad);
-    const outsidePixels = Math.max(1, mw*mh-envelopeCount);
-    return {
-      mask: soft, bbox: {x, y, width: Math.max(1, right-x), height: Math.max(1, bottom-y)},
-      changedRatio: changed/(mw*mh), outsideChange: outside/outsidePixels
-    };
+    return {mask:AIPhotoBatchSubject.maskCanvas(alpha,width,height),warning,
+      bbox:{x:left,y:top,width:right-left+1,height:bottom-top+1}};
   }
 
   async function makePatch(base, edit, {generate,references=[]}) {
@@ -230,10 +188,9 @@
       }
       const generated = createCanvas(width,height);
       generated.getContext('2d').drawImage(image,0,0,width,height);
-      const diff = changeMask(base, generated, edit.polygon, width, height);
-      if (!diff || diff.changedRatio<0.00002) {
-        throw Object.assign(new Error('生成结果与原图差异过小，未检测到目标部位的修改'), {candidate:result});
-      }
+      let diff;
+      try{diff=changeMask(base, generated, edit, width, height)}
+      catch(error){throw Object.assign(error,{candidate:result})}
       const crop = diff.bbox;
       const input = createCanvas(crop.width,crop.height), ictx = input.getContext('2d');
       ictx.drawImage(base,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
@@ -242,15 +199,17 @@
       const mask = createCanvas(crop.width,crop.height), mctx = mask.getContext('2d');
       const k = diff.mask.width/width;
       mctx.drawImage(diff.mask,crop.x*k,crop.y*k,crop.width*k,crop.height*k,0,0,crop.width,crop.height);
-      const warning = diff.outsideChange>.12 ? '生成图在目标部位以外的区域变化较大，已仅回贴目标部位内的修改' : '';
+      const warning = diff.warning;
       return {crop, input, output, mask, raw, rawSize, info, prompt, warning};
     }
-    const crop = regionCrop(edit.polygon,width,height,false);
+    const polygons=edit.polygons||[edit.polygon];
+    const crops=polygons.map(points=>regionCrop(points,width,height,false));
+    const x=Math.min(...crops.map(c=>c.x)),y=Math.min(...crops.map(c=>c.y));
+    const crop={x,y,width:Math.max(...crops.map(c=>c.x+c.width))-x,height:Math.max(...crops.map(c=>c.y+c.height))-y};
     const input = createCanvas(crop.width,crop.height);
     input.getContext('2d').drawImage(base,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
-    // Feather into the editable area only. Alpha outside the polygon is zero.
-    const feather = edit.scope==='global'?0:clamp(Math.round(Math.min(crop.width,crop.height)/100),1,8);
-    const mask = regionMask(edit.polygon,crop,width,height,feather);
+    const feather = edit.scope==='global'?0:clamp(Math.round(Math.min(crop.width,crop.height)/100),2,8);
+    const mask = regionMask(polygons,crop,width,height,feather);
     const output = adjustColor(input,mask,edit);
     const info = {method:edit.method,time:new Date().toISOString()};
     const prompt = edit.prompt;

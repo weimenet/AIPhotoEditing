@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const core=AIPhotoBatchEdit, retouch=AIPhotoBatchRetouch;
+  const core=AIPhotoBatchEdit, retouch=AIPhotoBatchRetouch, subjects=AIPhotoBatchSubject;
   const manifestName='批次.json', skillName='修图 Skill.json', projectFolder='工程', reviewFolder='审查 PNG';
   const inputFolder='待修原图', examplesFolder='修前修后样图';
   const format='aiphoto-batch-retouch', version=1;
@@ -64,10 +64,10 @@
     }
   }
 
-  async function generateEdit({edit,source,width,height,outline,references=[]}, label, onTask, resumeTaskId) {
+  async function generateEdit({edit,source,width,height,outline,references=[]}, label, onTask, resumeTaskId, origin='') {
     const config=loadConfig();
     if(!config.imageUrl||!config.imageKey)throw new Error('请先在 API 设置配置生图接口');
-    const prompt=[
+    const prompt=edit.taskPrompt||[
       edit.prompt,
       '图 1 是完整原图。请在图 1 的基础上完成上述修图，保持相同的画幅比例、构图、像素对应位置、镜头、人物身份、姿态、服装与光线，输出完整画布的修图结果。',
       references.length?'图 2 起是供本次指令使用的参考图。保持图 1 的像素坐标与画幅。':'',
@@ -79,9 +79,11 @@
     return withGenerationTask(label,async task=>{
       const [result]=await generateImagesWithTask(config,payload,task,label,1,{onTask,resumeTaskId});
       return {...result,prompt}
-    });
+    },{owner:'batch',origin});
   }
 
+  // 第一个版本沿用旧批次路径，后续每次独立生成都使用新的工程和 PNG。
+  const runName=(job,index=job.history?.length||0)=>index?job.id+'--v'+(index+1):job.id;
   function validateManifest(data) {
     if(data?.format!==format||data.version!==version||!/^batch-retouch-[\w-]+$/.test(data.id)||
       !Array.isArray(data.jobs)||!Number.isInteger(data.revision)){
@@ -97,6 +99,19 @@
         throw new Error('批次图片记录无效');
       }
       ids.add(job.id);
+      if(job.subjectAssets!==undefined){
+        if(!Array.isArray(job.subjectAssets))throw new Error('批次主体素材列表无效');
+        for(const asset of job.subjectAssets){
+          if(!asset||typeof asset.subject!=='string')throw new Error('批次主体无效');
+          for(const key of ['foreground','background']){
+            if(asset[key]&&!/^主体素材\/[a-f0-9-]{36}\.png$/i.test(asset[key].path))throw new Error('批次主体素材路径无效');
+          }
+        }
+      }
+      if(job.history!==undefined&&!Array.isArray(job.history))throw new Error('批次历史版本无效');
+      [...(job.history||[]),job].forEach((entry,index)=>{
+        if(!entry||(entry.png&&entry.png!==runName(job,index)+'.png'))throw new Error('批次成片路径无效');
+      });
       if(job.status==='locating')job.status='pending';
       if(job.status==='working')job.status='ready';
       if(job.plan&&!Array.isArray(job.plan.regions))throw new Error('批次定位记录无效');
@@ -107,6 +122,14 @@
       }
     }
     if(data.skill)data.skill=retouch.validateSkill(data.skill);
+    if(data.analysis)data.analysis=retouch.validateSkill(data.analysis);
+    if(data.skillHistory!==undefined){
+      if(!Array.isArray(data.skillHistory))throw new Error('批次规则历史无效');
+      for(const entry of data.skillHistory){
+        entry.skill=retouch.validateSkill(entry.skill);
+        if(entry.analysis)entry.analysis=retouch.validateSkill(entry.analysis);
+      }
+    }
     if(data.approved&&!data.skill)throw new Error('批次缺少已确认的 Skill');
     if(data.samples && (
       !/^修前修后样图\/原图\.[a-z\d]+$/i.test(data.samples.before) ||
@@ -130,7 +153,7 @@
   }
 
   function projectCheckpoint(batch,job,src,width,height,layers){
-    const projectId=batch.id+'-'+job.id;
+    const projectId=batch.id+'-'+runName(job);
     const base={
       originalSrc:src,originalName:job.name,width,height,analyzed:false,exploded:false,
       elements:[],zoom:null,view:'result',references:[],compareOriginal:false,panX:0,panY:0,collapsedGroups:[],
@@ -165,18 +188,18 @@
     let directory=null, batch=null, busy='', pause=false, active=null;
     const deferred=new Map();
     const snapshots=new Map();
-    let locationReference=null;
+    let locationReference=null,generationPair=null;
     const notify=()=>update();
     const setBatch=(next,record)=>{
       directory=next;batch=record;
-      snapshots.clear();deferred.clear();locationReference=null;notify();
+      snapshots.clear();deferred.clear();locationReference=null;generationPair=null;notify();
     };
-    async function persist(){
+    async function persist(changes={}){
       const disk=await readJson(directory,manifestName);
       if(disk.revision!==batch.revision)throw new Error('此批次已在其他窗口更新，请重新打开批次');
-      const saved={...batch,revision:batch.revision+1,updatedAt:new Date().toISOString()};
+      const saved={...batch,...changes,revision:batch.revision+1,updatedAt:new Date().toISOString()};
       await putProjectFile(directory,manifestName,JSON.stringify(saved,null,2));
-      batch.revision=saved.revision;
+      Object.assign(batch,saved);
     }
     async function exclusive(label,fn,crossWindow=true){
       if(busy)throw new Error('正在'+busy);
@@ -250,26 +273,52 @@
 
     async function learn(instructions){
       return exclusive('分析样图',async()=>{
-        if(!batch?.samples||batch.approved)throw new Error('此批次的 Skill 无法重新提炼');
-        batch.instructions=String(instructions??batch.instructions).slice(0,1000);
+        if(!batch?.samples)throw new Error('当前批次没有样图，无法重新分析');
+        const guidance=String(instructions??batch.instructions).slice(0,1000);
         const [before,after]=await Promise.all([
           loadAsset(directory,batch.samples.before),loadAsset(directory,batch.samples.after)
         ]);
         const images=await Promise.all([core.loadImage(before),core.loadImage(after)]);
-        batch.skill=await retouch.learn(...images,batch.instructions,analyze);
-        await persist();
-        return batch.skill;
+        const skill=await retouch.learn(...images,guidance,analyze);
+        // 已确认批次只返回草稿，直到用户确认新规则才切换执行版本。
+        if(!batch.approved)await persist({skill,analysis:skill,instructions:guidance});
+        return skill;
       });
     }
 
-    async function approve(skill){
+    function freshJob(job,plan){
+      const {id,name,original,created,corrections,png,checkpoint,finishedAt}=job;
+      const history=[...(job.history||[])];
+      if(png||checkpoint)history.push({png,checkpoint,finishedAt,archivedAt:Date.now()});
+      return {id,name,original,created,history,subjectAssets:job.subjectAssets||[],corrections:corrections||[],phase:'locate',
+        ...(plan?{plan,status:'ready'}:{status:job.status==='skipped'?'skipped':'pending'})};
+    }
+    async function restartJobs(select,keepPlan,changes={}){
+      const jobs=batch.jobs.map(job=>{
+        if(!select(job))return job;
+        const reusable=changes.skill&&['done','ready'].includes(job.status)&&
+          retouch.reusePlan(job.plan,batch.skill,changes.skill);
+        return freshJob(job,keepPlan?job.plan:reusable);
+      });
+      const previous=batch.jobs;
+      await persist({...changes,jobs});
+      jobs.forEach((job,index)=>{
+        if(job!==previous[index]){snapshots.delete(job.id);deferred.delete(job.id)}
+      });
+      notify();
+    }
+    async function approve(skill,{revise=false,analysis,instructions}={}){
       return exclusive('保存 Skill',async()=>{
-        if(!batch||batch.approved)throw new Error('此批次的 Skill 已经确认');
+        if(!batch||!!batch.approved!==revise)throw new Error('请重新检查批次的确认状态');
         const valid=retouch.validateSkill(skill);
+        const changes={skill:valid,approved:true,analysis:analysis||batch.analysis||batch.skill,
+          instructions:instructions??batch.instructions};
         await putProjectFile(directory,skillName,JSON.stringify(valid,null,2));
-        batch.skill=valid;batch.approved=true;
-        try{await persist()}
-        catch(error){batch.approved=false;throw error}
+        if(revise){
+          changes.skillHistory=[...(batch.skillHistory||[]),{skill:batch.skill,analysis:batch.analysis,
+            instructions:batch.instructions,archivedAt:Date.now()}];
+          await restartJobs(()=>true,false,changes);
+        }else await persist(changes);
       });
     }
 
@@ -299,10 +348,16 @@
       }
     }
 
-    async function locateAll(){
+    async function locateAll({restart=false,id,correction}={}){
       return exclusive('逐张分析待修图',async()=>{
         if(!batch?.approved)throw new Error('请先确认 Skill');
-        await core.runQueue(batch.jobs,job=>job.status==='pending'&&!deferred.has(job.id),job=>locateJob(job),{
+        if(id){
+          await restartJobs(job=>job.id===id,false);
+          const job=batch.jobs.find(item=>item.id===id);
+          if(!job)throw new Error('找不到待修图片');
+          if(correction!==undefined)job.corrections=correction.trim()?[correction.trim().slice(0,1500)]:[];
+        }else if(restart)await restartJobs(job=>job.status!=='skipped',false);
+        await core.runQueue(batch.jobs,job=>(id?job.id===id:job.status==='pending')&&!deferred.has(job.id),job=>locateJob(job),{
           changed:async()=>{await persist();notify();await applyDeferred()}, cancelled:()=>pause
         });
         await applyDeferred();
@@ -332,7 +387,7 @@
 
     async function openCheckpoint(job,src,image){
       const root=await directory.getDirectoryHandle(projectFolder,{create:true});
-      const folder=await root.getDirectoryHandle(job.id,{create:true});
+      const folder=await root.getDirectoryHandle(runName(job),{create:true});
       const old=await exists(()=>folder.getFileHandle(PROJECT_FILE))?await readProjectFolder(folder):null;
       if(old?.project)AIPhotoProjectStorage.repairLayerIds(old.project);
       const record={
@@ -350,7 +405,118 @@
       record.dirty=false;
     }
 
+    // 只用未标注的整幅样张。先核对两张均可读，避免拆分后才发现缺图。
+    async function generationReferences(){
+      if(!batch.samples)return [];
+      if(!generationPair){
+        try{
+          generationPair=await Promise.all(['before','after'].map(async side=>{
+            const image=await core.loadImage(await loadAsset(directory,batch.samples[side]));
+            return core.preview(image,1536).toDataURL('image/jpeg',.92);
+          }));
+        }catch(error){
+          throw new Error('无法读取修前、修后样张，请检查批次的「修前修后样图」目录。'+error.message);
+        }
+      }
+      return generationPair;
+    }
+    async function renderSubject(record,canvas,image,group){
+      const {job,width:w,height:h}=record;
+      const existing=record.layers.filter(l=>l.batchRole&&l.batchRegion?.subject===group.subject);
+      if(existing.some(l=>l.batchRole==='subject')){
+        for(const layer of existing){
+          if(layer.batchWarning)job.warnings.push(layer.batchWarning);
+          await core.applyPatch(canvas,layer);
+        }
+        return;
+      }
+      const pendingEdit=job.remoteTasks?.[group.key+'-edit'];
+      const pair=pendingEdit?[]:await generationReferences();
+      job.subjectAssets??=[];
+      let cache=job.subjectAssets.find(entry=>entry.subject===group.subject&&
+        ((!entry.box&&!group.box)||(group.box&&entry.box?.length===4&&entry.box.every((v,i)=>Math.abs(v-group.box[i])<=30))));
+      if(!cache){
+        cache={subject:group.subject,box:group.box};
+        job.subjectAssets.push(cache);
+      }
+      const labels={foreground:'分离主体及阴影',background:'补全背景',edit:'一次修改主体'};
+      async function request(step,source){
+        const key=group.key+'-'+step,label=group.subject+' · '+labels[step];
+        job.activeRegion=label;notify();
+        const references=step==='edit'?pair:[];
+        const taskPrompt=job.remoteTasks?.[key]?.taskPrompt||subjects.promptFor(group,step,references.length===2);
+        const edit={...group,key,label,step,taskPrompt};
+        try{
+          const result=await generate({edit,source,width:w,height:h,references},job.name+' · '+label,async taskId=>{
+            job.remoteTasks={...job.remoteTasks,[key]:{...taskId,taskPrompt}};await persist();
+          },job.remoteTasks?.[key],directory?.name||'');
+          result.prompt??=edit.taskPrompt;
+          return result;
+        }catch(error){
+          if(error.terminalGeneration)delete job.remoteTasks?.[key];
+          throw error;
+        }
+      }
+      let splitSource;
+      async function split(step,foreground){
+        const asset=cache[step];
+        if(asset){
+          try{
+            const data=await loadAsset(directory,asset.path);
+            const image=await core.loadImage(data);
+            if(step==='foreground')return {image};
+            const canvas=core.createCanvas(w,h);
+            canvas.getContext('2d').drawImage(image,0,0,w,h);
+            return {...asset,src:data,canvas};
+          }catch(error){
+            if(error.name!=='NotFoundError')throw error;
+          }
+        }
+        if(!splitSource){
+          // 使用与定位一致的 EXIF 朝向，避免把原始文件元数据传给生图服务。
+          const frame=core.createCanvas(w,h);
+          frame.getContext('2d').drawImage(image,0,0,w,h);
+          splitSource=frame.toDataURL('image/jpeg',.96);
+          frame.width=0;
+        }
+        const result=await request(step,splitSource);
+        const canvas=subjects.normalize(result,step,group,image,w,h,foreground);
+        const path='主体素材/'+crypto.randomUUID()+'.png';
+        await putProjectFile(directory,path,await core.canvasBlob(canvas));
+        cache[step]={path,info:result.info,prompt:result.prompt};
+        delete job.remoteTasks?.[group.key+'-'+step];
+        await persist();
+        return step==='foreground'?{image:canvas}:{...cache[step],src:canvas.toDataURL(),canvas};
+      }
+      try{
+        const foreground=await split('foreground');
+        if(pause)return;
+        const base=subjects.prepareSubject(foreground.image,canvas,w,h);
+        const background=await split('background',foreground.image);
+        if(pause)return;
+        const result=await request('edit',base.toDataURL());
+        const layers=subjects.compose(group,base,background,result,w,h,canvas);
+        record.layers.push(...layers);
+        record.dirty=true;
+        await saveCheckpoint(record);
+        delete job.remoteTasks?.[group.key+'-edit'];
+        await persist();
+        for(const layer of layers){
+          if(layer.batchWarning)job.warnings.push(layer.batchWarning);
+          await core.applyPatch(canvas,layer);
+        }
+      }catch(error){
+        if(error.candidate?.src){
+          record.layers.push(rejectedLayer(group,error.candidate,job));
+          for(const key of Object.keys(job.remoteTasks||{}))if(key.startsWith(group.key+'-'))delete job.remoteTasks[key];
+          await saveCheckpoint(record);
+        }
+        throw error;
+      }
+    }
     async function renderJob(job){
+      // 旧版已提交的远端任务、半成品按原区域键续跑；新版本统一走主体管线。
+      job.pipeline??=job.checkpoint||Object.keys(job.remoteTasks||{}).length?'regions':'subjects';
       active=job.id;job.status='working';job.phase='render';job.error='';
       await persist();notify();
       const original=await loadAsset(directory,job.original), image=await core.loadImage(original);
@@ -359,9 +525,10 @@
       canvas.getContext('2d').drawImage(image,0,0);
       const order=region=>region.scope==='global'?0:region.method==='generate'?2:1;
       const regions=[...(job.plan?.regions||[])].sort((a,b)=>order(a)-order(b));
+      const grouped=job.pipeline==='subjects';
       job.warnings=[];
       if(!job.checkpoint)await saveCheckpoint(record);
-      for(const edit of regions){
+      for(const edit of grouped?subjects.colorEdits(regions):regions){
         if(pause){
           job.status='ready';return
         }
@@ -375,7 +542,7 @@
               generate:request=>generate(request,job.name+' · '+edit.label,async taskId=>{
                 job.remoteTasks={...job.remoteTasks,[edit.key]:taskId};
                 await persist();
-              },job.remoteTasks?.[edit.key])
+              },job.remoteTasks?.[edit.key],directory?.name||'')
             });
           }catch(error){
             if(error.candidate?.src){
@@ -397,38 +564,52 @@
         if(layer.batchWarning)job.warnings.push(edit.label+' · '+layer.batchWarning);
         await core.applyPatch(canvas,layer);
       }
+      if(grouped)for(const group of subjects.groupEdits(regions)){
+        if(pause){job.status='ready';return}
+        if(record.dirty)await saveCheckpoint(record);
+        await renderSubject(record,canvas,image,group);
+        if(pause){job.status='ready';return}
+      }
       await saveCheckpoint(record);
       const folder=await directory.getDirectoryHandle(reviewFolder,{create:true});
       const {blob,warnings}=await core.exportReview(canvas,original);
-      const name=job.id+'.png';
+      const name=runName(job)+'.png';
       await putProjectFile(folder,name,blob);
-      job.warnings.push(...warnings);job.png=name;job.status='done';job.phase='complete';
+      job.warnings.push(...warnings);job.png=name;job.status='done';job.phase='complete';job.finishedAt=Date.now();
       delete job.activeRegion;
       snapshots.delete(job.id);
     }
 
-    async function renderAllJobs(id){
+    async function renderAllJobs(id,{restart=false}={}){
       return exclusive('批量修图',async()=>{
         if(!batch?.approved)throw new Error('请先确认 Skill');
-        if(!id&&batch.jobs.some(job=>job.phase==='locate'&&!['ready','skipped'].includes(job.status))){
+        if(!restart&&!id&&batch.jobs.some(job=>job.phase==='locate'&&!['ready','skipped'].includes(job.status))){
           throw new Error('请先完成定位，并对不明确的图片填写纠正或选择跳过');
         }
-        await core.runQueue(batch.jobs,job=>id?job.id===id&&job.phase==='render'&&job.status==='error':job.status==='ready',
-          job=>renderJob(job),{
-            changed:async job=>{delete job.activeRegion;await persist();notify()},cancelled:()=>pause
-          });
+        const targets=batch.jobs.filter(job=>{
+          if(id&&job.id!==id)return false;
+          if(restart)return job.status==='done'&&job.plan;
+          return job.status==='ready'||(id&&job.phase==='render'&&job.status==='error');
+        });
+        const ids=new Set(targets.map(job=>job.id));
+        const selected=job=>ids.has(job.id);
+        if(restart)await restartJobs(selected,true);
+        await core.runQueue(batch.jobs,selected,renderJob,{
+          changed:async job=>{delete job.activeRegion;await persist();notify()},cancelled:()=>pause
+        });
       });
     }
 
-    async function projectHandle(job){
+    async function projectHandle(job,index){
       const root=await directory.getDirectoryHandle(projectFolder);
-      return root.getDirectoryHandle(job.id);
+      return root.getDirectoryHandle(runName(job,index));
+    }
+    async function previewFile(job,original=false){
+      const path=job.png&&!original?reviewFolder+'/'+job.png:job.original;
+      return (await projectFileHandle(directory,path)).getFile();
     }
     async function previewJob(job){
-      const file=job.png
-        ? await (await projectFileHandle(directory,reviewFolder+'/'+job.png)).getFile()
-        : await (await projectFileHandle(directory,job.original)).getFile();
-      return readFile(file);
+      return readFile(await previewFile(job));
     }
     async function sampleImages(){
       if(!batch?.samples)return [];
@@ -471,7 +652,7 @@
 
     return {
       create,addJobs,open,learn,approve,locateAll,correct,skip,renderAllJobs,projectHandle,previewJob,sampleImages,
-      sampleSources,jobThumbnails,reset,
+      previewFile,sampleSources,jobThumbnails,reset,
       requestPause:()=>{pause=true;notify()}, state:()=>({batch,directory,busy,pause,active,deferred})
     };
   }

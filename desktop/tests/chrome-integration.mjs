@@ -71,6 +71,153 @@ function jpegMetadataFixture() {
   return Buffer.concat([segment(0xe1, Buffer.concat([Buffer.from('Exif\0\0'), exif])), segment(0xe1, xmp)]);
 }
 
+function exerciseAdaptiveMask(){
+  const w=240,h=180,at=(x,y)=>y*w+x;
+  const before=mk(w,h),after=mk(w,h),base=before.getContext('2d'),edited=after.getContext('2d');
+  base.fillStyle='#34465a';base.fillRect(50,65,130,80);
+  base.fillStyle='rgba(0,0,0,.45)';base.fillRect(48,145,130,15);
+  edited.drawImage(before,0,0);
+  const region=(x,y,width,height,label)=>({label,polygon:[[x,y],[x+width,y],[x+width,y+height],[x,y+height]]
+    .map(([a,b])=>({x:a/w,y:b/h}))});
+  const shoulder=region(70,65,40,30,'直角肩'),sleeve=region(51,106,20,17,'上袖');
+  // 完全位于蓝线之外，但紧邻肩部。另一处同色偏差在远端，不能一并采用。
+  edited.fillStyle='#ef3344';edited.fillRect(60,72,3,8);edited.fillRect(157,88,12,20);
+  const nearby=AIPhotoBatchSubject.difference(before,after,[shoulder],w,h);
+  const expanded=nearby.alpha[at(61,75)]===255&&nearby.alpha[at(159,94)]===0;
+  let distantOnly=false;
+  try{AIPhotoBatchSubject.difference(before,after,[{...shoulder,label:'面部'}],w,h)}
+  catch(error){distantOnly=error.message.includes('有效修改')}
+  // 向上连续越过预扩展范围直至画布顶边；内收衣袖和旧投影也越过预扩展范围。
+  edited.fillRect(76,0,28,65);
+  edited.clearRect(48,95,12,65);
+  const delta=AIPhotoBatchSubject.difference(before,after,[shoulder,sleeve],w,h,{feather:5,join:2});
+  const tracked=delta.extended>0&&delta.alpha[at(85,0)]===255&&delta.alpha[at(85,44)]===255&&
+    delta.alpha[at(159,94)]===0&&delta.alpha[at(125,120)]===0;
+  const compensated=delta.background[at(54,140)]===255&&delta.background[at(54,158)]===255&&
+    delta.alpha[at(54,158)]===255&&delta.background[at(85,20)]===0;
+  const fade=Array.from({length:6},(_,i)=>delta.alpha[at(76-i,30)]);
+  const feathered=fade[0]===255&&fade.at(-1)===0&&fade.slice(1).every((v,i)=>v<fade[i]);
+  return {expanded,distantOnly,tracked,compensated,feathered,fade};
+}
+
+async function exerciseEdgeRecovery(){
+  const w=160,h=120,subject=AIPhotoBatchSubject,edit=AIPhotoBatchEdit;
+  const before=mk(w,h),after=mk(w,h),clean=mk(w,h),scene=mk(w,h);
+  const draw=(c,color,x,y,width,height)=>{
+    const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(x,y,width,height);
+  };
+  const rgb=(x,y)=>Array.from(scene.getContext('2d').getImageData(x,y,1,1).data).slice(0,3);
+  const dark='#202020',wall='#dedede';
+  draw(clean,wall,0,0,w,h);
+  draw(before,dark,40,16,80,90);
+  draw(before,'rgba(0,0,0,.5)',39,78,1,12);
+  const ctx=scene.getContext('2d');
+  ctx.drawImage(clean,0,0);ctx.drawImage(before,0,0);
+  // 抠出的旧主体漏了左右两处细边，旁边另有一条与主体同色、隔开的小物件。
+  draw(scene,dark,37,30,3,12);draw(scene,dark,120,50,4,3);
+  draw(scene,dark,125,50,2,3);
+  draw(scene,'#e00000',36,58,4,8);
+  draw(scene,dark,31,46,9,4);
+  const hair=rgb(39,82)[0];
+  const out=after.getContext('2d');out.drawImage(before,0,0);
+  out.clearRect(40,24,8,44);out.clearRect(112,45,8,14);
+  draw(after,'#946754',40,78,10,12);
+  const group={key:'head',subject:'人物',regions:[{label:'帽沿和眼镜',
+    polygon:[{x:.2,y:.1},{x:.8,y:.1},{x:.8,y:.85},{x:.2,y:.85}]}]};
+  const wide=subject.difference(before,after,group.regions,w,h,{scene,clean,feather:8,join:4});
+  const guarded=wide.background[61*w+37]===0&&wide.background[51*w+125]===0&&
+    wide.background[48*w+35]===0&&wide.warning.includes('补偿边界');
+  const src=after.toDataURL(),result={src,image:await edit.loadImage(src)};
+  const layers=subject.compose(group,before,{src:clean.toDataURL(),canvas:clean},result,w,h,scene);
+  for(const layer of layers)await edit.applyPatch(scene,layer);
+  const recovered=layers[1].batchRegion.recoveredPixels;
+  const cleared=rgb(37,35)[0]===222&&rgb(123,51)[0]===222&&rgb(47,35)[0]===222;
+  const protectedDetail=rgb(125,51)[0]===32&&rgb(39,61)[1]===0;
+  const singleAlpha=Math.abs(hair-rgb(39,82)[0])<=1;
+  return {recovered,cleared,protectedDetail,guarded,singleAlpha,hairBefore:hair,hairAfter:rgb(39,82)[0],
+    object:rgb(125,51),occlusion:rgb(39,61)};
+}
+
+async function exerciseSubjectMasks(){
+  const subject=AIPhotoBatchSubject,retouch=AIPhotoBatchRetouch;
+  const w=160,h=100,at=(x,y)=>y*w+x;
+  const core=new Uint8Array(w*h);
+  const rect=(x,y,width,height)=>{
+    for(let i=y;i<y+height;i++)core.fill(1,at(x,i),at(x+width,i));
+  };
+  rect(20,20,25,40);rect(50,20,25,40);rect(120,30,12,15);
+  core[at(25,25)]=0;
+  const hard=core.slice(),alpha=subject.roundedMask(core,w,h,10,7);
+  const sealed=alpha[at(47,40)]===255&&alpha[at(25,25)]===255&&alpha[at(99,40)]===0;
+  const ramp=Array.from({length:11},(_,i)=>alpha[at(20-i,40)]);
+  const outward=hard.every((v,i)=>!v||alpha[i]===255)&&ramp[0]===255&&ramp.at(-1)===0&&
+    ramp.slice(1).every((v,i)=>v<ramp[i]);
+  const source=mk(w,h),edit=mk(w,h),ctx=source.getContext('2d');
+  ctx.fillStyle='#334466';ctx.fillRect(20,10,100,56);
+  ctx.fillStyle='rgba(0,0,0,.4)';ctx.fillRect(20,66,80,10);
+  const dx=edit.getContext('2d');dx.drawImage(source,0,0);dx.clearRect(20,51,12,25);
+  dx.clearRect(32,66,68,10);dx.fillStyle='rgba(0,0,0,.2)';dx.fillRect(32,66,68,10);
+  dx.fillStyle='red';dx.fillRect(129,10,20,20);
+  const region={polygon:[{x:.05,y:.4},{x:.75,y:.4},{x:.75,y:.9},{x:.05,y:.9}]};
+  const delta=subject.difference(source,edit,[region],w,h);
+  const shadow=delta.background[at(24,63)]===255&&delta.alpha[at(24,63)]===255&&
+    delta.background[at(50,70)]===255&&delta.alpha[at(50,70)]===255&&
+    dx.getImageData(50,70,1,1).data[3]===51&&delta.alpha[at(136,16)]===0;
+  let badAlpha=false;
+  const opaque=mk(80,80);opaque.getContext('2d').fillRect(0,0,80,80);
+  try{subject.normalize({image:await AIPhotoBatchEdit.loadImage(opaque.toDataURL())},'foreground',{},null,80,80)}
+  catch(e){badAlpha=!!e.candidate}
+  let badBackground=false,badPosition=false;
+  try{subject.normalize({image:await AIPhotoBatchEdit.loadImage(opaque.toDataURL())},'background',{},opaque,80,80,opaque)}
+  catch(e){badBackground=!!e.candidate}
+  const moved=mk(w,h);moved.getContext('2d').drawImage(source,36,0);
+  try{subject.difference(source,moved,[region],w,h)}catch(e){badPosition=e.message.includes('漂移')}
+  const lengths=[];
+  let outputFields=false,poseAware=false;
+  const shoulder={subject:'模特',part:'肩线与上袖',label:'直角肩',intent:'调整肩膀比例',
+    target:'斜方肌至肩峰与上袖',method:'generate',change:'上臂外侧内推，肩线相对平直',magnitude:'跟随样张',
+    expected:'肩部更骨感、瘦削',protect:'保留针织纹理、袖褶、领口与肩带走向',color:'',values:[]};
+  const skill=await retouch.learn(source,edit,'',async req=>{
+    lengths.push(req.prompt.length);
+    outputFields=Object.keys(shoulder).every(key=>req.schema.properties.rules.items.required.includes(key))&&
+      req.prompt.includes('同一效果')&&req.prompt.includes('不能照套');
+    return {title:'同一模特',rules:['压低帽顶','收窄下巴','收腰','直角肩','减少衣褶','拉长裤腿','整理袖口','调整裤脚'].map(label=>
+      label==='直角肩'?shoulder:{subject:'模特',label,part:label,method:'generate',change:label+'约3%',protect:'保留纹理',
+        intent:'改善比例',target:label,magnitude:'跟随样张',expected:label+'后协调',color:'',values:[]})};
+  });
+  const photo=mk(2200,1600);
+  let edge=0;
+  const plan=await retouch.locate(photo,skill,'',async req=>{
+    lengths.push(req.prompt.length);
+    poseAware=req.prompt.includes(shoulder.target)&&req.prompt.includes(shoulder.expected)&&req.prompt.includes('抬臂');
+    edge=(await AIPhotoBatchEdit.loadImage(req.images[0])).naturalWidth;
+    return {subjects:[{who:'模特',box:[100,0,900,1000],areas:[
+      {ids:[1,2],confidence:.98,xy:[200,0,800,0,800,300,200,300],note:''},
+      {ids:[3,4,5,7],confidence:.95,xy:[100,300,900,300,900,680,100,680],note:'正面'}
+    ]}],absent:[6,8],uncertain:[]};
+  });
+  const groups=subject.groupEdits(plan.regions);
+  const editPrompt=subject.promptFor(groups[0],'edit',true);
+  const rulesApplied=outputFields&&poseAware&&[shoulder.label,shoulder.intent,shoulder.target,shoulder.change,
+    shoulder.magnitude,shoulder.expected,shoulder.protect].every(s=>editPrompt.includes(s))&&
+    editPrompt.includes('以确认的规则为准')&&editPrompt.includes('禁止复制样张')&&editPrompt.includes('姿势、视角、构图');
+  const compact=lengths[0]<1000&&lengths[1]<1500&&edge===1024&&plan.absent.length===2&&
+    !plan.issues.length&&groups.length===1&&groups[0].regions.length===6&&
+    subject.promptFor(groups[0],'edit').includes('本次无样张')&&editPrompt.includes('压低帽顶');
+  const updated=structuredClone(skill);updated.rules[0].protect='保持帽檐';
+  const reuse=retouch.reusePlan(plan,skill,updated);
+  updated.rules[0].target='换到另一位模特';
+  const reusable=reuse.regions[0].prompt.includes('保持帽檐')&&!retouch.reusePlan(plan,skill,updated);
+  const global=await retouch.locate(photo,{rules:[{...skill.rules[0],method:'adjust-color',scope:'global'}]},'',
+    ()=>{throw new Error('全图调色无需视觉定位')});
+  const distinct=subject.groupEdits([...plan.regions,{...plan.regions[0],subject:'第二位模特'}]).length===2;
+  const color=global.regions[0];
+  const local=subject.colorEdits(plan.regions.slice(0,2).map(r=>({...color,scope:'local',polygon:r.polygon})));
+  const patch=await AIPhotoBatchEdit.makePatch(source,local[0],{generate:()=>{throw new Error('调色不应调用生图')}});
+  const localMerged=local.length===1&&local[0].polygons.length===2&&patch.raw===null;
+  return {sealed,outward,ramp,shadow,badAlpha,badBackground,badPosition,lengths,compact,rulesApplied,reusable,distinct,localMerged,global:global.regions.length===1};
+}
+
 async function exerciseBatchRetouch(exifBase64) {
   const base=mk(120,80), paint=base.getContext('2d');
   paint.fillStyle='#7099bd';paint.fillRect(0,0,120,80);
@@ -91,14 +238,16 @@ async function exerciseBatchRetouch(exifBase64) {
     {polygon:box(.62,.6,.16,.16),instruction:'修右侧肩线'}
   ];
   const makeTarget=(status,items,reason='')=>({
-    summary:reason,targets:[
-      {ruleId:'edit-1',status,confidence:status==='uncertain'?.6:.95,reason,regions:items},
-      {ruleId:'edit-2',status:'apply',confidence:.98,reason:'原图局部皮肤可见',
-        regions:[{polygon:box(.24,.62,.13,.1),instruction:'适度提亮与减黄'}]}
-    ]
+    subjects:[{who:'人物',box:[100,0,925,1000],areas:[
+      ...items.map(item=>({ids:[1],xy:item.polygon.flatMap(p=>[p.x*1000,p.y*1000]),confidence:.95,note:item.instruction})),
+      {ids:[2],xy:[240,620,370,620,370,720,240,720],confidence:.98,note:'适度提亮与减黄'}
+    ]}],absent:[],uncertain:status==='uncertain'?[{id:1,reason}]:[]
   });
   let located=0, learnAttachments=0, firstRegionalCalls=0, resumed=false, otherGenerated=0, fullImageSent=true;
   const analysisLog=[];
+  const steps=[];
+  let orderedSamples=true,pairCount=0,importedOnly=false;
+  const expectedPair=[base,sample].map(canvas=>AIPhotoBatchEdit.preview(canvas,1536).toDataURL('image/jpeg',.92));
   const provider={
     analyze:async request=>{
       if(request.name==='retouch_recipe'){
@@ -126,23 +275,42 @@ async function exerciseBatchRetouch(exifBase64) {
     generate:async(request,label,onTask,resume)=>{
       const source=await AIPhotoBatchEdit.loadImage(request.source);
       if(request.crop||source.naturalWidth!==80||source.naturalHeight!==120)fullImageSent=false;
-      if(label.startsWith('样图 一')&&request.edit.key==='edit-1-1')firstRegionalCalls++;
-      if(label.startsWith('样图 一')&&request.edit.key==='edit-1-2'){
+      const {step}=request.edit;
+      if(step==='edit'&&label.startsWith('无样张')){
+        importedOnly=!request.references.length&&request.edit.taskPrompt.includes('本次无样张')&&
+          !request.edit.taskPrompt.includes('图2是修前样张');
+      }else if(step==='edit'&&!resume){
+        pairCount++;
+        orderedSamples&&=request.references.length===2&&expectedPair.every((src,i)=>request.references[i]===src)&&
+          request.edit.taskPrompt.includes('图2是修前样张，图3是对应的修后样张');
+      }else orderedSamples&&=!request.references.length;
+      if(!label.startsWith('无样张'))steps.push((label.startsWith('样图 一')?'1':'3')+step);
+      if(label.startsWith('样图 一')&&step==='foreground')firstRegionalCalls++;
+      if(label.startsWith('样图 一')&&step==='edit'){
         if(!resume){
           await onTask({id:'saved-provider-task',model:'example',origin:'https://image.example'});
           throw new Error('模拟取回连接暂时失败');
         }
-        resumed=resume.id==='saved-provider-task';
+        resumed=resume.id==='saved-provider-task'&&request.edit.taskPrompt===resume.taskPrompt;
       }
-      if(label.startsWith('样图三'))otherGenerated++;
+      if(label.startsWith('样图三')&&step==='edit')otherGenerated++;
       const generated=mk(source.naturalWidth,source.naturalHeight);
       const ctx=generated.getContext('2d');ctx.drawImage(source,0,0);
-      ctx.fillStyle='#f03542';
-      ctx.beginPath();
-      request.outline.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](p.x*generated.width,p.y*generated.height));
-      ctx.closePath();ctx.fill();
-      // 目标部位之外也画一块红色：生成不受限制，但回贴蒙版必须把它挡在外面。
-      ctx.fillRect(2,100,10,10);
+      if(step==='foreground'){
+        ctx.clearRect(0,0,8,120);ctx.clearRect(74,0,6,120);
+      }else if(step==='background'){
+        ctx.fillStyle='#209944';ctx.fillRect(0,0,80,120);
+      }else if(step==='edit'){
+        ctx.fillStyle='#f03542';
+        for(const region of request.edit.regions){
+          ctx.beginPath();
+          region.polygon.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](p.x*generated.width,p.y*generated.height));
+          ctx.closePath();ctx.fill();
+        }
+        ctx.fillRect(20,1,12,22);
+        ctx.clearRect(8,1,5,46);
+        ctx.fillRect(2,100,10,10);
+      }
       const src=generated.toDataURL('image/png');
       return {src,image:await AIPhotoBatchEdit.loadImage(src),prompt:request.edit.prompt,
         info:{model:'example',taskId:resume?.id||'example-result',time:new Date().toISOString()}};
@@ -184,7 +352,7 @@ async function exerciseBatchRetouch(exifBase64) {
   const metadata=new TextDecoder().decode(bytes).includes('2024:06:07 11:22:33');
   const project=await controller.projectHandle(batch.jobs[0]);
   const completeProject=await readProjectFolder(project);
-  const resumedLayer=completeProject.project.layers.find(layer=>layer.batchRegion?.key==='edit-1-2');
+  const resumedLayer=completeProject.project.layers.find(layer=>layer.batchRole==='subject');
   const versions=resumedLayer.versions.length;
   const undo=completeProject.undo.entries.length;
   const historicalTask=resumedLayer.generationInfo.taskId;
@@ -217,29 +385,232 @@ async function exerciseBatchRetouch(exifBase64) {
     {ruleId:'edit-2',status:'absent',confidence:.9,reason:'无',regions:[]}
   ]},skill,{width:120,height:80});
   const envelopeRelaxed=relaxed.regions.length===1&&relaxed.issues.length===0&&/修图动机/.test(relaxed.regions[0].prompt);
-  return {
-    learnAttachments,analysisLog,fullImageSent,semantic,envelopeRelaxed,
+  const results={
+    learnAttachments,analysisLog:[...analysisLog],fullImageSent,semantic,envelopeRelaxed,
     staged:analysisLog[0]==='sample:'+learnAttachments&&analysisLog.slice(1,4).join(',')==='locate:1,locate:1,locate:1'&&analysisLog.slice(1).every(entry=>/^locate:[12]$/.test(entry)),
     initial,stillUncertain,blocked,beforeResume,partialLayers:partial.project.layers.length,
     final,firstRegionalCalls,resumed,otherGenerated,outside,inside,metadata,versions,undo,historicalTask,nestedSave,savedRules,adjusted,
     originalId,legacyRepair,
+    adaptive:resumedLayer.batchRegion.extendedPixels>0&&pixel(actual,25,2)[0]>185&&
+      pixel(actual,10,3).slice(0,3).join(',')==='32,153,68',
+    merged:resumedLayer.batchRegion.regions.length===2&&completeProject.project.layers.filter(l=>l.batchRole==='subject').length===1&&
+      completeProject.project.layers.some(l=>l.batchRole==='background')&&pixel(actual,10,30).slice(0,3).join(',')==='32,153,68',
     files:[...window.__mock.files.keys()].filter(path=>path.startsWith(folder.path)&&path.includes('/审查 PNG/')).length,
-    width:actual.naturalWidth,height:actual.naturalHeight
+    width:actual.naturalWidth,height:actual.naturalHeight,folder:folder.path
   };
+  const third=batch.jobs[2],first=JSON.stringify(batch.jobs[0]);
+  const oldPng=await controller.previewJob(third),oldFolder=await controller.projectHandle(third);
+  const revision=batch.revision;
+  await controller.learn('重新分析，等待确认');
+  results.draft=batch.approved&&batch.revision===revision&&!batch.instructions;
+  await controller.renderAllJobs(third.id,{restart:true});
+  const imported=await controller.create(folderRoot,{skill,files:[makeSource('无样张.jpg')]});
+  await controller.approve(skill);
+  await controller.locateAll({id:imported.jobs[0].id,correction:'明确右边'});
+  await controller.renderAllJobs();
+  results.importedOnly=importedOnly&&imported.jobs[0].status==='done';
+  controller=AIPhotoBatchWorkbench.createController(provider);
+  batch=await controller.open(folder);
+  const newer=batch.jobs[2],prior=newer.history[0];
+  results.references=orderedSamples&&pairCount===3;
+  results.cached=steps.filter(s=>s==='3foreground').length===1&&steps.filter(s=>s==='3background').length===1&&
+    steps.filter(s=>s==='1background').length===1&&steps.filter(s=>s==='3edit').length===2;
+  results.versioned=otherGenerated===2&&newer.png!==third.png&&prior.png===third.png&&
+    await controller.previewJob(prior)===oldPng&&JSON.stringify(batch.jobs[0])===first&&
+    (await controller.projectHandle(newer,0)).path===oldFolder.path&&
+    (await readProjectFolder(await controller.projectHandle(newer))).projectId!==(await readProjectFolder(oldFolder)).projectId;
+  return results;
+}
+
+async function exerciseBatchReview(folder) {
+  const wait=async ready=>{
+    for(let i=0;i<150;i++){
+      if(ready())return;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    throw new Error('审查视图未就绪 '+($('#batchReviewMessage')?.textContent||$('.batch-error')?.textContent||''));
+  };
+  await AIPhotoBatchPanel.open();
+  const previous=window.__mock.pickResult;
+  try{
+    window.__mock.pickResult=folder;
+    $('[data-batch-action="open"]').click();
+    const sample=$('.batch-pane[data-side="before"] img'),after=$('.batch-pane[data-side="after"] img');
+    await wait(()=>!$('[data-review="start"]').hidden&&sample.naturalWidth&&after.naturalWidth);
+    const wheel=(image,deltaY)=>{
+      const view=image.parentElement,rect=view.getBoundingClientRect();
+      const clientX=Math.round(rect.left+rect.width*.72),clientY=Math.round(rect.top+rect.height*.28);
+      const point=()=>{
+        const bounds=image.getBoundingClientRect();
+        return [(clientX-bounds.left)/bounds.width,(clientY-bounds.top)/bounds.height];
+      };
+      const before=point(),transform=image.style.transform;
+      view.dispatchEvent(new WheelEvent('wheel',{clientX,clientY,deltaY,cancelable:true}));
+      return transform!==image.style.transform&&point().every((value,i)=>Math.abs(value-before[i])<.001);
+    };
+    const synced=()=>sample.style.transform===after.style.transform;
+    const linked=wheel(sample,120)&&synced()&&wheel(after,-60)&&synced();
+    $('#batchLinkBtn').click();
+    const left=sample.style.transform;
+    const separate=wheel(after,90)&&sample.style.transform===left&&!synced();
+    $('#batchLinkBtn').click();
+    const relinked=synced(),sampleTransform=sample.style.transform;
+    const stack=$('#batchSampleStack'),stackBtn=$('#batchStackBtn'),flip=$('[data-stack="compare"]');
+    const shownSample=()=>stack.querySelector('img:not([hidden])');
+    const startsSplit=stack.hidden&&stackBtn.offsetWidth>0;
+    stackBtn.click();
+    const edited=shownSample();
+    const stacked=startsSplit&&!stack.hidden&&edited.src===after.src&&stack.clientWidth>after.parentElement.clientWidth*1.9&&
+      edited.style.transform===sampleTransform&&wheel(edited,-120);
+    for(const [type,x] of [['pointerdown',20],['pointermove',44],['pointerup',44]]){
+      edited.parentElement.dispatchEvent(new PointerEvent(type,{pointerId:13,clientX:x,clientY:20}));
+    }
+    const stackTransform=edited.style.transform;
+    flip.click();
+    const switched=shownSample().src===sample.src&&flip.getAttribute('aria-pressed')==='true'&&
+      shownSample().style.transform===stackTransform&&shownSample().offsetWidth===after.naturalWidth&&
+      getComputedStyle(shownSample()).objectFit==='contain'&&stack.querySelector('.batch-pane-title').textContent==='原图';
+    flip.click();
+    const backToSample=shownSample()===edited&&edited.style.transform===stackTransform;
+    $('[data-stack="close"]').click();
+    const splitAgain=stack.hidden&&!shownSample()&&synced()&&sample.style.transform===sampleTransform;
+    stackBtn.click();
+    flip.click();
+    const visible=()=>$('#batchPreview img:not([hidden])');
+    const toggle=$('#batchCompareBtn');
+    $('[data-review="start"]').click();
+    await wait(()=>visible()&&!toggle.disabled);
+    const result=visible(),view=$('#batchPreview .batch-pane-view');
+    const initial=result.alt==='成片'&&$('#batchReviewCount').textContent==='1 / 2'&&$('[data-review="prev"]').disabled;
+    $('#batchPreview [data-cmp-zoom="actual"]').click();
+    for(const [type,x] of [['pointerdown',20],['pointermove',40],['pointerup',40]]){
+      view.dispatchEvent(new PointerEvent(type,{pointerId:11,clientX:x,clientY:20}));
+    }
+    toggle.click();
+    const original=visible();
+    const pixel=image=>{
+      const ctx=mk(1,1).getContext('2d');
+      ctx.drawImage(image,-22,-38);
+      return ctx.getImageData(0,0,1,1).data[0];
+    };
+    const aligned=original.alt==='原图'&&original.naturalWidth===80&&original.naturalHeight===120&&
+      pixel(result)>185&&pixel(original)!==pixel(result)&&toggle.getAttribute('aria-pressed')==='true'&&
+      original.style.transform===result.style.transform&&original.style.transform.includes('20px')&&
+      $('#batchPreview [data-pane-zoom]').textContent==='100%';
+    toggle.click();
+    const restored=visible()===result&&toggle.getAttribute('aria-pressed')==='false';
+    $('[data-review="next"]').click();
+    await wait(()=>visible()&&!toggle.disabled);
+    const navigation=$('#batchReviewCount').textContent==='2 / 2'&&$('[data-review="next"]').disabled&&
+      $('.batch-thumb.active')===$$('.batch-thumb')[2]&&$('#batchReviewName').textContent==='样图三.jpg';
+    const selector=$('#batchReviewVersion');
+    $('#batchPreview [data-cmp-zoom="actual"]').click();
+    const current=visible(),hasVersions=!selector.hidden&&selector.value==='1'&&selector.options.length===2;
+    selector.value='0';selector.dispatchEvent(new Event('change',{bubbles:true}));
+    await wait(()=>visible()&&visible()!==current);
+    const history=hasVersions&&selector.value==='0'&&visible().style.transform===current.style.transform;
+    document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));
+    await wait(()=>visible()&&$('#batchReviewCount').textContent==='1 / 2');
+    $$('.batch-thumb')[2].click();
+    await wait(()=>visible()&&$('#batchReviewCount').textContent==='2 / 2');
+    $('[data-batch-action="preview"]').click();
+    document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+    await new Promise(resolve=>setTimeout(resolve,80));
+    const stackRestored=$('#batchPreview').hidden&&!stack.hidden&&!stack.inert&&shownSample().src===sample.src;
+    document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+    const closed=$('#batchPreview').hidden&&stack.hidden&&!visible()&&sample.style.transform===sampleTransform&&!sample.closest('.batch-pane').inert;
+    const action=name=>$('[data-batch-action="'+name+'"]').click();
+    action('edit-location');
+    await wait(()=>$('#batchPreview canvas'));
+    const inspect=!!$('[data-batch-correction]')&&toggle.hidden&&!$('#batchLocationHint').hidden;
+    action('cancel-location');
+    action('edit-analysis');
+    const analysis=!!$('#batchGuidance')&&!!$('[data-batch-action="learn"]');
+    action('cancel-edit');
+    action('edit-skill');
+    const field=$('[data-rule="0"][data-rule-field="instruction"]');
+    field.value='重修肩线';field.dispatchEvent(new Event('input',{bubbles:true}));
+    action('revise');
+    await wait(()=>!$('#batchSkillTitle')&&!!$('.batch-history'));
+    action('edit-skill');
+    const revised=$('[data-rule="0"][data-rule-field="instruction"]').value==='重修肩线'&&
+      $('#batchSkillHistory').options.length===2&&$$('.batch-job[data-status="pending"]').length===2&&
+      $$('.batch-job[data-status="skipped"]').length===1;
+    action('cancel-edit');
+    action('preview');
+    await wait(()=>visible()&&!toggle.disabled);
+    const retained=selector.selectedOptions[0].textContent==='历史 V1';
+    $('[data-review="close"]').click();
+    const directory=await showDirectoryPicker({mode:'readwrite'});
+    let requestPrompt='',generations=0;
+    const retryController=AIPhotoBatchWorkbench.createController({
+      analyze:async request=>{
+        requestPrompt=request.prompt;
+        return {summary:'单张定位',targets:[
+          {ruleId:'edit-1',status:'apply',confidence:.95,regions:[{polygon:[
+            {x:.1,y:.1},{x:.5,y:.1},{x:.5,y:.5},{x:.1,y:.5}
+          ]}]},
+          {ruleId:'edit-2',status:'absent',confidence:.95,reason:'无',regions:[]}
+        ]};
+      },
+      generate:async()=>{generations++;throw new Error('模拟新版生成失败')}
+    });
+    let batch=await retryController.open(directory);
+    const prior=await retryController.previewJob(batch.jobs[0].history[0]),id=batch.jobs[0].id;
+    await retryController.locateAll({id,correction:'只修改左肩'});
+    const single=requestPrompt.includes('只修改左肩')&&batch.jobs[0].plan.regions[0].prompt.includes('重修肩线')&&
+      batch.jobs.map(job=>job.status).join(',')==='ready,skipped,pending';
+    await retryController.renderAllJobs(id);
+    batch=await retryController.open(directory);
+    const failed=batch.jobs[0];
+    const safeFailure=generations===1&&failed.status==='error'&&failed.phase==='render'&&!failed.png&&
+      failed.history.length===1&&await retryController.previewJob(failed.history[0])===prior&&
+      (await retryController.projectHandle(failed,0)).path!==(await retryController.projectHandle(failed)).path;
+    await retryController.locateAll({restart:true});
+    const restarted=batch.jobs.map(job=>job.status).join(',')==='ready,skipped,ready'&&
+      batch.jobs[0].history.length===2&&!batch.jobs[0].checkpoint&&!batch.jobs[0].remoteTasks;
+    // 模拟升级前已经提交、尚未取回的按区域任务，不能再发起新拆分。
+    const pending=batch.jobs[2];
+    pending.phase='render';pending.status='error';
+    pending.remoteTasks={'edit-1-1':{id:'legacy-remote'}};
+    await putProjectFile(directory,'批次.json',JSON.stringify(batch));
+    let resumedOld=false;
+    const legacy=AIPhotoBatchWorkbench.createController({generate:async(request,label,onTask,resume)=>{
+      resumedOld=resume?.id==='legacy-remote'&&request.edit.key==='edit-1-1'&&!request.edit.step;
+      const image=await AIPhotoBatchEdit.loadImage(request.source),copy=mk(image.naturalWidth,image.naturalHeight);
+      const ctx=copy.getContext('2d');ctx.drawImage(image,0,0);ctx.fillStyle='red';ctx.fillRect(14,16,16,20);
+      const src=copy.toDataURL();
+      return {src,image:await AIPhotoBatchEdit.loadImage(src),prompt:request.edit.prompt,info:{taskId:resume?.id}};
+    }});
+    const priorBatch=await legacy.open(directory);
+    await legacy.renderAllJobs(pending.id);
+    const legacyResume=resumedOld&&priorBatch.jobs[2].status==='done'&&priorBatch.jobs[2].history.length===2;
+    return {linked,separate,relinked,stacked,switched,backToSample,splitAgain,stackRestored,
+      initial,aligned,restored,navigation,closed,history,inspect,analysis,revised,retained,single,safeFailure,restarted,legacyResume};
+  }finally{
+    window.__mock.pickResult=previous;
+    await AIPhotoBatchPanel.close();
+  }
 }
 
 async function exerciseGenerationResume() {
   const originalFetch=window.fetch, originalTimer=window.setTimeout;
+  const originalConfig=loadConfig;
   const canvas=mk(20,20), ctx=canvas.getContext('2d');
   ctx.fillStyle='#48a';ctx.fillRect(0,0,20,20);
   const src=canvas.toDataURL('image/png'), origin='https://grsaiapi.com';
   const api=origin+'/v1/api/generate', resultUrl=origin+'/v1/api/result?id=mock-task';
   let posts=0, polls=0, uploadedRatio='', taskInfo=null;
+  let submitted=null;
   const config={imageUrl:api,imageKey:'test-key',imageModel:'test-model'};
   const payload={model:config.imageModel, image:[src], prompt:'测试局部生成', aspectRatio:'4:3'};
   window.setTimeout=(callback,delay,...args)=>originalTimer(callback,delay===2000?0:delay,...args);
   window.fetch=(url,options)=>{
     if(String(url)===api){
+      if(JSON.parse(options.body).prompt==='主体参考顺序测试'){
+        submitted=JSON.parse(options.body).images;
+        return Promise.resolve(Response.json({status:'success',results:[{b64_json:src.split(',')[1]}]}));
+      }
       posts++;uploadedRatio=JSON.parse(options.body).aspectRatio;
       return Promise.resolve(Response.json({id:'mock-task',status:'queued'}));
     }
@@ -256,8 +627,13 @@ async function exerciseGenerationResume() {
     try{await postImageGeneration(config,payload,{model:'test-model'},1,{onTask:task=>{taskInfo=task}})}
     catch(error){transient=!error.terminalGeneration && error.message.includes('temporarily unavailable')}
     const result=await postImageGeneration(config,payload,{model:'test-model'},1,{resumeTaskId:taskInfo});
-    return {posts,polls,uploadedRatio,transient,taskId:result.info.taskId,resultCount:generationImageValues(result.data).length};
+    const references=[mk(12,12).toDataURL(),mk(15,15).toDataURL()];
+    loadConfig=()=>config;
+    await AIPhotoBatchWorkbench.generateEdit({source:src,references,edit:{taskPrompt:'主体参考顺序测试'}},'检查参考顺序');
+    const ordered=submitted?.length===3&&[src,...references].every((value,i)=>value===submitted[i]);
+    return {posts,polls,uploadedRatio,transient,ordered,taskId:result.info.taskId,resultCount:generationImageValues(result.data).length};
   }finally{
+    loadConfig=originalConfig;
     window.fetch=originalFetch;
     window.setTimeout=originalTimer;
   }
@@ -751,6 +1127,29 @@ async function main() {
     })()`);
     await cdp.send('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', clickCount:1, ...point });
     await cdp.send('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...point });
+    const tint=await cdp.evaluate(`(async()=>{
+      const layer=state.layers[0],cv=$('#maskOverlay'),ctx=cv.getContext('2d');
+      const rgba=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data);
+      const css=getComputedStyle(cv),mask=layer.mask;
+      const colored=css.display==='block'&&css.mixBlendMode==='normal'&&Number(css.opacity)>0&&
+        Number(css.opacity)<1&&rgba(5,5).join(',')==='0,200,255,255'&&rgba(30,40)[3]===0;
+      $('#showMaskTint').click();
+      const off=css.display==='none';
+      $('#paintMask').click();
+      const retained=!$('#showMaskTint').checked;
+      $('#showMaskTint').click();
+      $('#eraseMask').click();
+      const on=css.display==='block'&&mask===layer.mask;
+      layer.x=10;layer.maskFeather=3;
+      await renderLayerStack();
+      const painted=await layerCanvas(layer),alpha=painted.getContext('2d').getImageData(0,0,60,80).data;
+      const projected=rgba(5,5)[3]===0&&rgba(40,40)[3]<20&&rgba(31,40)[3]>50&&rgba(31,40)[3]<205&&
+        ctx.getImageData(0,0,60,80).data.every((v,i)=>i%4!==3||v===alpha[i]);
+      layer.x=0;layer.maskFeather=0;
+      $('#finishMask').click();
+      return {colored,off,retained,on,projected,finished:css.display==='none'};
+    })()`);
+    check(Object.values(tint).every(Boolean),'蒙版颜色示意跟随擦除、平移和羽化，可临时关闭，完成后自动隐藏',tint);
     const painted = await cdp.evaluate(`(async () => {
       const layer=state.layers[0];
       const sample=async l=>(await layerCanvas(l)).getContext('2d').getImageData(30,40,1,1).data[3];
@@ -869,12 +1268,29 @@ async function main() {
     })()`);
     check(closeGuard.listener && closeGuard.dirty === false && closeGuard.writes > 0 && closeGuard.closeReady === 1,
       '桌面壳关闭窗口前先完成保存再通知关闭', closeGuard);
+    const adaptive=await cdp.evaluate('('+exerciseAdaptiveMask.toString()+')()');
+    check(adaptive.expanded&&adaptive.distantOnly&&adaptive.tracked&&adaptive.compensated&&adaptive.feathered,
+      '蓝线只定位，按部位扩展并追踪越界的轮廓和投影，过滤远处变化，保留外侧羽化',adaptive);
+    const edges=await cdp.evaluate('('+exerciseEdgeRecovery.toString()+')()');
+    check(edges.recovered>0&&edges.cleared&&edges.protectedDetail&&edges.guarded&&edges.singleAlpha,
+      '轮廓补偿清除漏抠的帽沿和镜腿，保护相邻物件及羽化带的发丝亮度',edges);
+    const masks=await cdp.evaluate('('+exerciseSubjectMasks.toString()+')()');
+    check(masks.outward&&masks.sealed&&masks.shadow&&masks.badAlpha,
+      '蒙版核心不减弱、近邻封闭远处分离、向外衰减，半透明投影补偿并拒绝伪透明底',masks);
+    check(masks.badBackground&&masks.badPosition,'拒绝未移除主体的原样背景和明显错位的主体结果',masks);
+    check(masks.compact&&masks.reusable&&masks.distinct&&masks.global&&masks.localMerged,
+      '精简分析按主体共用轮廓，复用定位、隔离多人，全图调色跳过定位',masks);
+    check(masks.rulesApplied,'审美规则独立保留动机、定位、手法、幅度、效果和保护项，明确禁止复制构图与姿态',masks);
     const batch = await cdp.evaluate('('+exerciseBatchRetouch.toString()+')('+JSON.stringify(jpegMetadataFixture().toString('base64'))+')');
     check(batch.staged && batch.learnAttachments>=2 && batch.initial.join(',')==='uncertain,uncertain,ready' && batch.stillUncertain && batch.blocked,
       '批量分析分阶段执行（先样图对比、再逐张单图定位），重复纠正先于生图', { staged: batch.staged, analysisLog: batch.analysisLog });
-    check(batch.beforeResume.join(',')==='error,skipped,done' && batch.partialLayers===3 &&
+    check(batch.beforeResume.join(',')==='error,skipped,done' && batch.partialLayers===2 &&
       batch.final.join(',')==='done,skipped,done' && batch.firstRegionalCalls===1 && batch.otherGenerated===1 && batch.resumed,
-      '失败后打开批次续跑，保留成功区域和原生图任务，跳过图不生图', batch);
+      '失败后打开批次续跑，保留已分离主体和原生图任务，跳过图不生图', batch);
+    check(batch.merged&&batch.cached,'主体多点一次修改，露出区域使用补全背景，重修复用主体与背景',batch);
+    check(batch.adaptive,'成片 PNG 回贴超出定位边界的新增主体和背景补偿');
+    check(batch.references,'仅在新提交的主体修改中按序附上无标记修前、修后样张，续查不重传',{references:batch.references});
+    check(batch.importedOnly,'仅导入 Skill 时按规则执行，不带入上一批次的样张');
     check(batch.outside && batch.inside[0]>185 && batch.metadata && batch.files===2 && batch.width===80 && batch.height===120,
       '生成阶段发送完整原图，回贴只保留语义包络内实际变化的像素，输出原图尺寸和原图 EXIF', batch);
     check(batch.fullImageSent && batch.semantic && batch.envelopeRelaxed,
@@ -883,7 +1299,20 @@ async function main() {
       '每张保留工作台图层和生图历史，重新打开后保存到原工程', batch);
     check(batch.adjusted, '打开批次工程后可从处理前裁片重调颜色并新增版本', batch);
     check(/^[\w-]+$/.test(batch.originalId) && batch.legacyRepair, '含中文和空格的待修文件名生成合法图层 id，旧版检查点图层 id 自动修复', { originalId: batch.originalId, legacyRepair: batch.legacyRepair });
+    check(batch.draft&&batch.versioned,'重新分析先生成草稿，单张重修创建独立工程和成片，重开批次保留旧版及其他图片',batch);
+    const review=await cdp.evaluate('('+exerciseBatchReview.toString()+')('+JSON.stringify(batch.folder)+')');
+    check(review.linked&&review.separate&&review.relinked,'样图两侧滚轮缩放共用指针锚点，解除同步可独立缩放，重新同步后对齐',review);
+    check(review.stacked&&review.switched&&review.backToSample&&review.splitAgain&&review.stackRestored,
+      '样图叠加对比可原位切换，返回并排保留双栏位置，退出成片审查恢复样图对比',review);
+    check(review.initial&&review.aligned&&review.restored,'批量审查在同一画布切换原图与成片，保留缩放和拖动位置',review);
+    check(review.navigation&&review.closed,'审查按成片翻页及缩略图切换，退出后保留样图视图，旧请求不覆盖',review);
+    check(review.history&&review.inspect&&review.analysis&&review.revised&&review.retained,
+      '三步检查修正及历史切换，规则变更保留旧图和跳过状态',review);
+    check(review.single&&review.safeFailure&&review.restarted,
+      '单图纠正使用新规则，重修失败保留旧成片和独立工程，重新定位跳过已跳过项',review);
+    check(review.legacyResume,'旧区域任务按原编号恢复，不重做主体拆分，不覆盖历史版本',review);
     const transport=await cdp.evaluate('('+exerciseGenerationResume.toString()+')()');
+    check(transport.ordered,'Banana 请求体按待修主体、修前、修后排列三张图');
     check(transport.posts===1&&transport.polls===2&&transport.uploadedRatio==='4:3'&&transport.transient&&
       transport.taskId==='mock-task'&&transport.resultCount===1,'异步生图适配器在连接失败后继续查询同一任务',transport);
     const storage=await cdp.evaluate('('+exercisePortableStorage.toString()+')()');

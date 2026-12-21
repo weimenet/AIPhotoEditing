@@ -398,6 +398,13 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .stage.manual-split #layerStack,
 .stage.manual-split #maskOverlay { visibility: hidden !important; }
 .stage.manual-split { cursor: crosshair; }
+#maskOverlay { mix-blend-mode: normal; opacity: .42; }
+.mask-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; margin: 8px 0; }
+.mask-legend label, .mask-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.mask-legend label { cursor: pointer; }
+.mask-legend input { margin: 0; accent-color: var(--blue); }
+.mask-legend span::before { content: ""; width: 12px; height: 12px; border-radius: 3px; border: 1px dashed var(--muted); }
+.mask-legend .mask-shown::before { background: var(--mask-tint); border: 1px solid #0086a8; }
 .workspace-actions { flex: none; }
 .split-prompt-list { display: grid; gap: 10px; margin-bottom: 10px; }
 .split-prompt-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 7.5px; align-items: start; }
@@ -538,6 +545,10 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 .batch-pane-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .batch-pane-change { flex: none; height: var(--workbench-button-height); min-height: var(--workbench-button-height); padding: 0 10px; font-size: 12.5px; }
 .batch-pane-change[hidden] { display: none; }
+.batch-pane-head:has(#batchStackBtn:not([hidden])) { flex-wrap: wrap; }
+#batchStackBtn { color: #2455a5; background: var(--blue-soft); white-space: nowrap; }
+#batchStackBtn:hover { border-color: var(--blue); }
+#batchSampleStack .batch-pane-img { object-fit: contain; }
 .batch-pane-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #dfe1e4; cursor: grab; touch-action: none; user-select: none; }
 .batch-pane-view.dragging { cursor: grabbing; }
 .batch-pane-view.drag-over { outline: 2px dashed var(--blue); outline-offset: -4px; }
@@ -549,12 +560,16 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 .batch-pane-view:hover .batch-pane-empty, .batch-pane-view.drag-over .batch-pane-empty { border-color: var(--blue); background: var(--blue-soft); color: #2455a5; }
 .batch-pane-view.is-locked { cursor: default; }
 .batch-pane-view.is-locked .batch-pane-empty { cursor: default; }
-.batch-preview { position: absolute; inset: 0; z-index: 6; display: flex; padding: 14px; background: #1c233266; }
-.batch-preview[hidden] { display: none; }
-.batch-preview-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border: 1.25px solid var(--border); border-radius: 5px; box-shadow: 0 12px 40px #141d3340; }
-.batch-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 7px 12px; background: #eceef1; border-bottom: 1.25px solid var(--border); }
-.batch-preview-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
-.batch-preview-card img { display: block; flex: 1; min-height: 0; width: 100%; max-height: none; object-fit: contain; background: #dfe1e4; }
+.batch-preview { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: #dfe1e4; }
+.batch-preview[hidden], .batch-preview [hidden], .batch-pending [data-review][hidden] { display: none; }
+.batch-pending [data-review] { padding: 4px 7px; font-size: 12.5px; flex: none; }
+.batch-preview .batch-pane-head { flex-wrap: wrap; }
+.batch-preview .batch-pane-head .btn { padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
+.batch-preview .canvas-compare, .batch-review-nav { display: flex; align-items: center; gap: 6px; }
+.batch-preview .compare-icon { width: 17px; height: 17px; }
+#batchReviewCount { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
+#batchReviewMessage { position: absolute; z-index: 1; top: 12px; left: 50%; transform: translateX(-50%); padding: 6px 12px; background: var(--panel); border-radius: 4px; font-size: 12.5px; }
+#batchReviewMessage:empty { display: none; }
 .batch-task-body { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 10px; align-content: start; padding: 10px 12px 14px; }
 .batch-stage { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
 .batch-stage[data-state="off"] { background: #fafbfc; }
@@ -575,6 +590,12 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 .batch-stage .batch-rule { border-radius: 3.75px; background: #fafbfc; }
 .batch-stage .batch-rule .batch-file-grid { gap: 7px; }
 .batch-job-card { padding: 9px; border-radius: 3.75px; }
+.batch-history { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 7px; font-size: 12.5px; }
+.batch-history summary { cursor: pointer; color: #2455a5; }
+.batch-history .tool-row-buttons { align-items: center; margin-top: 5px; }
+.batch-history .btn { min-height: 28px; padding: 3px 6px; font-size: 12.5px; }
+#batchReviewVersion, #batchSkillHistory { max-width: 100%; min-width: 0; padding: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; }
+#batchPreview .batch-pane-status { flex-wrap: wrap; gap: 4px; }
 .batch-comment { margin: 0; }
 @media (max-width: 1375px) {
   .batch-shell { grid-template-columns: clamp(180px, 15%, 220px) minmax(0, 1fr) clamp(310px, 25%, 350px); }
@@ -730,6 +751,7 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 <script src="project-storage.js"></script>
 <script src="png-metadata.js"></script>
 <script src="batch-edit.js"></script>
+<script src="batch-subject.js"></script>
 <script src="batch-retouch.js"></script>
 <script src="batch-workbench.js"></script>
 <script src="batch-panel.js"></script>
@@ -1008,26 +1030,33 @@ function toggleOriginalComparison(){
 }
 const generationStatusLabels={running:'生成中',failed:'生成失败',succeeded:'已生成'};
 let generationTasks=[];
+function generationWorkspace(){return $('#app')?.dataset.workspace==='batch'?'batch':'edit'}
+function visibleGenerationTasks(){const owner=generationWorkspace();return generationTasks.filter(item=>item.owner===owner)}
+function generationTaskScope(task){
+  if(task.owner!=='batch')return '单图编辑';
+  return '批量修图'+(task.origin?' · '+task.origin:'')
+}
 function renderGenerationStatus(){
   const button=$('#generationStatus');
-  const task=generationTasks.findLast(item=>item.status==='running')||
-    generationTasks.findLast(item=>item.status==='failed')||
-    generationTasks.findLast(item=>!item.expired);
+  const tasks=visibleGenerationTasks();
+  const task=tasks.findLast(item=>item.status==='running')||
+    tasks.findLast(item=>item.status==='failed')||
+    tasks.findLast(item=>!item.expired);
   const wasHidden=button.hidden;
   button.hidden=!task;
   if(task){
     button.dataset.status=task.status;
     const label=generationStatusLabels[task.status];
     if(button.textContent!==label)button.textContent=label;
-    button.title='查看生成任务'
+    button.title=generationTaskScope(task)+'：查看生成任务'
   }
   if(wasHidden!==button.hidden)positionProjectHistory();
   const details=$('#generationTaskDetails');
   if(details&&$('#modalBackdrop').classList.contains('open')){
-    details.innerHTML=generationTasks.map(item=>`
+    details.innerHTML=tasks.map(item=>`
       <section class="generation-task">
         <div class="section-title"><strong>${escapeHtml(item.label)}</strong><span>${generationStatusLabels[item.status]}</span></div>
-        <p class="small">提交时间 ${new Date(item.startedAt).toLocaleTimeString('zh-CN')}</p>
+        <p class="small">${escapeHtml(generationTaskScope(item))} · 提交时间 ${new Date(item.startedAt).toLocaleTimeString('zh-CN')}</p>
         ${item.error?`<p class="generation-task-error">${escapeHtml(item.error)}</p>`:''}
         ${item.requests.map(request=>`
           <div class="generation-request">
@@ -1038,7 +1067,7 @@ function renderGenerationStatus(){
             <div class="generation-references"></div>
           </div>`).join('')}
       </section>`).join('')
-    const requests=generationTasks.flatMap(item=>item.requests);
+    const requests=tasks.flatMap(item=>item.requests);
     details.querySelectorAll('.generation-references').forEach((gallery,index)=>{
       requests[index].references.forEach((src,i)=>{
         const img=document.createElement('img');
@@ -1052,9 +1081,12 @@ function openGenerationTasks(){
   openModal('<h2>生成任务</h2><div id="generationTaskDetails"></div><div class="modal-actions"><button type="button" class="btn" data-close>关闭</button></div>');
   renderGenerationStatus()
 }
-async function withGenerationTask(label,run){
-  if(!generationTasks.some(task=>task.status==='running'))generationTasks=[];
-  const task={label,status:'running',startedAt:Date.now(),requests:[]};
+async function withGenerationTask(label,run,options={}){
+  const owner=options.owner||generationWorkspace();
+  if(!generationTasks.some(task=>task.owner===owner&&task.status==='running')){
+    generationTasks=generationTasks.filter(task=>task.owner!==owner)
+  }
+  const task={label,owner,origin:options.origin||'',status:'running',startedAt:Date.now(),requests:[]};
   generationTasks.push(task);
   renderGenerationStatus();
   try{
@@ -1210,6 +1242,7 @@ function stackPreviewSize(){
   return {width:Math.max(1,Math.round(state.width*ratio)),height:Math.max(1,Math.round(state.height*ratio))}
 }
 async function renderLayerStack(){
+  if(state.mode==='mask-paint')renderMaskOverlay();
   state._stackRenderToken=(state._stackRenderToken||0)+1;
   _stackPending=true;
   if(_stackRunning)return;
@@ -1827,6 +1860,7 @@ function renderAdjustmentProps(l){
       body+='<div class="section-title"><span>蒙版选区</span><span class="small">'+(editing?'编辑中':hasMask?'已保存':'未创建')+'</span></div>';
       body+=slider('蒙版不透明度',Math.round((p.maskOpacity??1)*100),'maskOpacity',0,100)+slider('羽化',p.feather??0,'feather',0,40);
       if(editing){
+        body+=maskLegend();
         body+='<div class="tool-row-buttons"><button class="btn '+(state.maskTool==='erase'?'':'selected')+'" id="paintMask" aria-pressed="'+(state.maskTool!=='erase')+'">添加选区</button><button class="btn '+(state.maskTool==='erase'?'selected':'')+'" id="eraseMask" aria-pressed="'+(state.maskTool==='erase')+'">橡皮擦</button></div>';
         body+=slider('笔刷大小(px)',state.maskBrush,'maskBrush',4,300)+'<div class="tool-row-buttons"><button class="btn" id="clearMask">清空选区</button><button class="btn" id="invertMask">反选</button><button class="btn" id="finishMask">完成编辑</button></div>'
       }else{
@@ -1865,6 +1899,14 @@ function bindCurveEditor(l){const svg=$('#curveEditor');if(!svg)return;l.params=
 function hasImageMask(layer){
   return layer.type==='image'&&!!(layer.mask||layer._maskCanvas);
 }
+const maskTint='#00c8ff';
+let showMaskTint=true;
+function maskLegend(){
+  return `<div class="mask-legend" style="--mask-tint:${maskTint}">
+    <label><input type="checkbox" id="showMaskTint" ${showMaskTint?'checked':''}>颜色示意</label>
+    <span class="mask-shown">显示</span><span>隐藏</span>
+  </div>`
+}
 function imageMaskSection(layer){
   const editing=state.mode==='mask-paint'&&state.maskLayerId===layer.id;
   const hasMask=hasImageMask(layer);
@@ -1875,7 +1917,7 @@ function imageMaskSection(layer){
       <label for="imageMaskFeather"><span>羽化 (px)</span><span>${feather}</span></label>
       <input id="imageMaskFeather" type="range" min="0" max="40" value="${feather}">
     </div>`:''}
-    ${editing?`<div class="tool-row-buttons">
+    ${editing?`${maskLegend()}<div class="tool-row-buttons">
       <button class="btn ${state.maskTool==='erase'?'selected':''}" id="eraseMask" aria-pressed="${state.maskTool==='erase'}">擦除</button>
       <button class="btn ${state.maskTool==='paint'?'selected':''}" id="paintMask" aria-pressed="${state.maskTool==='paint'}">恢复</button>
     </div>
@@ -1890,6 +1932,9 @@ function imageMaskSection(layer){
   </section>`
 }
 function bindMaskTools(layer){
+  if($('#showMaskTint'))$('#showMaskTint').onchange=e=>{
+    showMaskTint=e.target.checked;renderMaskOverlay()
+  };
   if($('#editMask'))$('#editMask').onclick=()=>startMaskPaint(layer);
   if($('#paintMask'))$('#paintMask').onclick=()=>{state.maskTool='paint';renderProperties()};
   if($('#eraseMask'))$('#eraseMask').onclick=()=>{state.maskTool='erase';renderProperties()};
@@ -1956,6 +2001,7 @@ async function startMaskPaint(l){
   }
   if(imageLayer){state.historyPreview=null;state.historyPreviewLayerId=null}
   else adjustmentPanelTabs.set(l,'mask');
+  showMaskTint=true;
   state.maskLayerId=l.id;state.maskTool=imageLayer?'erase':'paint';state.mode='mask-paint';state.view='result';state.compareOriginal=false;
   renderAll()
 }
@@ -1972,10 +2018,35 @@ function finishMaskStroke(l){
 }
 function clearLayerMask(l){l.mask=null;l._maskDirty=false;l._maskCanvas=state.mode==='mask-paint'&&state.maskLayerId===l.id?mk(state.width,state.height):null;l._maskVersion=(l._maskVersion||0)+1;renderMaskOverlay();renderLayerStack();markDirty()}
 async function invertLayerMask(l){const cv=await ensureMaskCanvas(l),ctx=cv.getContext('2d'),id=ctx.getImageData(0,0,cv.width,cv.height),d=id.data;for(let i=3;i<d.length;i+=4)d[i]=255-d[i];ctx.putImageData(id,0,0);l.mask=cv.toDataURL();l._maskDirty=false;l._maskVersion=(l._maskVersion||0)+1;renderMaskOverlay();renderLayerStack();markDirty()}
-function renderMaskOverlay(){const cv=$('#maskOverlay');if(!cv)return;const l=state.maskLayerId?flattenLayers().find(x=>x.id===state.maskLayerId):null;if(state.mode!=='mask-paint'||!l||l.type==='image'||!isLayerVisible(l)){cv.style.display='none';return}if(cv.width!==state.width||cv.height!==state.height){cv.width=state.width;cv.height=state.height}const x=cv.getContext('2d');x.clearRect(0,0,cv.width,cv.height);if(l._maskCanvas){x.globalAlpha=.4;x.drawImage(l._maskCanvas,0,0);x.globalAlpha=1}cv.style.display='block'}
+function renderMaskOverlay(){
+  const cv=$('#maskOverlay');
+  if(!cv)return;
+  const l=state.maskLayerId?flattenLayers().find(x=>x.id===state.maskLayerId):null;
+  const image=l?.type==='image'?_imgCache.get(l.src):null;
+  if(!showMaskTint||state.mode!=='mask-paint'||!l?._maskCanvas||!isLayerVisible(l)||
+    (l.type==='image'&&!image?.naturalWidth)){cv.style.display='none';return}
+  const {width,height}=stackPreviewSize();
+  if(cv.width!==width||cv.height!==height){cv.width=width;cv.height=height}
+  const ctx=cv.getContext('2d');
+  ctx.clearRect(0,0,width,height);
+  if(image){
+    const transform=parentGroupMatrix(l).multiply(layerRasterTransform(l,image,state.width,state.height));
+    drawImageMask(l,image,transform,cv,l._maskCanvas)
+  }else{
+    ctx.save();
+    ctx.globalAlpha=l.params?.maskOpacity??1;
+    if(l.params?.feather)ctx.filter='blur('+(l.params.feather*width/state.width)+'px)';
+    ctx.drawImage(l._maskCanvas,0,0,width,height);
+    ctx.restore()
+  }
+  // 只给独立的预览画布着色，保留蒙版本身的透明度和羽化渐变。
+  ctx.save();ctx.globalCompositeOperation='source-in';
+  ctx.fillStyle=maskTint;ctx.fillRect(0,0,width,height);
+  ctx.restore();cv.style.display='block'
+}
 function maskStroke(l,fx,fy,tx,ty){
   const rad=Math.max(1,state.maskBrush/2),erase=state.maskTool==='erase';
-  const stroke=(ctx,overlay=false)=>{
+  const stroke=ctx=>{
     ctx.save();
     if(l.type==='image'){
       const image=_imgCache.get(l.src);
@@ -1986,7 +2057,6 @@ function maskStroke(l,fx,fy,tx,ty){
       ctx.setTransform(toMask)
     }
     ctx.globalCompositeOperation=erase?'destination-out':'source-over';
-    ctx.globalAlpha=overlay&&!erase ? .4 : 1;
     ctx.strokeStyle='#fff';ctx.fillStyle='#fff';ctx.lineWidth=rad*2;ctx.lineCap='round';ctx.lineJoin='round';
     ctx.beginPath();
     if(fx!=null){ctx.moveTo(fx,fy);ctx.lineTo(tx,ty);ctx.stroke()}
@@ -1996,10 +2066,10 @@ function maskStroke(l,fx,fy,tx,ty){
   stroke(l._maskCanvas.getContext('2d'));
   l._maskDirty=true;markDirty();
   l._maskVersion=(l._maskVersion||0)+1;
-  const cv=$('#maskOverlay');
   if(l.type==='image')scheduleStackRender();
-  else if(cv&&cv.style.display!=='none')stroke(cv.getContext('2d'),true)
+  else if(!maskOverlayFrame)maskOverlayFrame=requestAnimationFrame(()=>{maskOverlayFrame=0;renderMaskOverlay()})
 }
+let maskOverlayFrame=0;
 function slider(label,value,key,min,max){return `<div class="slider-row"><label><span>${label}</span><span>${value}</span></label><input type="range" min="${min}" max="${max}" value="${value}" data-adj-prop="${key}"></div>`}
 function applyFilterPreset(l,i){const presets=[{}, {grayscale:true},{sepia:true,brightness:104,saturation:80},{hue:190,saturation:110},{hue:-18,saturation:115,brightness:105},{saturation:82,brightness:108,contrast:96},{sepia:true,contrast:88,brightness:106,saturation:75},{contrast:118,brightness:90,saturation:78,hue:15}];l.params={...l.params,...presets[i]};addHistory('应用滤镜');renderLayerStack();renderProperties();toast('滤镜已应用')}
 let historyUndo=[],historyCursor=0,pendingHistorySnapshot=null;
@@ -3586,7 +3656,9 @@ function previewBuffer(layer,slot,w,h){
 }
 function applyCurveCanvas(canvas,a){const lut=curveLut(a.params?.curvePoints).map(v=>Math.round(v*255)),ctx=canvas.getContext('2d'),pixels=ctx.getImageData(0,0,canvas.width,canvas.height);for(let i=0;i<pixels.data.length;i+=4){pixels.data[i]=lut[pixels.data[i]];pixels.data[i+1]=lut[pixels.data[i+1]];pixels.data[i+2]=lut[pixels.data[i+2]]}ctx.putImageData(pixels,0,0)}
 async function projectImageMask(layer,image,transform,canvas){
-  const base=await ensureMaskCanvas(layer);
+  return drawImageMask(layer,image,transform,canvas,await ensureMaskCanvas(layer))
+}
+function drawImageMask(layer,image,transform,canvas,base){
   const ctx=canvas.getContext('2d');
   const width=image.naturalWidth,height=image.naturalHeight;
   const feather=Number(layer.maskFeather)||0;
@@ -4217,7 +4289,7 @@ function applyProject(p,savedAt,metadata={},directory=null){
     historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskTool:'paint',mode:null,
     compareOriginal:!!p.compareOriginal,dirty:false,revision:0
   });
-  generationTasks=[];
+  generationTasks=generationTasks.filter(task=>task.owner==='batch');
   renderGenerationStatus();renderAll();
   updateSaveStatus('saved','已恢复 · '+(savedAt?projectSavedTime(savedAt):'本地项目'))
 }
