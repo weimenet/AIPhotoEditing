@@ -3,7 +3,9 @@
   'use strict';
 
   const core=AIPhotoBatchEdit, retouch=AIPhotoBatchRetouch, subjects=AIPhotoBatchSubject;
-  const manifestName='批次.json', skillName='修图 Skill.json', projectFolder='工程', reviewFolder='审查 PNG';
+  const manifestName='批次.json', skillName='修图 Skill.json', projectFolder='工程', reviewFolder='审查 JPG', legacyReviewFolder='审查 PNG';
+  // 历史批次成片仍为 PNG，新成片统一 JPG。
+  const reviewPath=name=>name.endsWith('.png')?legacyReviewFolder+'/'+name:reviewFolder+'/'+name;
   const inputFolder='待修原图', examplesFolder='修前修后样图';
   const format='aiphoto-batch-retouch', version=1;
   const imageFile=file=>file && (/^image\//i.test(file.type)||/\.(?:jpe?g|png|webp|bmp|gif|avif)$/i.test(file.name));
@@ -110,7 +112,11 @@
       }
       if(job.history!==undefined&&!Array.isArray(job.history))throw new Error('批次历史版本无效');
       [...(job.history||[]),job].forEach((entry,index)=>{
-        if(!entry||(entry.png&&entry.png!==runName(job,index)+'.png'))throw new Error('批次成片路径无效');
+        if(!entry)throw new Error('批次成片路径无效');
+        if(entry.review===undefined&&entry.png!==undefined)entry.review=entry.png;
+        if(entry.png!==undefined)delete entry.png;
+        const expected=runName(job,index);
+        if(entry.review&&entry.review!==expected+'.jpg'&&entry.review!==expected+'.png')throw new Error('批次成片路径无效');
       });
       if(job.status==='locating')job.status='pending';
       if(job.status==='working')job.status='ready';
@@ -287,9 +293,9 @@
     }
 
     function freshJob(job,plan){
-      const {id,name,original,created,corrections,png,checkpoint,finishedAt}=job;
+      const {id,name,original,created,corrections,review,checkpoint,finishedAt}=job;
       const history=[...(job.history||[])];
-      if(png||checkpoint)history.push({png,checkpoint,finishedAt,archivedAt:Date.now()});
+      if(review||checkpoint)history.push({review,checkpoint,finishedAt,archivedAt:Date.now()});
       return {id,name,original,created,history,subjectAssets:job.subjectAssets||[],corrections:corrections||[],phase:'locate',
         ...(plan?{plan,status:'ready'}:{status:job.status==='skipped'?'skipped':'pending'})};
     }
@@ -573,9 +579,9 @@
       await saveCheckpoint(record);
       const folder=await directory.getDirectoryHandle(reviewFolder,{create:true});
       const {blob,warnings}=await core.exportReview(canvas,original);
-      const name=runName(job)+'.png';
+      const name=runName(job)+'.jpg';
       await putProjectFile(folder,name,blob);
-      job.warnings.push(...warnings);job.png=name;job.status='done';job.phase='complete';job.finishedAt=Date.now();
+      job.warnings.push(...warnings);job.review=name;job.status='done';job.phase='complete';job.finishedAt=Date.now();
       delete job.activeRegion;
       snapshots.delete(job.id);
     }
@@ -605,7 +611,7 @@
       return root.getDirectoryHandle(runName(job,index));
     }
     async function previewFile(job,original=false){
-      const path=job.png&&!original?reviewFolder+'/'+job.png:job.original;
+      const path=job.review&&!original?reviewPath(job.review):job.original;
       return (await projectFileHandle(directory,path)).getFile();
     }
     async function previewJob(job){

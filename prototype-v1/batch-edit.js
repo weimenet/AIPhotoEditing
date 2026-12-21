@@ -251,7 +251,7 @@
   }
 
   async function exportReview(destination,original) {
-    return AIPhotoPngMetadata.inherit(await canvasBlob(destination),original);
+    return AIPhotoImageMetadata.encodeJpeg(destination,original);
   }
 
   // Jobs are independent. A failure writes its checkpoint and leaves other jobs runnable.

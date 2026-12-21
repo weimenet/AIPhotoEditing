@@ -61,7 +61,7 @@ macOS `~/Library/Application Support/com.aiphoto.workbench/`）。结构：`{ "s
   `native_stat / native_read_dir / native_mkdir / native_read_file / native_write_file`（base64 传输、同目录临时文件 + rename 原子替换）。
   - `showDirectoryPicker()` 改用系统目录对话框（`dialog.open`）。
   - IndexedDB 里**只存路径字符串**（不再存不可克隆的目录句柄）；最近项目、草稿、自动保存、项目 ZIP 导入导出都照旧工作。
-  - `download()`（合并 PNG / 图层序列 ZIP / PSD / 项目 ZIP）在桌面下改走系统保存对话框（`dialog.save`）→ `native_write_file`，不再触发浏览器下载。
+  - `download()`（合并 JPG / 批量审查 JPG / 图层序列 ZIP / PSD / 项目 ZIP）在桌面下改走系统保存对话框（`dialog.save`）→ `native_write_file`，不再触发浏览器下载。
 - `项目.aiphoto.json` 格式不变（`format:'aiphoto-project', version:2, storage:'files'`），仍可在浏览器版打开。
 
 ### 2.3 浏览器授权与 GPT 分析

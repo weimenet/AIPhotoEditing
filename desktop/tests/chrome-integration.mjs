@@ -35,7 +35,9 @@ function jpegMetadataFixture() {
   const exifDirectory = 50;
   const artistOffset = 68;
   const capturedOffset = artistOffset + artist.length;
-  const exif = Buffer.alloc(capturedOffset + captured.length);
+  const oldThumbnail = Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0,0,16,74,70,73,70,0,1,1,0,0,1,0,1,0,0]), Buffer.from('OLDTHUMB_MARKER'), Buffer.from([0xff,0xd9])]);
+  const ifd1 = 110, thumbnailOffset = ifd1 + 2 + 4 * 12 + 4;
+  const exif = Buffer.alloc(thumbnailOffset + oldThumbnail.length);
   exif.write('II');
   exif.writeUInt16LE(42, 2);
   exif.writeUInt32LE(8, 4);
@@ -59,10 +61,18 @@ function jpegMetadataFixture() {
   exif.writeUInt32LE(capturedOffset, exifDirectory + 10);
   artist.copy(exif, artistOffset);
   captured.copy(exif, capturedOffset);
+  exif.writeUInt32LE(ifd1, 46);
+  exif.writeUInt16LE(4, ifd1);
+  exif.writeUInt16LE(0x0103, ifd1 + 2); exif.writeUInt16LE(3, ifd1 + 4); exif.writeUInt32LE(1, ifd1 + 6); exif.writeUInt16LE(6, ifd1 + 10);
+  exif.writeUInt16LE(0x0128, ifd1 + 14); exif.writeUInt16LE(3, ifd1 + 16); exif.writeUInt32LE(1, ifd1 + 18); exif.writeUInt16LE(2, ifd1 + 22);
+  exif.writeUInt16LE(0x0201, ifd1 + 26); exif.writeUInt16LE(4, ifd1 + 28); exif.writeUInt32LE(1, ifd1 + 30); exif.writeUInt32LE(thumbnailOffset, ifd1 + 34);
+  exif.writeUInt16LE(0x0202, ifd1 + 38); exif.writeUInt16LE(4, ifd1 + 40); exif.writeUInt32LE(1, ifd1 + 42); exif.writeUInt32LE(oldThumbnail.length, ifd1 + 46);
+  exif.writeUInt32LE(0, thumbnailOffset - 4);
+  oldThumbnail.copy(exif, thumbnailOffset);
   const xmp = Buffer.from('http://ns.adobe.com/xap/1.0/\0' +
     '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
-    '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6">' +
-    '<dc:rights>Original copyright</dc:rights></rdf:Description></rdf:RDF></x:xmpmeta>');
+    '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" tiff:Orientation="6">' +
+    '<dc:rights>Original copyright</dc:rights><xmp:Thumbnails>old-thumb</xmp:Thumbnails></rdf:Description></rdf:RDF></x:xmpmeta>');
   const segment = (marker, payload) => {
     const header = Buffer.from([255, marker, 0, 0]);
     header.writeUInt16BE(payload.length + 2, 2);
@@ -346,7 +356,8 @@ async function exerciseBatchRetouch(exifBase64) {
     ctx.drawImage(image,0,0);
     return Array.from(ctx.getImageData(x,y,1,1).data);
   };
-  const outside=pixel(actual,4,4).join(',')===pixel(original,4,4).join(',')&&pixel(actual,5,105).join(',')===pixel(original,5,105).join(',');
+  const near=(a,b,tolerance=20)=>a.slice(0,3).every((value,index)=>Math.abs(value-b[index])<=tolerance);
+  const outside=near(pixel(actual,4,4),pixel(original,4,4))&&near(pixel(actual,5,105),pixel(original,5,105));
   const inside=pixel(actual,22,38);
   const bytes=await (await fetch(output)).arrayBuffer();
   const metadata=new TextDecoder().decode(bytes).includes('2024:06:07 11:22:33');
@@ -392,10 +403,16 @@ async function exerciseBatchRetouch(exifBase64) {
     final,firstRegionalCalls,resumed,otherGenerated,outside,inside,metadata,versions,undo,historicalTask,nestedSave,savedRules,adjusted,
     originalId,legacyRepair,
     adaptive:resumedLayer.batchRegion.extendedPixels>0&&pixel(actual,25,2)[0]>185&&
-      pixel(actual,10,3).slice(0,3).join(',')==='32,153,68',
+      near(pixel(actual,10,3),[32,153,68]),
     merged:resumedLayer.batchRegion.regions.length===2&&completeProject.project.layers.filter(l=>l.batchRole==='subject').length===1&&
-      completeProject.project.layers.some(l=>l.batchRole==='background')&&pixel(actual,10,30).slice(0,3).join(',')==='32,153,68',
-    files:[...window.__mock.files.keys()].filter(path=>path.startsWith(folder.path)&&path.includes('/审查 PNG/')).length,
+      completeProject.project.layers.some(l=>l.batchRole==='background')&&near(pixel(actual,10,30),[32,153,68]),
+    files:[...window.__mock.files.keys()].filter(path=>path.startsWith(folder.path)&&path.includes('/审查 JPG/')).length,
+    reviewJpeg:(()=>{
+      const path=[...window.__mock.files.keys()].find(item=>item.startsWith(folder.path)&&item.includes('/审查 JPG/')&&item.endsWith('.jpg'));
+      if(!path)return false;
+      const bytes=window.__mock.files.get(path).bytes;
+      return bytes[0]===0xff&&bytes[1]===0xd8;
+    })(),
     width:actual.naturalWidth,height:actual.naturalHeight,folder:folder.path
   };
   const third=batch.jobs[2],first=JSON.stringify(batch.jobs[0]);
@@ -415,7 +432,7 @@ async function exerciseBatchRetouch(exifBase64) {
   results.references=orderedSamples&&pairCount===3;
   results.cached=steps.filter(s=>s==='3foreground').length===1&&steps.filter(s=>s==='3background').length===1&&
     steps.filter(s=>s==='1background').length===1&&steps.filter(s=>s==='3edit').length===2;
-  results.versioned=otherGenerated===2&&newer.png!==third.png&&prior.png===third.png&&
+  results.versioned=otherGenerated===2&&newer.review!==third.review&&prior.review===third.review&&/\.jpg$/.test(newer.review)&&
     await controller.previewJob(prior)===oldPng&&JSON.stringify(batch.jobs[0])===first&&
     (await controller.projectHandle(newer,0)).path===oldFolder.path&&
     (await readProjectFolder(await controller.projectHandle(newer))).projectId!==(await readProjectFolder(oldFolder)).projectId;
@@ -563,7 +580,7 @@ async function exerciseBatchReview(folder) {
     await retryController.renderAllJobs(id);
     batch=await retryController.open(directory);
     const failed=batch.jobs[0];
-    const safeFailure=generations===1&&failed.status==='error'&&failed.phase==='render'&&!failed.png&&
+    const safeFailure=generations===1&&failed.status==='error'&&failed.phase==='render'&&!failed.review&&
       failed.history.length===1&&await retryController.previewJob(failed.history[0])===prior&&
       (await retryController.projectHandle(failed,0)).path!==(await retryController.projectHandle(failed)).path;
     await retryController.locateAll({restart:true});
@@ -865,7 +882,7 @@ function mockInstaller() {
     },
     dialog: {
       open: async () => m.pickResult,
-      save: async () => m.saveResult
+      save: async (options) => { (m.saveOptions = m.saveOptions || []).push(options); return m.saveResult }
     },
     opener: { openUrl: async (url) => { m.opened.push(url); } }
   };
@@ -1162,19 +1179,49 @@ async function main() {
       await newProject();
       await openProjectDirectory(window.AIPhotoDesktop.dirHandle(folder));
       const reopened=await sample(state.layers[0]);
-      window.__mock.saveResult='/mock/exports/masked.png';
+      window.__mock.saveResult='/mock/exports/masked.jpg';
+      window.__mock.saveOptions=[];
       await exportComposite();
-      const bytes=window.__mock.files.get('/mock/exports/masked.png').bytes;
-      const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-      const chunks=new Map();
-      for(let i=8;i+12<=bytes.length;){
-        const n=view.getUint32(i), type=String.fromCharCode(...bytes.slice(i+4,i+8));
-        chunks.set(type,bytes.slice(i+8,i+8+n));i+=n+12;
+      const bytes=window.__mock.files.get('/mock/exports/masked.jpg').bytes;
+      const exportName=String(window.__mock.saveOptions?.[0]?.defaultPath||'').split(/[\\/]/).pop();
+      let exif=null,xmpText='';
+      for(let off=2;off+4<=bytes.length;){
+        if(bytes[off]!==0xff)break;
+        const marker=bytes[off+1];
+        if(marker===0xda)break;
+        const len=(bytes[off+2]<<8)|bytes[off+3];
+        const payload=bytes.subarray(off+4,off+2+len);
+        if(marker===0xe1){
+          if(payload[0]===0x45&&payload[1]===0x78&&payload[2]===0x69&&payload[3]===0x66&&payload[4]===0&&payload[5]===0)exif=payload.slice(6);
+          else if(new TextDecoder().decode(payload.slice(0,28))==='http://ns.adobe.com/xap/1.0/')xmpText=new TextDecoder().decode(payload.slice(29));
+        }
+        off+=2+len;
       }
-      const exif=chunks.get('eXIf'), info=new DataView(exif.buffer), ifd=info.getUint32(4,true);
+      const ev=new DataView(exif.buffer,exif.byteOffset,exif.byteLength);
+      const little=exif[0]===0x49;
+      const ifd0=ev.getUint32(4,little),ifd0Count=ev.getUint16(ifd0,little),ifd0End=ifd0+2+ifd0Count*12;
+      let orientation=0;
+      for(let i=0;i<ifd0Count;i++){
+        const entry=ifd0+2+i*12;
+        if(ev.getUint16(entry,little)===0x0112)orientation=ev.getUint16(entry+8,little);
+      }
+      const ifd1=ev.getUint32(ifd0End,little);
+      let thumbEntries=0,thumbOffset=0,thumbLength=0;
+      if(ifd1){
+        thumbEntries=ev.getUint16(ifd1,little);
+        for(let i=0;i<thumbEntries;i++){
+          const entry=ifd1+2+i*12,tag=ev.getUint16(entry,little);
+          if(tag===0x0201)thumbOffset=ev.getUint32(entry+8,little);
+          if(tag===0x0202)thumbLength=ev.getUint32(entry+8,little);
+        }
+      }
+      const thumbBytes=exif.slice(thumbOffset,thumbOffset+thumbLength);
+      const thumbImage=await createImageBitmap(new Blob([thumbBytes],{type:'image/jpeg'}));
+      const thumbCanvas=mk(thumbImage.width,thumbImage.height),thumbCtx=thumbCanvas.getContext('2d');thumbCtx.drawImage(thumbImage,0,0);
+      const thumbCenter=Array.from(thumbCtx.getImageData(Math.floor(thumbImage.width/2),Math.floor(thumbImage.height/2),1,1).data);
+      const thumbCorner=Array.from(thumbCtx.getImageData(1,1,1,1).data);
       const text=new TextDecoder();
-      const xmp=text.decode(chunks.get('iTXt'));
-      const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+      const image=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
       const canvas=mk(image.width,image.height), ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
       const center=Array.from(ctx.getImageData(30,40,1,1).data),corner=Array.from(ctx.getImageData(5,5,1,1).data);
       const top=state.layers[0];
@@ -1194,16 +1241,24 @@ async function main() {
       const psd=psdFile&&agPsd.readPsd(psdFile.bytes,{skipCompositeImageData:true,skipLayerImageData:true});
       const psdMask=!!psd?.children?.find(layer=>layer.name==='top')?.mask;
       return {erased,afterUndo,afterRedo,reopened,center,corner,width:image.width,height:image.height,
-        moved,feather,unchangedEdge,psdMask,
-        orientation:info.getUint16(ifd+10,true),artist:text.decode(exif).includes('Original photographer'),
-        date:text.decode(exif).includes('2024:06:07 11:22:33'),xmp:xmp.includes('Original copyright')&&xmp.includes('tiff:Orientation="1"')};
+        moved,feather,unchangedEdge,psdMask,jpeg:bytes[0]===0xff&&bytes[1]===0xd8,exportName,
+        orientation,artist:text.decode(exif).includes('Original photographer'),
+        date:text.decode(exif).includes('2024:06:07 11:22:33'),
+        oldThumbRemoved:!text.decode(exif).includes('OLDTHUMB_MARKER')&&!xmpText.includes('old-thumb'),
+        xmp:xmpText.includes('Original copyright')&&xmpText.includes('tiff:Orientation="1"'),
+        thumbEntries,thumbWidth:thumbImage.width,thumbHeight:thumbImage.height,thumbCenter,thumbCorner};
     })()`);
     check(painted.erased === 0 && painted.afterUndo === 255 && painted.afterRedo === 0 && painted.reopened === 0,
       '图像图层蒙版支持擦除、撤销、重做与保存重开', painted);
-    check(painted.width === 60 && painted.height === 80 && painted.center[2] > 180 && painted.corner[0] === 255,
-      '合并 PNG 在蒙版擦除处显示原图，其余保留上层', painted);
-    check(painted.orientation === 1 && painted.artist && painted.date && painted.xmp,
-      '合并 PNG 保留拍摄日期、作者和 XMP，并更新方向', painted);
+    check(painted.jpeg && painted.width === 60 && painted.height === 80 && painted.center[2] > 180 && painted.corner[0] > 240,
+      '合并 JPG 在蒙版擦除处显示原图，其余保留上层', painted);
+    check(painted.orientation === 1 && painted.artist && painted.date && painted.xmp && painted.oldThumbRemoved,
+      '合并 JPG 保留拍摄日期、作者和 XMP，并更新方向', painted);
+    check(painted.thumbEntries === 6 && painted.thumbWidth === 60 && painted.thumbHeight === 80 &&
+      painted.thumbCenter[2] > 170 && painted.thumbCorner[0] > 200,
+      '合并 JPG 重新生成 EXIF 缩略图，移除原缩略图与 XMP 旧缩略图', painted);
+    check(painted.exportName === 'mask-original-合并结果.jpg',
+      '合并 JPG 以当前项目名命名导出文件', painted.exportName);
     check(painted.moved === 0 && painted.feather > 0 && painted.feather < 255 && painted.unchangedEdge === 255,
       '蒙版跟随图层平移，羽化过渡不影响远处像素', painted);
     check(painted.psdMask, 'PSD 中保留可编辑的图层蒙版', painted);
@@ -1288,11 +1343,11 @@ async function main() {
       batch.final.join(',')==='done,skipped,done' && batch.firstRegionalCalls===1 && batch.otherGenerated===1 && batch.resumed,
       '失败后打开批次续跑，保留已分离主体和原生图任务，跳过图不生图', batch);
     check(batch.merged&&batch.cached,'主体多点一次修改，露出区域使用补全背景，重修复用主体与背景',batch);
-    check(batch.adaptive,'成片 PNG 回贴超出定位边界的新增主体和背景补偿');
+    check(batch.adaptive,'成片 JPG 回贴超出定位边界的新增主体和背景补偿');
     check(batch.references,'仅在新提交的主体修改中按序附上无标记修前、修后样张，续查不重传',{references:batch.references});
     check(batch.importedOnly,'仅导入 Skill 时按规则执行，不带入上一批次的样张');
-    check(batch.outside && batch.inside[0]>185 && batch.metadata && batch.files===2 && batch.width===80 && batch.height===120,
-      '生成阶段发送完整原图，回贴只保留语义包络内实际变化的像素，输出原图尺寸和原图 EXIF', batch);
+    check(batch.outside && batch.inside[0]>185 && batch.metadata && batch.files===2 && batch.reviewJpeg && batch.width===80 && batch.height===120,
+      '生成阶段发送完整原图，回贴只保留语义包络内实际变化的像素，输出原图尺寸、原图 EXIF 与 JPG 成片', batch);
     check(batch.fullImageSent && batch.semantic && batch.envelopeRelaxed,
       'Skill 记录语义部位、动机与相对幅度，样图规则可接受覆盖整图的语义包络', { fullImageSent: batch.fullImageSent, semantic: batch.semantic, envelopeRelaxed: batch.envelopeRelaxed });
     check(batch.versions===3 && batch.undo===3 && batch.historicalTask==='saved-provider-task' && batch.nestedSave && batch.savedRules===2,

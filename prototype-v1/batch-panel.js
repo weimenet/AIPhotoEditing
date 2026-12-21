@@ -579,7 +579,8 @@
     </section>`;
   }
   const versionsOf=job=>[...(job.history||[]),job];
-  const latestOutput=job=>versionsOf(job).findLastIndex(entry=>entry.png);
+  const reviewExt=name=>String(name||'').toLowerCase().endsWith('.png')?'PNG':'JPG';
+  const latestOutput=job=>versionsOf(job).findLastIndex(entry=>entry.review);
   function jobCard(job,busy,deferred){
     const groups=job.pipeline==='regions'?[]:AIPhotoBatchSubject.groupEdits(job.plan?.regions||[]);
     const correctable=job.phase==='locate'&&['uncertain','error'].includes(job.status);
@@ -605,14 +606,14 @@
         ${canSkip?rowButton('skip','跳过',!canQueue):''}
         ${job.status==='error'&&job.phase==='render'?rowButton('retry','继续修图',!!busy):''}
         ${job.plan?rowButton('selection','查看选区'):''}
-        ${job.png?rowButton('preview','查看成片')+rowButton('save-png','另存 PNG'):''}
+        ${job.review?rowButton('preview','查看成片')+rowButton('save-review','另存 '+reviewExt(job.review)):''}
         ${job.status==='ready'?rowButton('retry',job.checkpoint?'继续修图':'修这张',!!busy):''}
-        ${job.png&&job.plan?rowButton('rerender','重新修图',!!busy):''}
+        ${job.review&&job.plan?rowButton('rerender','重新修图',!!busy):''}
         ${job.checkpoint?rowButton('project','打开工程',!!busy):''}
       </div>
       ${job.history?.length?`<details class="batch-history"><summary>历史版本（${job.history.length}）</summary>
-        ${job.history.map((entry,index)=>`<div class="tool-row-buttons"><span>V${index+1}${entry.png?'':' · 未完成'}</span>
-          ${entry.png?rowButton('preview','查看',false,index)+rowButton('save-png','另存 PNG',false,index):''}
+        ${job.history.map((entry,index)=>`<div class="tool-row-buttons"><span>V${index+1}${entry.review?'':' · 未完成'}</span>
+          ${entry.review?rowButton('preview','查看',false,index)+rowButton('save-review','另存 '+reviewExt(entry.review),false,index):''}
           ${entry.checkpoint?rowButton('project','打开工程',!!busy,index):''}</div>`).reverse().join('')}</details>`:''}
     </article>`;
   }
@@ -671,7 +672,7 @@
     const entries=versionsOf(jobs[index]||r.job);
     version.hidden=!r.output||entries.length<2;
     if(!version.hidden){
-      version.innerHTML=entries.map((item,i)=>item.png?`<option value="${i}">${i===entries.length-1?'当前':'历史'} V${i+1}</option>`:'').reverse().join('');
+      version.innerHTML=entries.map((item,i)=>item.review?`<option value="${i}">${i===entries.length-1?'当前':'历史'} V${i+1}</option>`:'').reverse().join('');
       version.value=String(r.index);
     }
     $('#batchReviewTitle').textContent=r.output?(r.showOriginal?'原图':'成片'):'选区';
@@ -1073,13 +1074,13 @@
       }else corrections.clear();
     }
     if(action==='rerender'||action==='rerender-all'){
-      const target=job?'这张图片':batch.jobs.filter(item=>item.png).length+' 张已出图的图片';
+      const target=job?'这张图片':batch.jobs.filter(item=>item.review).length+' 张已出图的图片';
       if(!window.confirm('沿用当前选区重新生成'+target+'？将保留历史成片和工程，重新生成可能消耗积分。'))return;
       closePreview();editingJobId=null;
       await controller.renderAllJobs(job?.id,{restart:true});
       if(job){
         const updated=batch.jobs.find(item=>item.id===job.id);
-        if(updated.png)await showPreview(updated);
+        if(updated.review)await showPreview(updated);
       }
     }
     if(action==='locate')await controller.locateAll();
@@ -1092,11 +1093,11 @@
     if(action==='skip')await controller.skip(job.id);
     if(action==='retry'){
       await controller.renderAllJobs(job.id);
-      if(job.png)await showPreview(job);
+      if(job.review)await showPreview(job);
     }
-    if(action==='save-png'){
+    if(action==='save-review'){
       const entry=index===undefined?job:job.history[index];
-      await download(await controller.previewFile(entry),entry.png);
+      await download(await controller.previewFile(entry),entry.review);
     }
     if(action==='project'){
       await openProjectDirectory(await controller.projectHandle(job,index));

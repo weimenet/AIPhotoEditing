@@ -1,9 +1,11 @@
-/* Copy source metadata into a newly rendered PNG without copying source pixels. */
+/* Copy source metadata into newly rendered JPEG/PNG without copying source pixels. */
 (function () {
   'use strict';
 
   const pngSignature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
+  const jpegStart = Uint8Array.of(255, 216);
   const encoder = new TextEncoder();
+  const jfifHeader = encoder.encode('JFIF\0');
   const decoder = new TextDecoder();
   const exifHeader = encoder.encode('Exif\0\0');
   const xmpHeader = encoder.encode('http://ns.adobe.com/xap/1.0/\0');
@@ -104,7 +106,10 @@
         if (index > 0) profiles[index - 1] = segment.subarray(iccHeader.length + 2);
       }
       if (marker === 0xed && startsWith(segment, photoshopHeader)) photoshop.push(segment.subarray(photoshopHeader.length));
-      if (marker === 0xfe) metadata.text.push(pngChunk('tEXt', concat([encoder.encode('Comment\0'), segment])));
+      if (marker === 0xfe) {
+        metadata.text.push(pngChunk('tEXt', concat([encoder.encode('Comment\0'), segment])));
+        metadata.comments.push(segment.slice());
+      }
       if (marker === 0xe0 && startsWith(segment, encoder.encode('JFIF\0')) && segment.length >= 12) {
         const jfif = view(segment);
         const unit = segment[7];
@@ -154,6 +159,12 @@
           metadata.exif = stripExifHeader(Uint8Array.from(raw.match(/../g), hex => parseInt(hex, 16)));
         } else if (!/^(?:date:(?:modify|timestamp)|modify\s*date|modification\s*time)$/i.test(key)) {
           metadata.text.push(chunk.raw);
+          if (!/^raw profile type/i.test(key)) {
+            try {
+              const value = decoder.decode(await pngText(chunk));
+              if (value) metadata.comments.push(encoder.encode(key && !/^comment$/i.test(key) ? key + ': ' + value : value));
+            } catch (error) { /* 文本字段仍按原块写入 PNG */ }
+          }
         }
       }
     } else if (bytes[0] === 255 && bytes[1] === 216) {
@@ -178,7 +189,7 @@
     return startsWith(bytes, exifHeader) ? bytes.subarray(exifHeader.length) : bytes;
   }
 
-  function updateExif(source, width, height, now) {
+  function updateExif(source, width, height, now, thumbnail = null) {
     const bytes = source.slice();
     const data = view(bytes);
     const order = String.fromCharCode(bytes[0], bytes[1]);
@@ -188,6 +199,8 @@
     const u32 = offset => data.getUint32(offset, little);
     const time = now.toISOString().slice(0, 19).replace(/-/g, ':').replace('T', ' ') + '\0';
     let exifOffset = 0;
+    const rootOffset = u32(4);
+    const rootPointer = rootOffset + 2 + u16(rootOffset) * 12;
 
     function updateDirectory(offset, root) {
       const count = u16(offset);
@@ -219,13 +232,13 @@
         }
       }
       if (root) {
-        // Suppress the source thumbnail while keeping offsets to capture metadata intact.
-        const thumbnail = u32(end);
-        if (thumbnail && thumbnail + 2 <= bytes.length) {
-          const entriesEnd = thumbnail + 2 + 12*u16(thumbnail);
+        // Drop the source thumbnail and its directory; a fresh IFD1 is appended below when requested.
+        const oldThumbnail = u32(rootPointer);
+        if (oldThumbnail && oldThumbnail + 2 <= bytes.length) {
+          const entriesEnd = oldThumbnail + 2 + 12 * u16(oldThumbnail);
           let jpegOffset = 0, jpegLength = 0;
           if (entriesEnd + 4 <= bytes.length) {
-            for (let entry = thumbnail + 2; entry < entriesEnd; entry += 12) {
+            for (let entry = oldThumbnail + 2; entry < entriesEnd; entry += 12) {
               if (u16(entry + 2) !== 4 || u32(entry + 4) !== 1) continue;
               if (u16(entry) === 0x0201) jpegOffset = u32(entry + 8);
               if (u16(entry) === 0x0202) jpegLength = u32(entry + 8);
@@ -236,13 +249,65 @@
             }
           }
         }
-        data.setUint32(end, 0, little);
+        data.setUint32(rootPointer, 0, little);
       }
     }
 
-    updateDirectory(u32(4), true);
+    updateDirectory(rootOffset, true);
     if (exifOffset) updateDirectory(exifOffset, false);
-    return bytes;
+    if (!thumbnail || !thumbnail.length) return bytes;
+
+    function readResolution(tag, fallback) {
+      const count = u16(rootOffset);
+      for (let entry = rootOffset + 2, end = entry + count * 12; entry < end; entry += 12) {
+        if (u16(entry) !== tag || u16(entry + 2) !== 5 || u32(entry + 4) !== 1) continue;
+        const address = u32(entry + 8);
+        if (address + 8 > bytes.length || !u32(address + 4)) continue;
+        return [u32(address), u32(address + 4)];
+      }
+      return fallback;
+    }
+
+    let resolutionUnit = 2;
+    for (let entry = rootOffset + 2, count = u16(rootOffset), end = entry + count * 12; entry < end; entry += 12) {
+      if (u16(entry) === 0x0128 && u16(entry + 2) === 3 && u32(entry + 4) === 1) {
+        const unit = u16(entry + 8);
+        if (unit === 2 || unit === 3) resolutionUnit = unit;
+      }
+    }
+    const [xNumerator, xDenominator] = readResolution(0x011a, [72, 1]);
+    const [yNumerator, yDenominator] = readResolution(0x011b, [72, 1]);
+    const start = bytes.length + (bytes.length % 2);
+    const directorySize = 2 + 6 * 12 + 4;
+    const xOffset = start + directorySize;
+    const yOffset = xOffset + 8;
+    const thumbnailOffset = yOffset + 8;
+    const result = new Uint8Array(thumbnailOffset + thumbnail.length);
+    result.set(bytes);
+    const output = view(result);
+    output.setUint32(rootPointer, start, little);
+    output.setUint16(start, 6, little);
+    const writeEntry = (index, tag, type, value) => {
+      const address = start + 2 + index * 12;
+      output.setUint16(address, tag, little);
+      output.setUint16(address + 2, type, little);
+      output.setUint32(address + 4, 1, little);
+      if (type === 3) output.setUint16(address + 8, value, little);
+      else output.setUint32(address + 8, value, little);
+    };
+    writeEntry(0, 0x0103, 3, 6);
+    writeEntry(1, 0x011a, 5, xOffset);
+    writeEntry(2, 0x011b, 5, yOffset);
+    writeEntry(3, 0x0128, 3, resolutionUnit);
+    writeEntry(4, 0x0201, 4, thumbnailOffset);
+    writeEntry(5, 0x0202, 4, thumbnail.length);
+    output.setUint32(start + 2 + 6 * 12, 0, little);
+    output.setUint32(xOffset, xNumerator, little);
+    output.setUint32(xOffset + 4, xDenominator, little);
+    output.setUint32(yOffset, yNumerator, little);
+    output.setUint32(yOffset + 4, yDenominator, little);
+    result.set(thumbnail, thumbnailOffset);
+    return result;
   }
 
   function updateXmp(bytes, width, height, now) {
@@ -296,9 +361,132 @@
     });
   }
 
+  function jpegSegment(marker, payload) {
+    if (payload.length > 65533) throw new Error('JPEG 元数据段过长');
+    const segment = new Uint8Array(payload.length + 4);
+    segment[0] = 0xff;
+    segment[1] = marker;
+    view(segment).setUint16(2, payload.length + 2);
+    segment.set(payload, 4);
+    return segment;
+  }
+
+  function splitJpeg(bytes) {
+    if (bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216) throw new Error('JPEG 头无效');
+    const data = view(bytes), markers = [];
+    let offset = 2;
+    while (offset + 1 < bytes.length) {
+      if (bytes[offset] !== 255) throw new Error('JPEG 段结构无效');
+      const start = offset;
+      while (offset < bytes.length && bytes[offset] === 255) offset++;
+      if (offset >= bytes.length) throw new Error('JPEG 段不完整');
+      const marker = bytes[offset++];
+      if (marker === 0xda || marker === 0xd9) return { markers, tail: bytes.subarray(start) };
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        markers.push({ marker, payload: new Uint8Array(0), raw: bytes.subarray(start, offset) });
+        continue;
+      }
+      if (offset + 2 > bytes.length) throw new Error('JPEG 段长度缺失');
+      const length = data.getUint16(offset);
+      if (length < 2 || offset + length > bytes.length) throw new Error('JPEG 段不完整');
+      const end = offset + length;
+      markers.push({ marker, payload: bytes.subarray(offset + 2, end), raw: bytes.subarray(start, end) });
+      offset = end;
+    }
+    throw new Error('JPEG 缺少图像数据');
+  }
+
+  function outputJpegSize(markers) {
+    for (const { marker, payload } of markers) {
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker) && payload.length >= 5) {
+        return { width: view(payload).getUint16(3), height: view(payload).getUint16(1) };
+      }
+    }
+    return null;
+  }
+
+  function outputIccProfile(markers) {
+    const profiles = [];
+    let count = 0;
+    for (const { marker, payload } of markers) {
+      if (marker !== 0xe2 || !startsWith(payload, iccHeader) || payload.length < iccHeader.length + 2) continue;
+      count = payload[iccHeader.length + 1];
+      const index = payload[iccHeader.length];
+      if (index > 0) profiles[index - 1] = payload.subarray(iccHeader.length + 2);
+    }
+    if (!count || count > 255 || !Array.from({ length: count }, (_, index) => profiles[index]).every(Boolean)) return null;
+    return concat(profiles.slice(0, count));
+  }
+
+  function jfifSegment(resolution) {
+    const payload = new Uint8Array(14);
+    payload.set(jfifHeader, 0);
+    payload[5] = 1;
+    payload[6] = 1;
+    let units = 0, x = 1, y = 1;
+    if (resolution && resolution.length >= 9) {
+      const density = view(resolution);
+      const xPerMetre = density.getUint32(0), yPerMetre = density.getUint32(4);
+      if (resolution[8] === 1) {
+        units = 1;
+        x = Math.max(1, Math.round(xPerMetre * 0.0254));
+        y = Math.max(1, Math.round(yPerMetre * 0.0254));
+      } else if (resolution[8] === 2) {
+        units = 2;
+        x = Math.max(1, Math.round(xPerMetre / 100));
+        y = Math.max(1, Math.round(yPerMetre / 100));
+      } else if (xPerMetre > 0 && yPerMetre > 0) {
+        units = 0;
+        x = xPerMetre;
+        y = yPerMetre;
+      }
+    }
+    payload[7] = units;
+    view(payload).setUint16(8, Math.min(65535, x));
+    view(payload).setUint16(10, Math.min(65535, y));
+    return jpegSegment(0xe0, payload);
+  }
+
+  function iccSegments(profile) {
+    const max = 65519;
+    const count = Math.ceil(profile.length / max);
+    if (!profile.length || count > 255) throw new Error('ICC 配置过长');
+    const segments = [];
+    for (let index = 0; index < count; index++) {
+      const part = profile.subarray(index * max, Math.min(profile.length, (index + 1) * max));
+      const payload = new Uint8Array(iccHeader.length + 2 + part.length);
+      payload.set(iccHeader, 0);
+      payload[iccHeader.length] = index + 1;
+      payload[iccHeader.length + 1] = count;
+      payload.set(part, iccHeader.length + 2);
+      segments.push(jpegSegment(0xe2, payload));
+    }
+    return segments;
+  }
+
+  function iptcSegment(iptc) {
+    const length = new Uint8Array(4);
+    view(length).setUint32(0, iptc.length);
+    const block = concat([
+      encoder.encode('8BIM'), Uint8Array.of(0x04, 0x04, 0, 0), length, iptc, new Uint8Array(iptc.length & 1)
+    ]);
+    return jpegSegment(0xed, concat([photoshopHeader, block]));
+  }
+
+  function commentSegments(comments) {
+    const segments = [];
+    for (const comment of comments) {
+      if (!comment || !comment.length) continue;
+      for (let offset = 0; offset < comment.length; offset += 60000) {
+        segments.push(jpegSegment(0xfe, comment.subarray(offset, Math.min(comment.length, offset + 60000))));
+      }
+    }
+    return segments;
+  }
+
   async function inherit(png, originalSrc) {
     const warnings = new Set();
-    const metadata = { text: [], warnings };
+    const metadata = { text: [], comments: [], warnings };
     try {
       const response = await fetch(originalSrc);
       if (!response.ok) throw new Error('无法读取原图');
@@ -348,5 +536,92 @@
     return { blob: new Blob(parts, { type: 'image/png' }), warnings: [...warnings] };
   }
 
+  async function inheritJpeg(jpeg, originalSrc, { thumbnail = null, width: providedWidth, height: providedHeight } = {}) {
+    const warnings = new Set();
+    const metadata = { text: [], comments: [], warnings };
+    try {
+      const response = await fetch(originalSrc);
+      if (!response.ok) throw new Error('无法读取原图');
+      await readSource(new Uint8Array(await response.arrayBuffer()), metadata);
+    } catch (error) {
+      warnings.add('原图部分元数据无法读取');
+    }
+    const rendered = new Uint8Array(await jpeg.arrayBuffer());
+    const { markers, tail } = splitJpeg(rendered);
+    const size = outputJpegSize(markers);
+    const width = providedWidth || size?.width || 1, height = providedHeight || size?.height || 1, now = new Date();
+    const thumbnailBytes = thumbnail ? new Uint8Array(await thumbnail.arrayBuffer()) : null;
+    const segments = [jfifSegment(metadata.resolution)];
+    if (metadata.exif) {
+      try {
+        let exif = updateExif(metadata.exif, width, height, now, thumbnailBytes);
+        if (exif.length + exifHeader.length > 65533 && thumbnailBytes) {
+          warnings.add('缩略图过大未写入 EXIF');
+          exif = updateExif(metadata.exif, width, height, now, null);
+        }
+        if (exif.length + exifHeader.length > 65533) warnings.add('EXIF 过大无法写入 JPG');
+        else segments.push(jpegSegment(0xe1, concat([exifHeader, exif])));
+      } catch (error) { warnings.add('EXIF 无法写入'); }
+    } else if (thumbnailBytes) warnings.add('原图无 EXIF，缩略图未写入 JPG');
+    if (metadata.xmp) {
+      try {
+        const xmp = updateXmp(metadata.xmp, width, height, now);
+        if (xmp.length + xmpHeader.length > 65533) warnings.add('XMP 过大无法写入 JPG');
+        else segments.push(jpegSegment(0xe1, concat([xmpHeader, xmp])));
+      } catch (error) { warnings.add('XMP 无法写入'); }
+    }
+    if (metadata.iptc) {
+      try { segments.push(iptcSegment(metadata.iptc)); }
+      catch (error) { warnings.add('IPTC 无法写入'); }
+    }
+    const canvasIcc = outputIccProfile(markers);
+    let replaceIcc = false;
+    if (metadata.icc) {
+      if (canvasIcc && sameRgbProfile(metadata.icc, canvasIcc)) {
+        try {
+          segments.push(...iccSegments(metadata.icc));
+          replaceIcc = true;
+        } catch (error) { warnings.add('原 ICC 无法写入，JPG 使用导出色彩空间'); }
+      } else warnings.add('原 ICC 保存在项目原图，JPG 使用导出色彩空间');
+    }
+    segments.push(...commentSegments(metadata.comments));
+    const parts = [jpegStart, ...segments];
+    for (const segment of markers) {
+      if (segment.marker === 0xe0 && startsWith(segment.payload, jfifHeader)) continue;
+      if (segment.marker === 0xe1 &&
+          (startsWith(segment.payload, exifHeader) || startsWith(segment.payload, xmpHeader) || startsWith(segment.payload, extendedXmpHeader))) continue;
+      if (replaceIcc && segment.marker === 0xe2 && startsWith(segment.payload, iccHeader)) continue;
+      if (segment.marker === 0xed && startsWith(segment.payload, photoshopHeader)) continue;
+      if (segment.marker === 0xfe) continue;
+      parts.push(segment.raw);
+    }
+    parts.push(tail);
+    return { blob: new Blob(parts, { type: 'image/jpeg' }), warnings: [...warnings] };
+  }
+
+  async function encodeJpeg(canvas, originalSrc, { quality = .95 } = {}) {
+    const width = canvas.width, height = canvas.height;
+    const flat = document.createElement('canvas');
+    flat.width = width; flat.height = height;
+    const ctx = flat.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(canvas, 0, 0);
+    const encode = (target, q) => new Promise((resolve, reject) => target.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error('无法编码 JPG'));
+    }, 'image/jpeg', q));
+    const jpeg = await encode(flat, quality);
+    const scale = Math.min(1, 160 / Math.max(width, height));
+    const thumbnail = document.createElement('canvas');
+    thumbnail.width = Math.max(1, Math.round(width * scale));
+    thumbnail.height = Math.max(1, Math.round(height * scale));
+    const tctx = thumbnail.getContext('2d');
+    tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, thumbnail.width, thumbnail.height);
+    tctx.imageSmoothingEnabled = true; tctx.imageSmoothingQuality = 'high';
+    tctx.drawImage(flat, 0, 0, thumbnail.width, thumbnail.height);
+    return inheritJpeg(jpeg, originalSrc, { thumbnail: await encode(thumbnail, .82), width, height });
+  }
+
   globalThis.AIPhotoPngMetadata = { inherit };
+  globalThis.AIPhotoImageMetadata = { inheritPng: inherit, inheritJpeg, encodeJpeg };
 }());

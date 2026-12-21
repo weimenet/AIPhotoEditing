@@ -3739,16 +3739,16 @@ async function exportComposite(){
   const session=projectSession,revision=state.revision,original=state.originalSrc;
   try{
     const canvas=mk(state.width,state.height),ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
     const layers=flattenLayers().filter(layer=>layer.type==='image'&&isLayerVisible(layer)).reverse();
     for(const layer of layers)ctx.drawImage(await layerCanvas(layer),0,0);
-    const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-    if(!png)throw new Error('无法编码 PNG');
-    const {blob,warnings}=await AIPhotoPngMetadata.inherit(png,original);
+    const {blob,warnings}=await AIPhotoImageMetadata.encodeJpeg(canvas,original);
     if(projectSession!==session||state.revision!==revision)throw new Error('项目已改变，请重新导出');
-    const saved=await download(blob,'合并结果.png');
-    if(saved&&warnings.length)toast('已导出 PNG · '+warnings.join('、'));
-    else if(saved&&!window.AIPhotoDesktop)toast('已导出合并 PNG')
-  }catch(error){toast('PNG 导出失败：'+error.message)}
+    const stem=projectFileStem((state.originalName||'未命名项目').replace(/\.[^.]+$/,'')||'未命名项目');
+    const saved=await download(blob,stem+'-合并结果.jpg');
+    if(saved&&warnings.length)toast('已导出 JPG · '+warnings.join('、'));
+    else if(saved&&!window.AIPhotoDesktop)toast('已导出合并 JPG')
+  }catch(error){toast('JPG 导出失败：'+error.message)}
 }
 async function exportSequence(){const imgs=flattenLayers().filter(l=>l.type==='image'&&isLayerVisible(l));if(!imgs.length)return;if(!window.JSZip){toast('图层导出组件未加载');return}const zip=new JSZip();for(let i=0;i<imgs.length;i++){const c=await layerCanvas(imgs[i]);const blob=await new Promise(r=>c.toBlob(r,'image/png'));zip.file(String(i+1).padStart(2,'0')+'_'+imgs[i].name+'.png',blob)}download(await zip.generateAsync({type:'blob'}),'图层序列.zip');toast('已导出图层序列')}
 function psdAssetExtension(bytes){
@@ -3905,7 +3905,7 @@ async function exportPsd(){
     toast('已导出可编辑 PSD')
   }catch(e){toast('PSD 导出失败：'+e.message)}
 }
-function openExportMenu(){openModal(`<h2>导出</h2><div class="preset-grid"><button class="preset-btn" id="expMerge">合并 PNG</button><button class="preset-btn" id="expSeq">图层序列 ZIP</button><button class="preset-btn" id="expPsd">PSD 分层文件</button><button class="preset-btn" id="expProjectZip">项目 ZIP</button></div><div class="modal-actions"><button class="btn" data-close>关闭</button></div>`);$('#expMerge').onclick=()=>{closeModal();exportComposite()};$('#expSeq').onclick=()=>{closeModal();exportSequence()};$('#expPsd').onclick=()=>{closeModal();exportPsd()};$('#expProjectZip').onclick=()=>{closeModal();exportProjectZip()}}
+function openExportMenu(){openModal(`<h2>导出</h2><div class="preset-grid"><button class="preset-btn" id="expMerge">合并 JPG</button><button class="preset-btn" id="expSeq">图层序列 ZIP</button><button class="preset-btn" id="expPsd">PSD 分层文件</button><button class="preset-btn" id="expProjectZip">项目 ZIP</button></div><div class="modal-actions"><button class="btn" data-close>关闭</button></div>`);$('#expMerge').onclick=()=>{closeModal();exportComposite()};$('#expSeq').onclick=()=>{closeModal();exportSequence()};$('#expPsd').onclick=()=>{closeModal();exportPsd()};$('#expProjectZip').onclick=()=>{closeModal();exportProjectZip()}}
 const PROJECT_FORMAT='aiphoto-project',PROJECT_FILE='项目.aiphoto.json';
 const GENERATED_FOLDER='生成图',REFERENCE_FOLDER='参考图';
 const PROJECT_IMAGE_MIMES={jpg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',tif:'image/tiff',svg:'image/svg+xml',avif:'image/avif',ico:'image/x-icon',heic:'image/heic',heif:'image/heif'};
