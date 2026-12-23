@@ -506,9 +506,15 @@ async function exerciseOutfit(){
     return temp.getImageData(x,y,1,1).data;
   };
   const shadow=await rgba(layers[1].src,40,100);
-  results.files=j.warnings.includes('请复核袖口')&&layers.length===5&&layers.map(x=>+x.visible).join()==='1,1,0,1,0'&&layers[0].splitBackgroundId===layers[3].id&&
+  const maskAt=async(x,y)=>(await rgba(layers[3].mask,x,y))[3];
+  const coverCore=(await maskAt(40,30))===255&&(await maskAt(40,100))===255;
+  const featherOut=(await maskAt(15,30))>0&&(await maskAt(15,30))<255&&(await maskAt(10,30))===0&&
+    (await maskAt(5,100))>0&&(await maskAt(5,100))<255&&(await maskAt(4,100))===0;
+  const jpgCorner=(await rgba(await readFile(jpg),1,1))[0];
+  results.files=j.warnings.includes('请复核袖口')&&layers.length===5&&layers.map(x=>+x.visible).join()==='1,1,0,1,1'&&layers[0].splitBackgroundId===layers[3].id&&
     layers[1].name==='地面阴影'&&layers[1].shadowReport.status==='separated'&&(await rgba(layers[0].src,40,100))[3]===0&&
-    shadow[3]>80&&shadow[3]<125&&(await rgba(layers[0].src,1,1))[3]===0&&(await rgba(await readFile(jpg),1,1))[0]>210;
+    shadow[3]>80&&shadow[3]<125&&(await rgba(layers[0].src,1,1))[3]===0&&
+    layers[3].mask?.startsWith('data:image/png;base64,')&&coverCore&&featherOut&&jpgCorner<90;
   const manifestOf=async dir=>JSON.parse(await (await projectFileHandle(dir,'批次.json')).getFile().then(file=>file.text()));
   const rootNames=async root=>{const names=[];for await(const h of root.values())names.push(h.name);return names.sort()};
   const cleanRoot=(await rootNames(resumed.root)).join()==='A,B';
@@ -919,12 +925,21 @@ async function exerciseBatchRetouch(exifBase64) {
     return Array.from(ctx.getImageData(x,y,1,1).data);
   };
   const near=(a,b,tolerance=20)=>a.slice(0,3).every((value,index)=>Math.abs(value-b[index])<=tolerance);
-  const outside=near(pixel(actual,4,4),pixel(original,4,4))&&near(pixel(actual,5,105),pixel(original,5,105));
+  let outside=near(pixel(actual,0,0),pixel(original,0,0))&&near(pixel(actual,0,119),pixel(original,0,119));
   const inside=pixel(actual,22,38);
   const bytes=await (await fetch(output)).arrayBuffer();
   const metadata=new TextDecoder().decode(bytes).includes('2024:06:07 11:22:33');
   const project=await controller.projectHandle(batch.jobs[0]);
   const completeProject=await readProjectFolder(project);
+  const backgroundLayer=completeProject.project.layers.find(layer=>layer.batchRole==='background');
+  const backgroundMask=await AIPhotoBatchEdit.loadImage(backgroundLayer.mask);
+  const maskCanvas=mk(backgroundMask.naturalWidth,backgroundMask.naturalHeight),maskCtx=maskCanvas.getContext('2d');
+  maskCtx.drawImage(backgroundMask,0,0);
+  const maskAt=(x,y)=>maskCtx.getImageData(x,y,1,1).data[3];
+  const masked=completeProject.project.layers.find(layer=>layer.sourceImage)?.visible===true&&
+    backgroundLayer.mask?.startsWith('data:image/png;base64,')&&
+    maskAt(30,60)===255&&maskAt(30,20)===255;
+  outside&&=masked;
   const resumedLayer=completeProject.project.layers.find(layer=>layer.batchRole==='subject');
   const versions=resumedLayer.versions.length;
   const undo=completeProject.undo.entries.length;
@@ -2124,7 +2139,7 @@ async function main() {
       ctx.fillStyle='#ff0000';ctx.fillRect(0,0,top.width,top.height);
       await handleFiles([new File([await new Promise(resolve => top.toBlob(resolve,'image/png'))], 'top.png',{type:'image/png'})]);
       Object.assign(state.layers[0],{x:0,y:0});
-      state.maskBrush=18;
+      state.maskBrush=18;state.maskBrushFeather=0;state.maskBrushOpacity=1;
       $('#editMask').click();
       return {width:state.width,height:state.height};
     })()`);
@@ -2254,6 +2269,268 @@ async function main() {
     check(painted.moved === 0 && painted.feather > 0 && painted.feather < 255 && painted.unchangedEdge === 255,
       '蒙版跟随图层平移，羽化过渡不影响远处像素', painted);
     check(painted.psdMask, 'PSD 中保留可编辑的图层蒙版', painted);
+
+    const adjustmentMask = await cdp.evaluate(`(async () => {
+      const adjustTypes=[...document.querySelectorAll('[data-adjust]')].map(button=>button.dataset.adjust);
+      const reset=async()=>{
+        await newProject();
+        const base=mk(80,60),ctx=base.getContext('2d');
+        ctx.fillStyle='rgb(200,100,50)';ctx.fillRect(0,0,80,60);
+        await handleFiles([new File([await new Promise(resolve=>base.toBlob(resolve,'image/png'))],'base.png',{type:'image/png'})]);
+        return state.layers.find(layer=>layer.type==='image');
+      };
+      const sample=async(layer,x,y)=>Array.from((await layerCanvas(layer)).getContext('2d').getImageData(x,y,1,1).data);
+      const addMask=async(adjustment)=>{
+        const addButton=document.getElementById('editMask');
+        const addLabel=addButton&&addButton.textContent;
+        addButton.click();
+        for(let i=0;i<60&&state.mode!=='mask-paint';i++)await new Promise(resolve=>setTimeout(resolve,20));
+        const canvas=adjustment._maskCanvas;
+        const created=state.mode==='mask-paint'&&!!adjustment.mask&&adjustment.mask.indexOf('data:image/png')===0&&
+          canvas instanceof HTMLCanvasElement&&canvas.getContext('2d').getImageData(5,5,1,1).data[3]===255;
+        const editingPanel=!!document.getElementById('maskBrushSize')&&!!document.getElementById('maskBrushOpacity')&&
+          !!document.getElementById('maskBrushFeather')&&!document.getElementById('adjMaskFeather')&&
+          !!document.getElementById('clearMask')&&!!document.getElementById('finishMask');
+        state.maskTool='erase';state.maskBrush=30;state.maskBrushFeather=0;state.maskBrushOpacity=1;
+        maskStroke(adjustment,null,null,68,30);
+        finishMaskStroke(adjustment);
+        document.getElementById('finishMask').click();
+        await renderLayerStack();
+        const stored=!!adjustment.mask&&!document.getElementById('maskBrushSize')&&!!document.getElementById('removeImageMask')&&
+          document.getElementById('editMask').textContent==='编辑蒙版';
+        return {addLabel,created,editingPanel,stored};
+      };
+      const image=await reset();
+      const original=await sample(image,10,30);
+      addAdjustment('adjust');
+      const adjust=state.layers.find(layer=>layer.type==='adjustment');
+      adjust.params.brightness=50;renderAll();
+      const overall=await addMask(adjust);
+      const adjustLeft=await sample(image,10,30),adjustRight=await sample(image,70,30);
+      adjust.params.feather=6;renderAll();
+      const featherMask=await maskCanvasFor(adjust,80,60);
+      const featherRow=Array.from(featherMask.getContext('2d').getImageData(0,30,80,1).data).filter((value,index)=>index%4===3);
+      const feathered=featherRow.some(alpha=>alpha>0&&alpha<255);
+      const featherPixels=featherMask.getContext('2d').getImageData(0,0,80,60).data;
+      const alphaAt=(x,y)=>featherPixels[(y*80+x)*4+3];
+      const featherEdges=[alphaAt(0,30),alphaAt(79,2),alphaAt(40,0),alphaAt(40,59),alphaAt(0,0),alphaAt(79,59)];
+      adjust.params.feather=0;renderAll();
+      document.getElementById('removeImageMask').click();
+      await renderLayerStack();
+      const removed=await sample(image,10,30),removedApplied=!adjust.mask&&document.getElementById('editMask').textContent==='添加蒙版';
+
+      const curveImage=await reset();
+      const curveOriginal=await sample(curveImage,10,30);
+      addAdjustment('curves');
+      const curve=state.layers.find(layer=>layer.type==='adjustment');
+      curve.params.curvePoints=[[0,0],[0.5,0.25],[1,0.5]];renderAll();
+      const curveUi=await addMask(curve);
+      const curveLeft=await sample(curveImage,10,30),curveRight=await sample(curveImage,70,30);
+
+      const filterImage=await reset();
+      const filterOriginal=await sample(filterImage,10,30);
+      addAdjustment('filter');
+      const filter=state.layers.find(layer=>layer.type==='adjustment');
+      applyFilterPreset(filter,1);renderAll();
+      const filterUi=await addMask(filter);
+      const filterLeft=await sample(filterImage,10,30),filterRight=await sample(filterImage,70,30);
+
+      const psdImage=await reset();
+      addAdjustment('adjust');
+      const psdAdjust=state.layers.find(layer=>layer.type==='adjustment');
+      psdAdjust.params.brightness=50;renderAll();
+      await addMask(psdAdjust);
+      psdAdjust.params.feather=6;renderAll();
+      window.__mock.saveResult='/mock/exports/masked-adjust.psd';
+      await exportPsd();
+      for(let i=0;i<60&&!window.__mock.files.has('/mock/exports/masked-adjust.psd');i++)await new Promise(resolve=>setTimeout(resolve,40));
+      const psdFile=window.__mock.files.get('/mock/exports/masked-adjust.psd');
+      let psdSummary=null;
+      if(psdFile){
+        const psd=agPsd.readPsd(psdFile.bytes,{useImageData:true});
+        const adjustmentLayers=(psd.children||[]).filter(layer=>layer.adjustment);
+        const layer=adjustmentLayers.find(item=>item.name==='调节')||adjustmentLayers[0];
+        const mask=layer&&layer.mask;
+        const readPixel=(imageData,x,y)=>{const w=imageData.width,data=imageData.data,offset=(y*w+x)*4;return Array.from(data.slice(offset,offset+4))};
+        psdSummary={
+          adjustmentCount:adjustmentLayers.length,
+          adjustmentType:layer&&layer.adjustment&&layer.adjustment.type,
+          hasMask:!!mask,
+          maskFeather:mask&&mask.userMaskFeather,
+          maskLeft:mask&&mask.imageData?readPixel(mask.imageData,10,30):null,
+          maskRight:mask&&mask.imageData?readPixel(mask.imageData,70,30):null,
+          compositeLeft:psd.imageData?readPixel(psd.imageData,10,30):null,
+          compositeRight:psd.imageData?readPixel(psd.imageData,70,30):null
+        };
+      }
+      const savedMask=psdAdjust.mask,featherBeforeSave=psdAdjust.params.feather;
+      const folder=(await saveProject(true))&&projectSession.folder.path;
+      await newProject();
+      await openProjectDirectory(window.AIPhotoDesktop.dirHandle(folder));
+      const reopenedImage=state.layers.find(layer=>layer.type==='image');
+      const reopenedAdjust=state.layers.find(layer=>layer.type==='adjustment');
+      const reopened={mask:reopenedAdjust&&reopenedAdjust.mask===savedMask,feather:reopenedAdjust&&reopenedAdjust.params&&reopenedAdjust.params.feather,
+        left:await sample(reopenedImage,10,30),right:await sample(reopenedImage,70,30)};
+      await newProject();
+      await handleFiles([new File([await new Promise(resolve=>{const c=mk(80,60),x=c.getContext('2d');x.fillStyle='rgb(200,100,50)';x.fillRect(0,0,80,60);c.toBlob(resolve,'image/png')})],'base.png',{type:'image/png'})]);
+      addAdjustment('curves');
+      const psdCurve=flattenLayers().find(layer=>state.selectedLayers.has(layer.id));
+      psdCurve.params.curvePoints=[[0,0],[0.5,0.25],[1,0.5]];renderAll();
+      await addMask(psdCurve);
+      addAdjustment('filter');
+      const psdFilter=flattenLayers().find(layer=>state.selectedLayers.has(layer.id));
+      applyFilterPreset(psdFilter,2);
+      await addMask(psdFilter);
+      window.__mock.saveResult='/mock/exports/masked-curve-filter.psd';
+      await exportPsd();
+      for(let i=0;i<60&&!window.__mock.files.has('/mock/exports/masked-curve-filter.psd');i++)await new Promise(resolve=>setTimeout(resolve,40));
+      const comboFile=window.__mock.files.get('/mock/exports/masked-curve-filter.psd');
+      let comboSummary=null;
+      if(comboFile){
+        const psd=agPsd.readPsd(comboFile.bytes,{useImageData:true,skipCompositeImageData:true});
+        const adjustments=(psd.children||[]).filter(layer=>layer.adjustment);
+        comboSummary={
+          names:adjustments.map(layer=>layer.name),
+          types:adjustments.map(layer=>layer.adjustment.type),
+          masks:adjustments.map(layer=>!!layer.mask),
+          maskCoverage:adjustments.map(layer=>{
+            const mask=layer.mask&&layer.mask.imageData;
+            if(!mask)return null;
+            const at=(x,y)=>mask.data[(y*mask.width+x)*4];
+            return [at(10,30),at(70,30)];
+          })
+        };
+      }
+      const legacyImage=await reset();
+      state.layers.unshift({id:'legacy-local',name:'局部调整',type:'adjustment',adjustment:'local',visible:true,opacity:1,clip:false,clipTarget:null,params:{brightness:50,contrast:100,saturation:100,hue:0,maskOpacity:1,feather:0}});
+      const legacy=state.layers[0];state.selectedLayers=new Set([legacy.id]);renderAll();
+      const legacyLabel=document.getElementById('editMask').textContent;
+      document.getElementById('editMask').click();
+      for(let i=0;i<60&&state.mode!=='mask-paint';i++)await new Promise(resolve=>setTimeout(resolve,20));
+      const legacyEmpty=legacy._maskCanvas instanceof HTMLCanvasElement&&legacy._maskCanvas.getContext('2d').getImageData(5,5,1,1).data[3]===0&&state.maskTool==='paint';
+      state.maskBrush=40;state.maskBrushFeather=0;state.maskBrushOpacity=1;maskStroke(legacy,null,null,20,30);finishMaskStroke(legacy);
+      document.getElementById('finishMask').click();await renderLayerStack();
+      const legacyLeft=await sample(legacyImage,10,30),legacyRight=await sample(legacyImage,70,30);
+      await saveProject(true);
+      return {adjustTypes,original,overall,adjustLeft,adjustRight,feathered,featherEdges,removed,removedApplied,
+        curveOriginal,curveUi,curveLeft,curveRight,
+        filterOriginal,filterUi,filterLeft,filterRight,psdSummary,reopened,comboSummary,
+        legacyLabel,legacyEmpty,legacyLeft,legacyRight};
+    })()`);
+    check(adjustmentMask.adjustTypes.join(',')==='adjust,curves,filter',
+      '底部调整工具只保留调节、曲线、滤镜，移除局部工具', adjustmentMask.adjustTypes);
+    check(adjustmentMask.overall.addLabel==='添加蒙版'&&adjustmentMask.overall.created&&adjustmentMask.overall.editingPanel&&adjustmentMask.overall.stored,
+      '调节图层可以添加图层蒙版并进入蒙版编辑', adjustmentMask.overall);
+    check(adjustmentMask.adjustLeft[0]<130&&adjustmentMask.adjustLeft[0]>70&&adjustmentMask.adjustRight[0]>=195&&adjustmentMask.adjustRight[2]<=55,
+      '调节图层蒙版擦除区域隐藏调整，其余区域保留调整效果', {left:adjustmentMask.adjustLeft,right:adjustmentMask.adjustRight,original:adjustmentMask.original});
+    check(adjustmentMask.feathered,'调整图层蒙版羽化产生渐变过渡', adjustmentMask.feathered);
+    check(Array.isArray(adjustmentMask.featherEdges)&&adjustmentMask.featherEdges.every(alpha=>alpha>=250),
+      '整张蒙版羽化时画布四边保持原有覆盖，不被一起羽化', adjustmentMask.featherEdges);
+    check(adjustmentMask.removed[0]<130&&adjustmentMask.removedApplied,
+      '移除调整图层蒙版后恢复全局调整', {removed:adjustmentMask.removed,applied:adjustmentMask.removedApplied});
+    check(adjustmentMask.curveUi.created&&adjustmentMask.curveUi.stored&&adjustmentMask.curveLeft[0]<adjustmentMask.curveOriginal[0]-40&&adjustmentMask.curveRight[0]===adjustmentMask.curveOriginal[0],
+      '曲线图层支持图层蒙版，擦除区域保留原图', {ui:adjustmentMask.curveUi,left:adjustmentMask.curveLeft,right:adjustmentMask.curveRight,original:adjustmentMask.curveOriginal});
+    check(adjustmentMask.filterUi.created&&adjustmentMask.filterUi.stored&&Math.abs(adjustmentMask.filterLeft[0]-adjustmentMask.filterLeft[2])<=2&&adjustmentMask.filterRight[0]===adjustmentMask.filterOriginal[0],
+      '滤镜图层支持图层蒙版，擦除区域保留原色', {ui:adjustmentMask.filterUi,left:adjustmentMask.filterLeft,right:adjustmentMask.filterRight,original:adjustmentMask.filterOriginal});
+    check(adjustmentMask.psdSummary&&adjustmentMask.psdSummary.adjustmentCount>=1&&adjustmentMask.psdSummary.hasMask&&
+      adjustmentMask.psdSummary.maskFeather===6&&adjustmentMask.psdSummary.maskLeft&&adjustmentMask.psdSummary.maskLeft[0]>200&&
+      adjustmentMask.psdSummary.maskRight&&adjustmentMask.psdSummary.maskRight[0]<10&&
+      adjustmentMask.psdSummary.compositeLeft&&adjustmentMask.psdSummary.compositeLeft[0]<130&&
+      adjustmentMask.psdSummary.compositeRight&&adjustmentMask.psdSummary.compositeRight[0]>=195,
+      'PSD 导出保留带蒙版与羽化的调整图层，合成图遵循蒙版范围', adjustmentMask.psdSummary);
+    check(adjustmentMask.reopened.mask&&adjustmentMask.reopened.feather===6&&adjustmentMask.reopened.left[0]<130&&adjustmentMask.reopened.right[0]>=195,
+      '调整图层蒙版与羽化随工程保存并在重开后恢复', adjustmentMask.reopened);
+    check(adjustmentMask.comboSummary&&adjustmentMask.comboSummary.types.includes('curves')&&adjustmentMask.comboSummary.types.includes('channel mixer')&&
+      adjustmentMask.comboSummary.masks.length>=4&&adjustmentMask.comboSummary.masks.every(Boolean)&&
+      adjustmentMask.comboSummary.maskCoverage.every(pair=>pair&&pair[0]>200&&pair[1]<10),
+      '曲线与滤镜（多子调整）图层蒙版均可导出为 PSD 蒙版', adjustmentMask.comboSummary);
+    check(adjustmentMask.legacyLabel==='创建选区'&&adjustmentMask.legacyEmpty&&
+      adjustmentMask.legacyLeft[0]<130&&adjustmentMask.legacyRight[0]>=195,
+      '旧工程局部调整图层继续兼容透明选区蒙版', {label:adjustmentMask.legacyLabel,empty:adjustmentMask.legacyEmpty,left:adjustmentMask.legacyLeft,right:adjustmentMask.legacyRight});
+
+    const brushMask = await cdp.evaluate(`(async () => {
+      await newProject();
+      const base=mk(120,80),ctx=base.getContext('2d');
+      ctx.fillStyle='rgb(200,100,50)';ctx.fillRect(0,0,120,80);
+      await handleFiles([new File([await new Promise(r=>base.toBlob(r,'image/png'))],'brush-base.png',{type:'image/png'})]);
+      addAdjustment('adjust');
+      const adjust=state.layers.find(l=>l.type==='adjustment');
+      adjust.params.brightness=50;renderAll();
+      document.getElementById('editMask').click();
+      for(let i=0;i<60&&state.mode!=='mask-paint';i++)await new Promise(r=>setTimeout(r,20));
+      const maskPx=(x,y)=>Array.from(adjust._maskCanvas.getContext('2d').getImageData(x,y,1,1).data);
+      const controls=!!document.getElementById('maskBrushSize')&&!!document.getElementById('maskBrushOpacity')&&
+        !!document.getElementById('maskBrushFeather')&&!document.getElementById('adjMaskFeather');
+      const sizeInput=document.getElementById('maskBrushSize');
+      sizeInput.value='40';sizeInput.dispatchEvent(new Event('input',{bubbles:true}));
+      const opInput=document.getElementById('maskBrushOpacity');
+      opInput.value='50';opInput.dispatchEvent(new Event('input',{bubbles:true}));
+      const feInput=document.getElementById('maskBrushFeather');
+      feInput.value='0';feInput.dispatchEvent(new Event('input',{bubbles:true}));
+      const sliderState={size:state.maskBrush,opacity:state.maskBrushOpacity,feather:state.maskBrushFeather,
+        label:sizeInput.previousElementSibling.lastElementChild.textContent,sizeMax:sizeInput.max,featherMax:feInput.max};
+      updateBrushCursor({x:0.5,y:0.5});
+      const cursor=document.getElementById('brushCursor'),stageScale=$('#stage').clientWidth/state.width;
+      const expected=Math.max(6,state.maskBrush*stageScale),cursorSize=parseFloat(cursor.style.width);
+      const cursorShown=getComputedStyle(cursor).display==='block'&&Math.abs(cursorSize-expected)<0.6&&
+        Math.abs(parseFloat(cursor.style.left)-50)<0.01&&$('#stage').style.cursor==='none';
+      state.maskBrush=40;state.maskBrushOpacity=0.5;state.maskBrushFeather=12;
+      updateBrushCursor({x:0.5,y:0.5});
+      const inner=cursor.firstElementChild,innerInset=parseFloat(inner.style.inset);
+      const innerShown=getComputedStyle(inner).display==='block'&&Math.abs(innerInset-12*stageScale)<0.6;
+      // 同一笔内多次移动只合成一次，透明度不随移动次数叠加
+      state.maskTool='erase';state.maskBrush=40;state.maskBrushOpacity=0.5;state.maskBrushFeather=0;
+      const versionAtStart=adjust._maskVersion,dataAtStart=adjust.mask;
+      maskStroke(adjust,null,null,40,40);
+      maskStroke(adjust,40,40,60,40);
+      maskStroke(adjust,60,40,40,40);
+      const batched=adjust.mask===dataAtStart&&adjust._maskVersion===versionAtStart;
+      finishMaskStroke(adjust);
+      const flushedOnce=adjust._maskVersion===versionAtStart+1&&adjust.mask!==dataAtStart;
+      const firstCenter=maskPx(40,40),firstMid=maskPx(50,40),firstEdge=maskPx(85,40);
+      const singleOpacity=Math.abs(firstCenter[3]-128)<=6&&Math.abs(firstMid[3]-128)<=6&&firstEdge[3]===255;
+      // 第二笔再次以 50% 擦除，累积为 25%
+      maskStroke(adjust,null,null,40,40);
+      finishMaskStroke(adjust);
+      const secondCenter=maskPx(40,40),secondOpacity=Math.abs(secondCenter[3]-64)<=8;
+      // 羽化写入蒙版本身，成为软边笔刷而不是整张蒙版模糊
+      state.maskTool='erase';state.maskBrush=40;state.maskBrushOpacity=1;state.maskBrushFeather=12;
+      maskStroke(adjust,null,null,90,40);
+      finishMaskStroke(adjust);
+      const core=maskPx(90,40),ramp=maskPx(104,40),outer=maskPx(112,40),far=maskPx(118,40);
+      const featherBaked=core[3]<20&&ramp[3]>30&&ramp[3]<225&&outer[3]>245&&far[3]===255&&
+        Number(adjust.params?.feather||0)===0;
+      // 羽化为 0 时保持硬边
+      state.maskBrush=8;state.maskBrushFeather=0;
+      maskStroke(adjust,null,null,30,70);
+      finishMaskStroke(adjust);
+      const hardIn=maskPx(30,70),hardOut=maskPx(37,70);
+      const hardEdge=hardIn[3]<15&&hardOut[3]>=250;
+      // 羽化笔刷贴近画布边缘时，边缘不应因模糊采样画布外透明而变淡
+      document.getElementById('clearMask').click();
+      state.maskTool='paint';state.maskBrush=80;state.maskBrushOpacity=1;state.maskBrushFeather=30;
+      maskStroke(adjust,null,null,8,40);
+      finishMaskStroke(adjust);
+      const edgePainted=maskPx(0,40)[3],edgeFar=maskPx(119,0)[3];
+      const historyLabel=historyUndo.at(-1)?.label||'',historyLabels=historyUndo.slice(-6).map(entry=>entry.label);
+      document.getElementById('finishMask').click();
+      await saveProject(true);
+      return {controls,sliderState,cursorShown,cursorSize,expected,innerShown,innerInset,batched,flushedOnce,
+        singleOpacity,firstCenter,firstMid,firstEdge,secondOpacity,secondCenter,
+        featherBaked,core,ramp,outer,far,hardEdge,hardIn,hardOut,edgePainted,edgeFar,historyLabel,historyLabels};
+    })()`);
+    check(brushMask.controls&&brushMask.sliderState.size===40&&brushMask.sliderState.opacity===0.5&&
+      brushMask.sliderState.feather===0&&brushMask.sliderState.label==='40'&&
+      brushMask.sliderState.sizeMax==='500'&&brushMask.sliderState.featherMax==='50',
+      '蒙版编辑面板使用每笔笔刷设置（大小、不透明度、羽化），不再控制整张蒙版羽化', brushMask.sliderState);
+    check(brushMask.cursorShown&&brushMask.innerShown,
+      '进入蒙版绘制时画布显示笔刷大小与羽化核心预览', {shown:brushMask.cursorShown,inner:brushMask.innerShown,size:brushMask.cursorSize,expected:brushMask.expected,inset:brushMask.innerInset});
+    check(brushMask.batched&&brushMask.flushedOnce&&brushMask.singleOpacity&&brushMask.secondOpacity,
+      '同一笔多次移动批量合成且透明度按笔生效，新一笔继续叠加', brushMask);
+    check(brushMask.featherBaked&&brushMask.hardEdge,
+      '笔刷羽化直接写入蒙版软边，羽化为 0 时保持硬边', brushMask);
+    check(brushMask.edgePainted>=245&&brushMask.edgeFar<1,
+      '羽化笔刷贴边绘制时画布边缘不被羽化', {edge:brushMask.edgePainted,far:brushMask.edgeFar});
 
     // 切换工作区自动保存：把当前单图编辑标为有未保存改动，点击批量修图应先写入项目目录再切走
     const switchSave = await cdp.evaluate(`(() => {

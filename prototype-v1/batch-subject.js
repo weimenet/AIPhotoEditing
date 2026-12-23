@@ -136,6 +136,22 @@
     return canvas;
   }
 
+  // 无主体补全背景只覆盖原主体及其阴影。蒙版主体核心保持不透明，
+  // 边缘从原轮廓向外平滑羽化 10px，与原图背景自然衔接。
+  const coverFeather=10,coverMinAlpha=8;
+  function coverMaskFromPixels(data,w,h,{feather=coverFeather,extra=null,blocked=null}={}){
+    const n=w*h,core=new Uint8Array(n);
+    for(let i=0;i<n;i++)if(data[4*i+3]>=coverMinAlpha||extra?.[i])core[i]=1;
+    const alpha=roundedMask(core,w,h,feather);
+    if(blocked)for(let i=0;i<n;i++)if(blocked[i])alpha[i]=0;
+    return alpha;
+  }
+  function coverMask(source,w,h,feather=coverFeather){
+    const data=source.getContext?source.getContext('2d').getImageData(0,0,w,h).data:
+      pixels(raster(source,w,h)).data;
+    return coverMaskFromPixels(data,w,h,{feather});
+  }
+
   function groupEdits(regions){
     const groups=new Map();
     for(const region of regions){
@@ -594,26 +610,9 @@
     const {recovered,limited,blocked}=options.scene&&options.clean?
       recoverEdges(options.scene,options.clean,a,b,core,revealed,w,h,feather):{recovered:0,limited:0};
     const alpha=roundedMask(core,w,h,feather,join);
-    let translucent=false;
-    for(let i=0;i<n;i++){
-      if(blocked&&revealed[i])blocked[i]=0;
-      // 旧主体覆盖、修后不再完全遮挡的位置，包括变动的半透明投影。
-      if(!alpha[i]||!a[4*i+3]||b[4*i+3]===255)continue;
-      if(core[i])revealed[i]=1;
-      else if(b[4*i+3])translucent=true;
-    }
-    const background=revealed.includes(1)?roundedMask(revealed,w,h,feather,join):
-      translucent?new Uint8ClampedArray(n):null;
-    if(background){
-      for(let i=0;i<n;i++){
-        if(blocked?.[i]){background[i]=0;continue}
-        const m=alpha[i]/255,t=b[i*4+3]/255;
-        // 透明主体叠加时底图已被顶层衰减 (1-m*t)，避免羽化带重复混合。
-        const coverage=m*t<1?255*m*(1-t)/(1-m*t):0;
-        // 羽化带内未改变的半透明发丝也需先去掉原片中的同一层，防止叠深。
-        background[i]=a[4*i+3]&&t?Math.round(coverage):Math.min(background[i],Math.round(coverage));
-      }
-    }
+    if(blocked)for(let i=0;i<n;i++)if(blocked[i]&&revealed[i])blocked[i]=0;
+    // 背景补偿蒙版覆盖原主体（含阴影），不依赖修后是否仍遮挡，避免原片旧主体透出。
+    const background=coverMaskFromPixels(a,w,h,{extra:revealed,blocked});
     const warning=limited?'旧轮廓延伸至补偿边界，请检查发丝、配饰和背景衔接':
       extended>Math.max(inside,area*.05)?'连续变化延伸较远，请审查主体轮廓及投影':
       outside>Math.max((inside+extended)*.5,n*.01)?'已排除远处独立变化，请检查回贴范围':'';
@@ -639,12 +638,21 @@
     const compensation=diff.background?maskCanvas(diff.background,w,h):createCanvas(w,h);
     layers.push(layerFor(group,'background',background.src,compensation.toDataURL(),w,h,
       [{src:background.src,label:'完整补全背景',time}],background.info,background.prompt));
-    const src=edited.toDataURL(),versions=[
+    // 补全背景覆盖整个原主体及阴影，主体层需携带未改动的原主体像素和实际修改像素，
+    // 否则原主体被背景遮住后，语义范围外的未改动部分会透出补全背景。
+    const changeMask=maskCanvas(diff.alpha,w,h),mixed=createCanvas(w,h),mctx=mixed.getContext('2d');
+    mctx.drawImage(original,0,0);
+    mctx.globalCompositeOperation='destination-out';mctx.drawImage(changeMask,0,0);
+    const patched=createCanvas(w,h),pctx=patched.getContext('2d');
+    pctx.drawImage(edited,0,0);
+    pctx.globalCompositeOperation='destination-in';pctx.drawImage(changeMask,0,0);
+    mctx.globalCompositeOperation='lighter';mctx.drawImage(patched,0,0);
+    const src=mixed.toDataURL(),fullMask=maskCanvas(new Uint8ClampedArray(w*h).fill(255),w,h).toDataURL(),versions=[
       {src:original.toDataURL(),label:'修前完整主体',time,batchBase:true},
       {src:result.src,label:'AI 原始返回',time,auditOnly:true,generationPrompt:result.prompt,generationInfo:result.info},
       {src,label:'修后完整主体',time,generationPrompt:result.prompt,generationInfo:result.info}
     ];
-    const layer=layerFor(group,'subject',src,maskCanvas(diff.alpha,w,h).toDataURL(),w,h,versions,result.info,result.prompt);
+    const layer=layerFor(group,'subject',src,fullMask,w,h,versions,result.info,result.prompt);
     layer.splitBackgroundId=layers[0].id;
     layer.batchRegion.extendedPixels=diff.extended;
     layer.batchRegion.recoveredPixels=diff.recovered;
@@ -653,5 +661,5 @@
     return layers;
   }
 
-  globalThis.AIPhotoBatchSubject={overlap,shadow,shadowKeep,clean,lighting,transparent,validateSubject,retryAlphaOnce,groupEdits,colorEdits,promptFor,normalize,prepareSubject,groundShadow,compose,roundedMask,maskCanvas,difference};
+  globalThis.AIPhotoBatchSubject={overlap,shadow,shadowKeep,clean,lighting,transparent,validateSubject,retryAlphaOnce,groupEdits,colorEdits,promptFor,normalize,prepareSubject,groundShadow,compose,roundedMask,maskCanvas,coverMask,difference,coverFeather};
 }());

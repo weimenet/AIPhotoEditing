@@ -548,8 +548,12 @@
   }
   async function deliver(p,j,src,scene,base,bg,edited,analyze){
     const {layer:shadowLayer,report}=subject.groundShadow(scene,base,bg,edited,j.target.pose);
+    // 原图保留为底，补全背景只覆盖原主体及阴影；蒙版边缘向外羽化 10px 衔接原背景。
+    const backgroundMask=subject.maskCanvas(subject.coverMask(base,base.width,base.height),base.width,base.height);
+    const maskedBg=core.createCanvas(base.width,base.height),mbc=maskedBg.getContext('2d');
+    mbc.drawImage(bg,0,0);mbc.globalCompositeOperation='destination-in';mbc.drawImage(backgroundMask,0,0);
     const canvas=core.createCanvas(base.width,base.height),ctx=canvas.getContext('2d');
-    ctx.drawImage(bg,0,0);ctx.drawImage(shadowLayer,0,0);ctx.drawImage(edited,0,0);
+    ctx.drawImage(scene,0,0);ctx.drawImage(maskedBg,0,0);ctx.drawImage(shadowLayer,0,0);ctx.drawImage(edited,0,0);
     const warning=[report.warning,await inspect(p,j,src,canvas,analyze)].filter(Boolean).join(' · ');
     const {width:w,height:h}=base,{root,id:resultId,reviews}=await allocate(p,j);
     const layer=(name,canvas,asset,props)=>{
@@ -558,7 +562,7 @@
       Object.assign(l.versions[0],{generationInfo:asset.info,generationPrompt:asset.prompt,naturalWidth:w,naturalHeight:h});
       return l;
     };
-    const background=layer('背景',bg,j.assets.background,{isBackground:true});
+    const background=layer('背景',bg,j.assets.background,{isBackground:true,mask:backgroundMask.toDataURL('image/png')});
     const original=layer('原始人物及阴影',base,j.assets.foreground,{visible:false,splitBackgroundId:background.id});
     const shadow=layer('地面阴影',shadowLayer,{},{shadowReport:report});
     const result=layer('换装后人物',edited,j.edit,{splitBackgroundId:background.id});
@@ -568,9 +572,6 @@
       batchId:p.data.id,store:p.store?.name||storeName(p.workName,p.data.id),
       resultId,jobKey:j.key,jobName:j.name
     }};
-    const originalLayer=snapshot.project.layers.at(-1);
-    originalLayer.visible=false;
-    snapshot.undo.entries[0].before.layers=[{...originalLayer,visible:true}];
     const out=await root.getDirectoryHandle(resultId,{create:true});
     await writeProjectFolder(snapshot,p.store,{folder:out});
     const {blob,warnings}=await core.exportReview(canvas,src);

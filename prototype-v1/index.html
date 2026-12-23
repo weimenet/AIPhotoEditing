@@ -402,6 +402,8 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .stage.manual-split #maskOverlay { visibility: hidden !important; }
 .stage.manual-split { cursor: crosshair; }
 #maskOverlay { mix-blend-mode: normal; opacity: .42; }
+.brush-cursor { position: absolute; display: none; z-index: 28; border: 1.25px solid rgba(255,255,255,.95); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(0,0,0,.22); background: rgba(0,200,255,.06); transform: translate(-50%,-50%); pointer-events: none; }
+.brush-cursor > span { position: absolute; display: none; border: 1px dashed rgba(255,255,255,.92); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.28); pointer-events: none; }
 .mask-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; margin: 8px 0; }
 .mask-legend label, .mask-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .mask-legend label { cursor: pointer; }
@@ -757,6 +759,7 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
           <div id="boxLayer"></div>
           <div class="selection-rect" id="selectionRect"></div>
           <canvas class="mask-overlay" id="maskOverlay"></canvas>
+          <div class="brush-cursor" id="brushCursor" aria-hidden="true"><span></span></div>
           <div class="float-toolbar workbench-button-row" id="floatToolbar"></div>
         </div>
       </div>
@@ -794,7 +797,7 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
         </div>
       </div>
       <div class="layer-list" id="layerList"></div>
-      <div class="adjust-bar workbench-button-row"><button class="btn" data-adjust="adjust">调节</button><button class="btn" data-adjust="curves">曲线</button><button class="btn" data-adjust="filter">滤镜</button><button class="btn" data-adjust="local">局部</button></div>
+      <div class="adjust-bar workbench-button-row"><button class="btn" data-adjust="adjust">调节</button><button class="btn" data-adjust="curves">曲线</button><button class="btn" data-adjust="filter">滤镜</button></div>
     </section>
   </aside>
   <section class="batch-workspace" id="outfitWorkspace" aria-label="批量换装工作区"></section>
@@ -825,7 +828,7 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const uid=p=>p+'_'+Math.random().toString(36).slice(2,9);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const state={lastPointer:null,originalSrc:null,originalName:'',width:0,height:0,analyzed:false,analysisLayerId:null,exploded:false,view:'result',compareOriginal:false,elements:[],selectedElements:new Set(),layers:[],selectedLayers:new Set(),collapsedGroups:new Set(),history:[],zoom:null,panX:0,panY:0,mode:null,historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskTool:'paint',references:[]};
+const state={lastPointer:null,originalSrc:null,originalName:'',width:0,height:0,analyzed:false,analysisLayerId:null,exploded:false,view:'result',compareOriginal:false,elements:[],selectedElements:new Set(),layers:[],selectedLayers:new Set(),collapsedGroups:new Set(),history:[],zoom:null,panX:0,panY:0,mode:null,historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskBrushOpacity:1,maskBrushFeather:6,maskTool:'paint',references:[]};
 const DEFAULT_PRESET_GROUPS=[['一键美颜',['自然美颜','深度精修','磨皮嫩肤','瘦脸小 V 脸','明眸大眼','美白牙齿','祛痘祛斑','去黑眼圈']],['妆容',['清透裸妆','韩系水光妆','欧美浓妆','复古港风妆','优雅新娘妆']],['发型发色',['浪漫长卷发','利落短发','黑长直','亚麻金染发','蜜糖棕染发','樱花粉染发','雾霾蓝染发']],['表情神态',['自然微笑','开怀大笑','闭眼救星','深情看镜头','俏皮眨眼','高冷酷脸','温柔眼神','元气满满']],['光影布光',['伦卓朗布光','蝴蝶光','戏剧分割光','霓虹双色光','窗边自然光','烛光暖调','剪影逆光','水波光影','树影斑驳','月光冷调']],['镜头光影',['85mm 人像虚化','电影宽幕','移轴微缩','微距特写','超广角透视','长焦压缩','无人机航拍','手机夜景模式','黄金时刻逆光','徕卡经典色','大师街拍黑白','舞台演唱会光']],['修复增强',['画质增强','逆光修复','路人消除','AI 扩图']]];
 const PRESET_STORE_KEY='aiphoto_presets_v1';
 function buildDefaultPresetGroups(){const prompts=window.EditingTools?.presets||{};return DEFAULT_PRESET_GROUPS.map(([name,items],gi)=>({id:'group_'+gi,name,presets:items.map((item,pi)=>({id:'preset_'+gi+'_'+pi,name:item,prompt:prompts[item]||''}))}))}
@@ -1369,7 +1372,7 @@ async function drawLayerStack(){const stack=$('#layerStack');if(!stack)return;if
     if(state._stackRenderToken!==token)return;node.dataset.sig=sig;node.dataset.ready='1'
   }));
   if(state._stackRenderToken!==token)return;const nodes=visible.map(l=>imgs.get(l.id)).filter(Boolean);const cur=[...stack.querySelectorAll(':scope > .layer-visual')];if(cur.length!==nodes.length||cur.some((n,i)=>n!==nodes[i])){const frag=document.createDocumentFragment();nodes.forEach(n=>frag.appendChild(n));stack.appendChild(frag)}renderBoxes()}
-function isMaskAdjustment(a){return !!a&&a.type==='adjustment'&&(!!a.mask||a.adjustment==='local'||a.adjustment==='mask')}
+function isMaskAdjustment(a){return !!a&&a.type==='adjustment'&&(!!a.mask||a._maskCanvas instanceof HTMLCanvasElement||a.adjustment==='local'||a.adjustment==='mask')}
 function clipTargetFor(a,flat,resolve=false){
   if(!a||a.type!=='adjustment'||(!a.clip&&!resolve))return null;
   const idx=flat.indexOf(a);
@@ -1901,7 +1904,37 @@ function bindProps(l){$$('[data-prop]').forEach(inp=>inp.oninput=()=>{
   }
   l[p]=val;renderLayerStack();markDirty()
 })}
-const adjustmentPanelTabs=new WeakMap();
+function maskBrushSlider(id,label,value,key,min,max){
+  return `<div class="slider-row"><label for="${id}"><span>${label}</span><span>${value}</span></label><input id="${id}" type="range" min="${min}" max="${max}" value="${value}" data-mask-brush="${key}"></div>`
+}
+function maskBrushControls(){
+  const opacity=Math.round((state.maskBrushOpacity??1)*100),feather=Math.round(Number(state.maskBrushFeather??0));
+  return maskBrushSlider('maskBrushSize','笔刷大小 (px)',state.maskBrush,'size',4,500)+
+    maskBrushSlider('maskBrushOpacity','笔刷不透明度 (%)',opacity,'opacity',1,100)+
+    maskBrushSlider('maskBrushFeather','笔刷羽化 (px)',feather,'feather',0,50)
+}
+function adjustmentMaskSection(layer){
+  const editing=state.mode==='mask-paint'&&state.maskLayerId===layer.id;
+  const legacy=layer.adjustment==='local'||layer.adjustment==='mask';
+  const stored=!!(layer.mask||layer._maskCanvas instanceof HTMLCanvasElement);
+  const hasMask=stored||legacy;
+  return `<section class="image-property-section">
+    <div class="section-title"><span>图层蒙版</span><span class="small">${editing?'编辑中':stored?'已创建':legacy?'未创建':''}</span></div>
+    ${editing?`${maskLegend()}<div class="tool-row-buttons">
+      <button class="btn ${state.maskTool==='erase'?'selected':''}" id="eraseMask" aria-pressed="${state.maskTool==='erase'}">擦除</button>
+      <button class="btn ${state.maskTool==='paint'?'selected':''}" id="paintMask" aria-pressed="${state.maskTool==='paint'}">恢复</button>
+    </div>
+    ${maskBrushControls()}
+    <div class="tool-row-buttons">
+      <button class="btn" id="invertMask">反相</button>
+      <button class="btn" id="clearMask">清空</button>
+      <button class="btn" id="finishMask">完成编辑</button>
+    </div>`:`<div class="tool-row-buttons">
+      <button class="btn" id="editMask">${legacy?(stored?'编辑选区':'创建选区'):hasMask?'编辑蒙版':'添加蒙版'}</button>
+      ${stored?'<button class="btn" id="removeImageMask">移除蒙版</button>':''}
+    </div>`}
+  </section>`
+}
 function renderAdjustmentProps(l){
   const p=l.params||{},flat=flattenLayers(),target=clipTargetFor(l,flat,true);let body='';
   if(l.adjustment==='curves'){
@@ -1909,29 +1942,10 @@ function renderAdjustmentProps(l){
     body=`<div class="curve-box"><svg id="curveEditor" viewBox="0 0 240 120" width="100%" height="120" style="touch-action:none;cursor:crosshair"><path d="M12 12V108H228M12 60H228M120 12V108" fill="none" stroke="var(--border)" stroke-width="1"/><path d="M12 108L228 12" fill="none" stroke="var(--border)" stroke-dasharray="3 3"/><path id="curvePath" d="${path}" fill="none" stroke="var(--blue)" stroke-width="2"/>${coords.map((pt,i)=>`<circle data-curve-point="${i}" cx="${pt[0]}" cy="${pt[1]}" r="5" fill="var(--panel)" stroke="var(--blue)" stroke-width="2" style="cursor:grab"/>`).join('')}</svg></div>`;
   }else if(l.adjustment==='filter'){
     body='<div class="preset-grid">'+['原图','黑白','复古褐','冷冽','暖阳','日系清透','胶片褪色','暗调电影'].map((n,i)=>'<button class="preset-btn" data-filter="'+i+'">'+n+'</button>').join('')+'</div>';
-  }else if(l.adjustment==='local'||l.adjustment==='mask'){
-    const panel=l.adjustment==='local'?(adjustmentPanelTabs.get(l)||'adjust'):'mask';
-    const editing=state.mode==='mask-paint'&&state.maskLayerId===l.id;
-    const hasMask=!!(l.mask||l._maskCanvas);
-    if(l.adjustment==='local'){
-      body+='<div class="property-tabs"><button class="tab '+(panel==='adjust'?'selected':'')+'" data-property-tab="adjust">调整</button><button class="tab '+(panel==='mask'?'selected':'')+'" data-property-tab="mask">选区</button></div>'
-    }
-    if(panel==='adjust'){
-      body+=slider('亮度',p.brightness??100,'brightness',50,150)+slider('对比度',p.contrast??100,'contrast',50,150)+slider('饱和度',p.saturation??100,'saturation',0,200)+slider('色温',p.hue??0,'hue',-180,180)
-    }else{
-      body+='<div class="section-title"><span>蒙版选区</span><span class="small">'+(editing?'编辑中':hasMask?'已保存':'未创建')+'</span></div>';
-      body+=slider('蒙版不透明度',Math.round((p.maskOpacity??1)*100),'maskOpacity',0,100)+slider('羽化',p.feather??0,'feather',0,40);
-      if(editing){
-        body+=maskLegend();
-        body+='<div class="tool-row-buttons"><button class="btn '+(state.maskTool==='erase'?'':'selected')+'" id="paintMask" aria-pressed="'+(state.maskTool!=='erase')+'">添加选区</button><button class="btn '+(state.maskTool==='erase'?'selected':'')+'" id="eraseMask" aria-pressed="'+(state.maskTool==='erase')+'">橡皮擦</button></div>';
-        body+=slider('笔刷大小(px)',state.maskBrush,'maskBrush',4,300)+'<div class="tool-row-buttons"><button class="btn" id="clearMask">清空选区</button><button class="btn" id="invertMask">反选</button><button class="btn" id="finishMask">完成编辑</button></div>'
-      }else{
-        body+='<button class="btn" id="editMask">'+(hasMask?'编辑选区':'创建选区')+'</button>'
-      }
-    }
-  }else{
+  }else if(l.adjustment!=='mask'){
     body=slider('亮度',p.brightness??100,'brightness',50,150)+slider('对比度',p.contrast??100,'contrast',50,150)+slider('饱和度',p.saturation??100,'saturation',0,200)+slider('色温',p.hue??0,'hue',-180,180);
   }
+  body+=adjustmentMaskSection(l);
   const targetLabel=l.clip?(target?.type==='group'?'剪切到整组 · '+escapeHtml(target?.name||'下方组'):target?'剪切到图层 · '+escapeHtml(target.name):'剪切蒙版 · 下方暂无对象'):'影响下方全部图层';
   $('#properties').innerHTML=`<div class="panel-head"><span class="panel-title">属性</span><span class="panel-meta">调整图层</span></div><div class="layer-summary"><span class="layer-thumb" style="display:grid;place-items:center">∿</span><div><div>${escapeHtml(l.name)}</div><div class="small">${targetLabel}</div></div><button type="button" class="btn workbench-icon-button clip-toggle ${l.clip?'selected':''}" id="clipToggle" aria-label="剪切蒙版" aria-pressed="${l.clip}" title="${l.clip?'取消剪切蒙版':'建立剪切蒙版'}">${workbenchIcon('clip-mask-icon','<path d="M6.5 4.5v3A2.5 2.5 0 0 0 9 10h6.75m-2.5-2.5 2.5 2.5-2.5 2.5M5.5 15.5h13a1.5 1.5 0 0 1 1.5 1.5v1a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18v-1a1.5 1.5 0 0 1 1.5-1.5Z"/>')}</button></div>${body}`;
   const clipButton=$('#clipToggle');
@@ -1944,18 +1958,10 @@ function renderAdjustmentProps(l){
     addHistory('切换剪切蒙版');renderAll();
     if(hadFocus)$('#clipToggle')?.focus({preventScroll:true})
   };
-  $$('[data-adj-prop]').forEach(inp=>inp.oninput=()=>{const k=inp.dataset.adjProp,v=Number(inp.value);if(k==='maskBrush'){state.maskBrush=v;inp.previousElementSibling.querySelector('span').textContent=inp.value;return}l.params=l.params||{};l.params[k]=k==='maskOpacity'?v/100:v;inp.previousElementSibling.querySelector('span').textContent=inp.value;scheduleStackRender();markDirty()});
-  $$('[data-property-tab]').forEach(button=>button.onclick=()=>{
-    commitMask(l);
-    if(state.maskLayerId===l.id){state.mode=null;state.maskLayerId=null;renderMaskOverlay()}
-    adjustmentPanelTabs.set(l,button.dataset.propertyTab);renderProperties()
-  });
+  $$('[data-adj-prop]').forEach(inp=>inp.oninput=()=>{const k=inp.dataset.adjProp,v=Number(inp.value),valueEl=inp.previousElementSibling?.lastElementChild;l.params=l.params||{};l.params[k]=k==='maskOpacity'?v/100:v;if(valueEl)valueEl.textContent=inp.value;scheduleStackRender();markDirty()});
   $$('[data-filter]').forEach(b=>b.onclick=()=>applyFilterPreset(l,Number(b.dataset.filter)));
   if(l.adjustment==='curves')bindCurveEditor(l);
-  if(l.adjustment==='local'||l.adjustment==='mask'){
-    bindMaskTools(l);
-    if($('#clearMask'))$('#clearMask').onclick=()=>{clearLayerMask(l);addHistory('清空选区');renderAll()};
-  }
+  bindMaskTools(l);
 }
 function bindCurveEditor(l){const svg=$('#curveEditor');if(!svg)return;l.params=l.params||{};if(!l.params.curvePoints)l.params.curvePoints=[[0,0],[.25,.25],[.5,.5],[.75,.75],[1,1]];let active=null;const update=e=>{const r=svg.getBoundingClientRect();const x=clamp(((e.clientX-r.left)/r.width*240-12)/216,0,1);const y=clamp((108-(e.clientY-r.top)/r.height*120)/96,0,1);const i=active;const pts=l.params.curvePoints;pts[i][1]=y;if(i>0&&i<pts.length-1)pts[i][0]=clamp(x,pts[i-1][0]+.03,pts[i+1][0]-.03);const coords=pts.map(pt=>[12+pt[0]*216,108-pt[1]*96]);$('#curvePath').setAttribute('d',coords.map((pt,j)=>(j?'L':'M')+pt[0]+' '+pt[1]).join(' '));const circle=svg.querySelector(`[data-curve-point="${i}"]`);circle.setAttribute('cx',coords[i][0]);circle.setAttribute('cy',coords[i][1]);scheduleStackRender()};svg.addEventListener('pointerdown',e=>{const c=e.target.closest('[data-curve-point]');if(!c)return;active=Number(c.dataset.curvePoint);svg.setPointerCapture(e.pointerId);e.preventDefault()});svg.addEventListener('pointermove',e=>{if(active!==null)update(e)});svg.addEventListener('pointerup',()=>{if(active!==null){addHistory('调整曲线');markDirty()}active=null});svg.addEventListener('pointercancel',()=>{if(active!==null){addHistory('调整曲线');markDirty()}active=null})}
 function hasImageMask(layer){
@@ -1972,18 +1978,13 @@ function maskLegend(){
 function imageMaskSection(layer){
   const editing=state.mode==='mask-paint'&&state.maskLayerId===layer.id;
   const hasMask=hasImageMask(layer);
-  const feather=layer.maskFeather||0;
   return `<section class="image-property-section">
     <div class="section-title"><span>图层蒙版</span></div>
-    ${hasMask?`<div class="slider-row">
-      <label for="imageMaskFeather"><span>羽化 (px)</span><span>${feather}</span></label>
-      <input id="imageMaskFeather" type="range" min="0" max="40" value="${feather}">
-    </div>`:''}
     ${editing?`${maskLegend()}<div class="tool-row-buttons">
       <button class="btn ${state.maskTool==='erase'?'selected':''}" id="eraseMask" aria-pressed="${state.maskTool==='erase'}">擦除</button>
       <button class="btn ${state.maskTool==='paint'?'selected':''}" id="paintMask" aria-pressed="${state.maskTool==='paint'}">恢复</button>
     </div>
-    ${slider('笔刷大小 (px)',state.maskBrush,'maskBrush',4,300)}
+    ${maskBrushControls()}
     <div class="tool-row-buttons">
       <button class="btn" id="invertMask">反相</button>
       <button class="btn" id="finishMask">完成编辑</button>
@@ -1993,7 +1994,20 @@ function imageMaskSection(layer){
     </div>`}
   </section>`
 }
+function bindMaskBrushControls(){
+  $$('[data-mask-brush]').forEach(inp=>inp.oninput=()=>{
+    const k=inp.dataset.maskBrush,v=Number(inp.value);
+    if(!Number.isFinite(v))return;
+    if(k==='size')state.maskBrush=clamp(v,4,500);
+    else if(k==='opacity')state.maskBrushOpacity=clamp(v/100,0,1);
+    else state.maskBrushFeather=clamp(v,0,50);
+    const valueEl=inp.previousElementSibling?.lastElementChild;
+    if(valueEl)valueEl.textContent=inp.value;
+    updateBrushCursor();
+  })
+}
 function bindMaskTools(layer){
+  bindMaskBrushControls();
   if($('#showMaskTint'))$('#showMaskTint').onchange=e=>{
     showMaskTint=e.target.checked;renderMaskOverlay()
   };
@@ -2006,26 +2020,19 @@ function bindMaskTools(layer){
   if($('#finishMask'))$('#finishMask').onclick=()=>{
     commitMask(layer);state.mode=null;state.maskLayerId=null;renderAll()
   };
-  if(layer.type!=='image')return;
-  const brush=$('[data-adj-prop="maskBrush"]');
-  if(brush)brush.oninput=()=>{
-    state.maskBrush=Number(brush.value);
-    brush.previousElementSibling.lastElementChild.textContent=brush.value
+  if($('#clearMask'))$('#clearMask').onclick=()=>{
+    captureHistory();clearLayerMask(layer);addHistory('清空选区');renderAll()
   };
-  const feather=$('#imageMaskFeather');
-  if(feather){
-    feather.oninput=()=>{
-      captureHistory();
-      layer.maskFeather=Number(feather.value);
-      feather.previousElementSibling.lastElementChild.textContent=feather.value;
-      scheduleStackRender();markDirty()
-    };
-    feather.onchange=()=>addHistory('调整蒙版羽化')
-  }
   if($('#removeImageMask'))$('#removeImageMask').onclick=()=>{
-    captureHistory();delete layer.mask;delete layer.maskFeather;delete layer._maskCanvas;
-    layer._maskDirty=false;addHistory('移除图层蒙版');renderAll()
-  }
+    captureHistory();
+    if(maskStrokeSession?.layer===layer)cancelMaskStrokeSession();
+    if(layer.type==='image')delete layer.maskFeather;
+    delete layer.mask;delete layer._maskCanvas;
+    if(state.maskLayerId===layer.id){state.mode=null;state.maskLayerId=null}
+    layer._maskDirty=false;layer._maskVersion=(layer._maskVersion||0)+1;
+    addHistory('移除图层蒙版');renderAll()
+  };
+  if(layer.type!=='image')return;
 }
 async function ensureMaskCanvas(l){
   if(l._maskCanvas instanceof HTMLCanvasElement)return l._maskCanvas;
@@ -2045,26 +2052,34 @@ async function ensureMaskCanvas(l){
   return c
 }
 async function startMaskPaint(l){
+  if(maskStrokeSession&&maskStrokeSession.layer!==l)cancelMaskStrokeSession();
   if(!isLayerVisible(l)){toast('请先显示该图层');return}
   const imageLayer=l.type==='image';
+  const legacyAdjustment=l.type==='adjustment'&&(l.adjustment==='local'||l.adjustment==='mask');
+  const newAdjustmentMask=l.type==='adjustment'&&!legacyAdjustment&&!l.mask&&!(l._maskCanvas instanceof HTMLCanvasElement);
   const newMask=imageLayer&&!hasImageMask(l);
-  if(newMask)captureHistory();
+  if(newMask||newAdjustmentMask)captureHistory();
   try{
     if(imageLayer)await loadImage(l.src);
     if(!state.selectedLayers.has(l.id))return;
-    await ensureMaskCanvas(l)
+    if(newAdjustmentMask){
+      const cv=mk(state.width,state.height),c=cv.getContext('2d');
+      c.fillStyle='#fff';c.fillRect(0,0,cv.width,cv.height);
+      l._maskCanvas=cv
+    }else await ensureMaskCanvas(l)
   }catch(error){toast('无法读取图层蒙版');return}
   if(!state.selectedLayers.has(l.id)){
-    if(newMask&&!l.mask)delete l._maskCanvas;
+    if((newMask||newAdjustmentMask)&&!l.mask)delete l._maskCanvas;
     return
   }
   if(newMask&&!l.mask){
     l._maskDirty=true;commitMask(l);addHistory('添加图层蒙版')
+  }else if(newAdjustmentMask){
+    l.mask=l._maskCanvas.toDataURL();l._maskDirty=false;l._maskVersion=(l._maskVersion||0)+1;addHistory('添加图层蒙版')
   }
   if(imageLayer){state.historyPreview=null;state.historyPreviewLayerId=null}
-  else adjustmentPanelTabs.set(l,'mask');
   showMaskTint=true;
-  state.maskLayerId=l.id;state.maskTool=imageLayer?'erase':'paint';state.mode='mask-paint';state.view='result';state.compareOriginal=false;
+  state.maskLayerId=l.id;state.maskTool=imageLayer||!legacyAdjustment?'erase':'paint';state.mode='mask-paint';state.view='result';state.compareOriginal=false;
   renderAll()
 }
 function commitMask(l){
@@ -2072,20 +2087,168 @@ function commitMask(l){
     l.mask=l._maskCanvas.toDataURL();l._maskDirty=false
   }
 }
+let maskStrokeSession=null,maskOverlayFrame=0,maskPaintStackTimer=0,maskPaintLastStack=0;
+function hideBrushCursor(){const el=$('#brushCursor');if(el)el.style.display='none'}
+function updateBrushCursor(point=state.lastPointer){
+  const el=$('#brushCursor');if(!el)return;
+  if(state.mode!=='mask-paint'||state.compareOriginal||!point||!state.originalSrc){el.style.display='none';return}
+  const stage=$('#stage'),scale=stage.clientWidth/state.width;
+  if(stage.style.cursor!=='none')stage.style.cursor='none';
+  const size=Math.max(6,state.maskBrush*scale),feather=Math.min(Math.max(0,state.maskBrushFeather),state.maskBrush/2)*scale;
+  el.style.display='block';
+  el.style.left=(point.x*100)+'%';el.style.top=(point.y*100)+'%';
+  el.style.width=size+'px';el.style.height=size+'px';
+  const inner=el.firstElementChild;
+  if(inner){
+    const core=size-2*feather;
+    inner.style.display=state.maskBrushFeather>0&&core>1?'block':'none';
+    inner.style.inset=Math.min(feather,size/2-1)+'px'
+  }
+}
+function maskPaintGeometry(l){
+  const mask=l._maskCanvas;
+  if(l.type==='image'){
+    const image=_imgCache.get(l.src);
+    if(!image?.naturalWidth)return null;
+    const toMask=parentGroupMatrix(l).multiply(layerRasterTransform(l,image,state.width,state.height))
+      .scale(image.naturalWidth/mask.width,image.naturalHeight/mask.height).inverse();
+    const det=toMask.a*toMask.d-toMask.b*toMask.c;
+    if(!Number.isFinite(det)||Math.abs(det)<1e-9)return null;
+    return {toMask,scale:Math.sqrt(Math.abs(det))}
+  }
+  return {toMask:new DOMMatrix(),scale:mask.width/Math.max(1,state.width)}
+}
+function cancelMaskStrokeSession(){
+  const s=maskStrokeSession;if(!s)return;
+  if(s.flushRaf)cancelAnimationFrame(s.flushRaf);
+  maskStrokeSession=null
+}
+function startMaskStrokeSession(l){
+  const canvas=l._maskCanvas,geom=canvas?maskPaintGeometry(l):null;
+  if(!canvas||!geom)return null;
+  const base=mk(canvas.width,canvas.height);
+  base.getContext('2d').drawImage(canvas,0,0);
+  const radiusDoc=Math.max(1,state.maskBrush/2),featherDoc=clamp(Number(state.maskBrushFeather)||0,0,radiusDoc);
+  const radius=radiusDoc*geom.scale,feather=Math.min(featherDoc*geom.scale,radius);
+  maskStrokeSession={layer:l,canvas,base,shape:mk(canvas.width,canvas.height),toMask:geom.toMask,
+    radius,feather,shapeRadius:Math.max(.5,radius-feather*.4125),blur:feather>.05?feather*.25:0,
+    erase:state.maskTool==='erase',opacity:clamp(state.maskBrushOpacity??1,0,1),
+    prev:null,dirty:null,flushRaf:0};
+  return maskStrokeSession
+}
+function maskDirtyRect(session,ax,ay,bx,by){
+  const reach=session.radius+session.feather+2,W=session.canvas.width,H=session.canvas.height;
+  const x0=Math.max(0,Math.floor(Math.min(ax,bx)-reach)),y0=Math.max(0,Math.floor(Math.min(ay,by)-reach));
+  const x1=Math.min(W,Math.ceil(Math.max(ax,bx)+reach)),y1=Math.min(H,Math.ceil(Math.max(ay,by)+reach));
+  if(x1<=x0||y1<=y0)return null;
+  const current=session.dirty;
+  if(!current)return {x:x0,y:y0,w:x1-x0,h:y1-y0};
+  const nx=Math.min(current.x,x0),ny=Math.min(current.y,y0);
+  return {x:nx,y:ny,w:Math.max(current.x+current.w,x1)-nx,h:Math.max(current.y+current.h,y1)-ny}
+}
+function flushMaskStroke(){
+  const s=maskStrokeSession;if(!s)return;
+  if(s.flushRaf){cancelAnimationFrame(s.flushRaf);s.flushRaf=0}
+  const dirty=s.dirty;if(!dirty)return;
+  s.dirty=null;
+  const {canvas,base,shape}=s,W=canvas.width,H=canvas.height,ctx=canvas.getContext('2d');
+  ctx.save();
+  ctx.beginPath();ctx.rect(dirty.x,dirty.y,dirty.w,dirty.h);ctx.clip();
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.filter='none';
+  ctx.clearRect(dirty.x,dirty.y,dirty.w,dirty.h);
+  ctx.drawImage(base,dirty.x,dirty.y,dirty.w,dirty.h,dirty.x,dirty.y,dirty.w,dirty.h);
+  const pad=Math.ceil(s.blur*3)+2;
+  const sx=Math.max(0,dirty.x-pad),sy=Math.max(0,dirty.y-pad);
+  const ex=Math.min(W,dirty.x+dirty.w+pad),ey=Math.min(H,dirty.y+dirty.h+pad);
+  if(ex>sx&&ey>sy){
+    ctx.globalCompositeOperation=s.erase?'destination-out':'source-over';
+    ctx.globalAlpha=s.opacity;
+    if(s.blur>0){
+      const sw=ex-sx,sh=ey-sy,P=Math.ceil(s.blur*3)+2,temp=mk(sw+2*P,sh+2*P),t=temp.getContext('2d');
+      t.drawImage(shape,sx,sy,sw,sh,P,P,sw,sh);
+      // 笔刷接触画布边缘时把边缘像素向外延展再模糊，避免画布四边被羽化。
+      if(sx===0)t.drawImage(shape,0,sy,1,sh,0,P,P,sh);
+      if(ex===W)t.drawImage(shape,W-1,sy,1,sh,P+sw,P,P,sh);
+      if(sy===0)t.drawImage(shape,sx,0,sw,1,P,0,sw,P);
+      if(ey===H)t.drawImage(shape,sx,H-1,sw,1,P,P+sh,sw,P);
+      if(sx===0&&sy===0)t.drawImage(shape,0,0,1,1,0,0,P,P);
+      if(ex===W&&sy===0)t.drawImage(shape,W-1,0,1,1,P+sw,0,P,P);
+      if(sx===0&&ey===H)t.drawImage(shape,0,H-1,1,1,0,P+sh,P,P);
+      if(ex===W&&ey===H)t.drawImage(shape,W-1,H-1,1,1,P+sw,P+sh,P,P);
+      ctx.filter=`blur(${s.blur}px)`;
+      ctx.drawImage(temp,sx-P,sy-P);
+      ctx.filter='none'
+    }else ctx.drawImage(shape,sx,sy,ex-sx,ey-sy,sx,sy,ex-sx,ey-sy)
+  }
+  ctx.restore();
+  s.layer._maskDirty=true;
+  s.layer._maskVersion=(s.layer._maskVersion||0)+1;
+  scheduleMaskPaintPreview()
+}
+function scheduleMaskPaintPreview(){
+  if(maskOverlayFrame)return;
+  maskOverlayFrame=requestAnimationFrame(()=>{
+    maskOverlayFrame=0;
+    if(state.mode!=='mask-paint')return;
+    renderMaskOverlay();
+    const now=performance.now(),wait=Math.max(0,120-(now-maskPaintLastStack));
+    if(wait<=0){maskPaintLastStack=now;scheduleStackRender()}
+    else if(!maskPaintStackTimer){
+      maskPaintStackTimer=setTimeout(()=>{
+        maskPaintStackTimer=0;
+        if(state.mode==='mask-paint'){maskPaintLastStack=performance.now();scheduleStackRender()}
+      },wait)
+    }
+  })
+}
+function cancelMaskPaintPreview(){
+  if(maskOverlayFrame){cancelAnimationFrame(maskOverlayFrame);maskOverlayFrame=0}
+  if(maskPaintStackTimer){clearTimeout(maskPaintStackTimer);maskPaintStackTimer=0}
+}
 function finishMaskStroke(l){
   if(!l?._maskCanvas)return;
+  const active=maskStrokeSession&&maskStrokeSession.layer===l?maskStrokeSession:null;
+  if(active)flushMaskStroke();
+  const erase=active?active.erase:state.maskTool==='erase';
+  cancelMaskStrokeSession();
+  cancelMaskPaintPreview();
   commitMask(l);
-  markDirty();addHistory(state.maskTool==='erase'?'擦除选区':'添加选区');
+  markDirty();
+  if(_stackIdleTimer){clearTimeout(_stackIdleTimer);_stackIdleTimer=0}
+  _stackInteractive=false;
+  addHistory(erase?'擦除选区':'添加选区');
   renderMaskOverlay();renderLayerStack()
 }
-function clearLayerMask(l){l.mask=null;l._maskDirty=false;l._maskCanvas=state.mode==='mask-paint'&&state.maskLayerId===l.id?mk(state.width,state.height):null;l._maskVersion=(l._maskVersion||0)+1;renderMaskOverlay();renderLayerStack();markDirty()}
-async function invertLayerMask(l){const cv=await ensureMaskCanvas(l),ctx=cv.getContext('2d'),id=ctx.getImageData(0,0,cv.width,cv.height),d=id.data;for(let i=3;i<d.length;i+=4)d[i]=255-d[i];ctx.putImageData(id,0,0);l.mask=cv.toDataURL();l._maskDirty=false;l._maskVersion=(l._maskVersion||0)+1;renderMaskOverlay();renderLayerStack();markDirty()}
+function clearLayerMask(l){
+  if(maskStrokeSession?.layer===l)cancelMaskStrokeSession();
+  const active=state.mode==='mask-paint'&&state.maskLayerId===l.id;
+  if(active&&l.type==='adjustment'){
+    const cv=mk(state.width,state.height);
+    l._maskCanvas=cv;l.mask=cv.toDataURL()
+  }else{
+    l.mask=null;l._maskCanvas=active?mk(state.width,state.height):null
+  }
+  l._maskDirty=false;l._maskVersion=(l._maskVersion||0)+1;
+  renderMaskOverlay();renderLayerStack();markDirty()
+}
+async function invertLayerMask(l){
+  if(maskStrokeSession?.layer===l)cancelMaskStrokeSession();
+  const cv=await ensureMaskCanvas(l),ctx=cv.getContext('2d'),id=ctx.getImageData(0,0,cv.width,cv.height),d=id.data;
+  for(let i=3;i<d.length;i+=4)d[i]=255-d[i];
+  ctx.putImageData(id,0,0);l.mask=cv.toDataURL();l._maskDirty=false;l._maskVersion=(l._maskVersion||0)+1;
+  renderMaskOverlay();renderLayerStack();markDirty()
+}
 function renderMaskOverlay(){
   const cv=$('#maskOverlay');
   if(!cv)return;
+  const active=state.mode==='mask-paint';
+  if(!active){
+    hideBrushCursor();
+    const stage=$('#stage');if(stage&&stage.style.cursor==='none')stage.style.cursor=''
+  }
   const l=state.maskLayerId?flattenLayers().find(x=>x.id===state.maskLayerId):null;
   const image=l?.type==='image'?_imgCache.get(l.src):null;
-  if(!showMaskTint||state.mode!=='mask-paint'||!l?._maskCanvas||!isLayerVisible(l)||
+  if(!showMaskTint||!active||!l?._maskCanvas||!isLayerVisible(l)||
     (l.type==='image'&&!image?.naturalWidth)){cv.style.display='none';return}
   const {width,height}=stackPreviewSize();
   if(cv.width!==width||cv.height!==height){cv.width=width;cv.height=height}
@@ -2097,8 +2260,14 @@ function renderMaskOverlay(){
   }else{
     ctx.save();
     ctx.globalAlpha=l.params?.maskOpacity??1;
-    if(l.params?.feather)ctx.filter='blur('+(l.params.feather*width/state.width)+'px)';
-    ctx.drawImage(l._maskCanvas,0,0,width,height);
+    const feather=Number(l.params?.feather||0);
+    let source=l._maskCanvas;
+    if(feather>0){
+      const scaled=mk(width,height);
+      scaled.getContext('2d').drawImage(source,0,0,width,height);
+      source=blurCanvasEdge(scaled,feather*width/state.width)
+    }
+    ctx.drawImage(source,0,0,width,height);
     ctx.restore()
   }
   // 只给独立的预览画布着色，保留蒙版本身的透明度和羽化渐变。
@@ -2107,31 +2276,33 @@ function renderMaskOverlay(){
   ctx.restore();cv.style.display='block'
 }
 function maskStroke(l,fx,fy,tx,ty){
-  const rad=Math.max(1,state.maskBrush/2),erase=state.maskTool==='erase';
-  const stroke=ctx=>{
-    ctx.save();
-    if(l.type==='image'){
-      const image=_imgCache.get(l.src);
-      if(!image?.naturalWidth){ctx.restore();return}
-      const toMask=parentGroupMatrix(l).multiply(layerRasterTransform(l,image,state.width,state.height))
-        .scale(image.naturalWidth/l._maskCanvas.width,image.naturalHeight/l._maskCanvas.height).inverse();
-      if(!Number.isFinite(toMask.a)){ctx.restore();return}
-      ctx.setTransform(toMask)
-    }
-    ctx.globalCompositeOperation=erase?'destination-out':'source-over';
-    ctx.strokeStyle='#fff';ctx.fillStyle='#fff';ctx.lineWidth=rad*2;ctx.lineCap='round';ctx.lineJoin='round';
-    ctx.beginPath();
-    if(fx!=null){ctx.moveTo(fx,fy);ctx.lineTo(tx,ty);ctx.stroke()}
-    else{ctx.arc(tx,ty,rad,0,Math.PI*2);ctx.fill()}
-    ctx.restore()
-  };
-  stroke(l._maskCanvas.getContext('2d'));
-  l._maskDirty=true;markDirty();
-  l._maskVersion=(l._maskVersion||0)+1;
-  if(l.type==='image')scheduleStackRender();
-  else if(!maskOverlayFrame)maskOverlayFrame=requestAnimationFrame(()=>{maskOverlayFrame=0;renderMaskOverlay()})
+  if(!l?._maskCanvas)return;
+  let session=maskStrokeSession&&maskStrokeSession.layer===l?maskStrokeSession:null;
+  if(!session){
+    captureHistory();
+    cancelMaskStrokeSession();session=startMaskStrokeSession(l);if(!session)return
+  }
+  const cur=session.toMask.transformPoint(new DOMPoint(tx,ty));
+  let from=session.prev;
+  if(!from&&fx!=null&&fy!=null)from=session.toMask.transformPoint(new DOMPoint(fx,fy));
+  if(from&&Math.hypot(cur.x-from.x,cur.y-from.y)<.01)return;
+  const shape=session.shape.getContext('2d');
+  shape.save();
+  shape.globalCompositeOperation='source-over';shape.fillStyle='#fff';shape.strokeStyle='#fff';
+  shape.lineWidth=Math.max(1,session.shapeRadius*2);shape.lineCap='round';shape.lineJoin='round';
+  if(from){shape.beginPath();shape.moveTo(from.x,from.y);shape.lineTo(cur.x,cur.y);shape.stroke()}
+  else{shape.beginPath();shape.arc(cur.x,cur.y,Math.max(.5,session.shapeRadius),0,Math.PI*2);shape.fill()}
+  shape.restore();
+  const rect=maskDirtyRect(session,from?from.x:cur.x,from?from.y:cur.y,cur.x,cur.y);
+  if(rect)session.dirty=rect;
+  session.prev={x:cur.x,y:cur.y};
+  _stackInteractive=true;clearTimeout(_stackIdleTimer);
+  _stackIdleTimer=setTimeout(()=>{_stackInteractive=false;renderLayerStack()},150);
+  if(!session.flushRaf)session.flushRaf=requestAnimationFrame(()=>{
+    session.flushRaf=0;
+    if(maskStrokeSession===session)flushMaskStroke()
+  })
 }
-let maskOverlayFrame=0;
 function slider(label,value,key,min,max){return `<div class="slider-row"><label><span>${label}</span><span>${value}</span></label><input type="range" min="${min}" max="${max}" value="${value}" data-adj-prop="${key}"></div>`}
 function applyFilterPreset(l,i){const presets=[{}, {grayscale:true},{sepia:true,brightness:104,saturation:80},{hue:190,saturation:110},{hue:-18,saturation:115,brightness:105},{saturation:82,brightness:108,contrast:96},{sepia:true,contrast:88,brightness:106,saturation:75},{contrast:118,brightness:90,saturation:78,hue:15}];l.params={...l.params,...presets[i]};addHistory('应用滤镜');renderLayerStack();renderProperties();toast('滤镜已应用')}
 let historyUndo=[],historyCursor=0,pendingHistorySnapshot=null;
@@ -2658,7 +2829,7 @@ function updateElementHover(nx,ny){
   const hit=toolbarHover||state.compareOriginal||state.mode?null:workspaceHitAt(nx,ny);
   $$('[data-outline-element]').forEach(box=>box.style.display=state.selectedElements.has(box.dataset.outlineElement)||box.dataset.outlineElement===hit?.element?.id?'block':'none');
   $$('[data-outline-layer]').forEach(box=>box.style.display=state.selectedLayers.has(box.dataset.outlineLayer)||box.dataset.outlineLayer===hit?.layer?.id?'block':'none');
-  $('#stage').style.cursor=state.compareOriginal?'default':state.mode==='mask-paint'||state.mode==='manual-split'?'crosshair':hit?'move':'default'
+  $('#stage').style.cursor=state.compareOriginal?'default':state.mode==='mask-paint'?'none':state.mode==='manual-split'?'crosshair':hit?'move':'default'
 }
 function displayedLayerBounds(node,bounds,rect){
   if(!node.style.transform||node.style.transform==='none')return bounds;
@@ -3664,7 +3835,7 @@ function deleteLayerVersion(layer,index){
   }
   addHistory('删除图层历史版本');renderAll();toast('已删除历史版本')
 }
-function addAdjustment(type){if(!state.layers.length){toast('请先导入图片');return}const selected=flattenLayers().find(l=>state.selectedLayers.has(l.id));const target=selected?.type==='image'?selected:flattenLayers().find(l=>l.type==='image'&&isLayerVisible(l));const loc=target?findLayerLocation(target.id):null;const names={adjust:'调节',curves:'曲线',filter:'滤镜',local:'局部调整'};const base={brightness:100,contrast:100,saturation:100,hue:0},maskParams={maskOpacity:1,feather:0};const params=type==='curves'?{curvePoints:[[0,0],[.25,.25],[.5,.5],[.75,.75],[1,1]]}:type==='filter'?{}:type==='local'?{...base,...maskParams}:base;const l={id:uid('adj'),name:names[type]||'调节',type:'adjustment',adjustment:type,visible:true,opacity:1,clip:false,clipTarget:null,params};if(loc)loc.list.splice(loc.index,0,l);else state.layers.unshift(l);state.selectedLayers=new Set([l.id]);state.view='result';state.compareOriginal=false;addHistory('新建'+l.name+'图层');renderAll()}
+function addAdjustment(type){if(!state.layers.length){toast('请先导入图片');return}const names={adjust:'调节',curves:'曲线',filter:'滤镜'};if(!names[type])return;const selected=flattenLayers().find(l=>state.selectedLayers.has(l.id));const target=selected?.type==='image'?selected:flattenLayers().find(l=>l.type==='image'&&isLayerVisible(l));const loc=target?findLayerLocation(target.id):null;const base={brightness:100,contrast:100,saturation:100,hue:0,maskOpacity:1,feather:0};const params=type==='curves'?{curvePoints:[[0,0],[.25,.25],[.5,.5],[.75,.75],[1,1]],maskOpacity:1,feather:0}:type==='filter'?{maskOpacity:1,feather:0}:base;const l={id:uid('adj'),name:names[type],type:'adjustment',adjustment:type,visible:true,opacity:1,clip:false,clipTarget:null,params};if(loc)loc.list.splice(loc.index,0,l);else state.layers.unshift(l);state.selectedLayers=new Set([l.id]);state.view='result';state.compareOriginal=false;addHistory('新建'+l.name+'图层');renderAll()}
 function newBlankLayer(){const l={id:uid('layer'),name:'空白图层',type:'image',src:transparentDataUrl(),naturalWidth:state.width,naturalHeight:state.height,x:0,y:0,scale:1,scaleX:1,scaleY:1,rotation:0,flipX:false,flipY:false,opacity:1,visible:true,locked:false,versions:[]};state.layers.unshift(l);state.selectedLayers=new Set([l.id]);addHistory('新建空白图层');renderAll()}
 function transparentDataUrl(){const c=document.createElement('canvas');c.width=state.width||800;c.height=state.height||600;return c.toDataURL('image/png')}
 function commonLayerParent(locations){
@@ -3842,6 +4013,17 @@ function download(blob,name){if(window.AIPhotoDesktop?.saveBlob)return window.AI
 const maskPreviewCache=new WeakMap();
 const layerPreviewBuffers=new WeakMap();
 const hiddenMaskPixels=new WeakMap();
+// 边缘复制延展后模糊：蒙版覆盖到画布边缘时不会因外围透明而被羽化。
+function blurCanvasEdge(source,blur){
+  const w=source.width,h=source.height;
+  if(!(blur>0)||w<1||h<1)return source;
+  const pad=Math.ceil(blur*3)+2,temp=mk(w+2*pad,h+2*pad),t=temp.getContext('2d');
+  const cols=[[0,1,0,pad],[0,w,pad,w],[w-1,1,pad+w,pad]],rows=[[0,1,0,pad],[0,h,pad,h],[h-1,1,pad+h,pad]];
+  for(const [sx,sw,dx,dw] of cols)for(const [sy,sh,dy,dh] of rows)t.drawImage(source,sx,sy,sw,sh,dx,dy,dw,dh);
+  const out=mk(w,h),o=out.getContext('2d');
+  o.filter='blur('+blur+'px)';o.drawImage(temp,-pad,-pad);o.filter='none';
+  return out
+}
 async function maskCanvasFor(a,w,h){
   if(!a||(!a.mask&&!a._maskCanvas))return null;
   const feather=Number(a.params?.feather||0),ver=a._maskVersion||0;
@@ -3861,9 +4043,7 @@ async function maskCanvasFor(a,w,h){
   }
   if(feather<=0)return entry.scaled;
   if(entry.feather!==feather){
-    const ctx=entry.output.getContext('2d');ctx.clearRect(0,0,w,h);
-    ctx.filter='blur('+(feather*w/state.width)+'px)';
-    ctx.drawImage(entry.scaled,0,0);ctx.filter='none';entry.feather=feather
+    entry.output=blurCanvasEdge(entry.scaled,feather*w/state.width);entry.feather=feather
   }
   return entry.output
 }
@@ -3884,30 +4064,30 @@ function drawImageMask(layer,image,transform,canvas,base,project=state){
   const ctx=canvas.getContext('2d');
   const width=image.naturalWidth,height=image.naturalHeight;
   const feather=Number(layer.maskFeather)||0;
-  ctx.save();
-  ctx.scale(canvas.width/project.width,canvas.height/project.height);
-  ctx.transform(transform.a,transform.b,transform.c,transform.d,transform.e,transform.f);
-  if(feather<=0)ctx.drawImage(base,0,0,width,height);
-  else{
-    let cached=hiddenMaskPixels.get(layer);
-    if(cached?.base!==base){
-      cached={base,hidden:mk(base.width,base.height),version:-1};
-      hiddenMaskPixels.set(layer,cached)
-    }
-    if(cached.version!==layer._maskVersion){
-      const hx=cached.hidden.getContext('2d');
-      hx.globalCompositeOperation='source-over';
-      hx.fillRect(0,0,base.width,base.height);
-      hx.globalCompositeOperation='destination-out';
-      hx.drawImage(base,0,0);
-      cached.version=layer._maskVersion
-    }
-    // Blur the erased pixels so feathering does not fade untouched image edges.
-    ctx.fillRect(0,0,width,height);
-    ctx.globalCompositeOperation='destination-out';
-    ctx.filter='blur('+(feather*canvas.width/project.width)+'px)';
-    ctx.drawImage(cached.hidden,0,0,width,height)
+  if(feather<=0){
+    ctx.save();
+    ctx.scale(canvas.width/project.width,canvas.height/project.height);
+    ctx.transform(transform.a,transform.b,transform.c,transform.d,transform.e,transform.f);
+    ctx.drawImage(base,0,0,width,height);
+    ctx.restore();
+    return canvas
   }
+  // 在蒙版自身坐标里做边缘延展模糊，避免画布边缘和未擦除区域被一起羽化。
+  const scaleX=canvas.width/project.width,scaleY=canvas.height/project.height;
+  const renderScale=Math.sqrt(Math.abs((transform.a*transform.d-transform.b*transform.c)*scaleX*scaleY));
+  const blurMask=feather*scaleX/Math.max(1e-6,renderScale);
+  let cached=hiddenMaskPixels.get(layer);
+  if(cached?.base!==base||cached.blur!==blurMask){
+    cached={base,blur:blurMask,output:null,version:-1};
+    hiddenMaskPixels.set(layer,cached)
+  }
+  if(cached.version!==layer._maskVersion||!cached.output){
+    cached.output=blurCanvasEdge(base,blurMask);cached.version=layer._maskVersion
+  }
+  ctx.save();
+  ctx.scale(scaleX,scaleY);
+  ctx.transform(transform.a,transform.b,transform.c,transform.d,transform.e,transform.f);
+  ctx.drawImage(cached.output,0,0,width,height);
   ctx.restore();
   return canvas
 }
@@ -4535,7 +4715,7 @@ function applyProject(p,savedAt,metadata={},directory=null){
     batch:p.batch||null,
     projectFields:projectModel(p).projectFields,projectExtensions:p.extensions||{},
     selectedElements:new Set(),selectedLayers:new Set(p.selectedLayerIds||[]),collapsedGroups:new Set(p.collapsedGroups||[]),
-    historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskTool:'paint',mode:null,
+    historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskBrushOpacity:1,maskBrushFeather:6,maskTool:'paint',mode:null,
     compareOriginal:!!p.compareOriginal,dirty:false,revision:0
   });
   generationTasks=generationTasks.filter(task=>task.owner!=='edit');
@@ -4799,10 +4979,11 @@ function bindCanvas(){
     x:Math.min(start.sx,point.x),y:Math.min(start.sy,point.y),
     width:Math.abs(point.x-start.sx),height:Math.abs(point.y-start.sy)
   });
-  stage.addEventListener('pointerleave',()=>{if(!drag){state.lastPointer=null;updateElementHover(-1,-1)}});
+  stage.addEventListener('pointerleave',()=>{if(!drag){state.lastPointer=null;hideBrushCursor();updateElementHover(-1,-1)}});
   stage.addEventListener('pointermove',e=>{
     if(spacePan||!state.originalSrc||state.compareOriginal||e.target.closest('#floatToolbar'))return;
     const point=position(e);
+    if(state.mode==='mask-paint'){state.lastPointer=point;updateBrushCursor(point)}
     if(drag?.type==='mask'){
       const layer=flattenLayers().find(l=>l.id===drag.id);
       if(layer?._maskCanvas){const x=point.x*state.width,y=point.y*state.height;maskStroke(layer,drag.lx,drag.ly,x,y);drag.lx=x;drag.ly=y}
@@ -4841,6 +5022,7 @@ function bindCanvas(){
     if(state.mode==='mask-paint'){
       const layer=flattenLayers().find(l=>l.id===state.maskLayerId);
       if(!layer?._maskCanvas||!isLayerVisible(layer))return;
+      state.lastPointer=point;updateBrushCursor(point);
       const x=point.x*state.width,y=point.y*state.height;
       maskStroke(layer,null,null,x,y);drag={type:'mask',id:layer.id,lx:x,ly:y};stage.setPointerCapture(e.pointerId);return
     }
