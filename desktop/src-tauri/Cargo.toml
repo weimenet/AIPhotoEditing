@@ -1,6 +1,6 @@
 [package]
 name = "aiphoto-workbench"
-version = "0.3.1"
+version = "0.4.0"
 description = "AI 图层工作台 · 桌面版（Tauri 2）"
 authors = ["AIPhotoEditing"]
 edition = "2021"
