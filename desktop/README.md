@@ -197,7 +197,9 @@ sh scripts/build-macos.sh both
 - 浏览器授权失败时，向导或「设置 → GPT 接入方式」会显示授权错误，可从同一处重试。已授权但无法分析时，可在「运行环境」重新检测 Python 和 Codex，也可从分析时的提示下载缺失组件。
 - 安装时依赖下载失败：`<InstallDir>\install-report.json` 有每项结果；NSIS 会弹提示；首次启动向导里能看到缺失项、
   手动安装链接，并可用「重新下载缺失组件」重试（下载到 `app_data_dir()/runtime`，无需管理员权限）。
-- 网络需要代理时：可先设置 `HTTPS_PROXY` 环境变量再启动应用/安装器（Windows 安装脚本默认读它作为 `-ProxyUrl`）。
+- Windows 安装时会检查 Codex 代理并写入安装目录的 `install-report.json`。首次启动的「运行环境」会按当前用户重新检查。已安装的工作台可以用 `--setup` 重新进入向导。代理异常不会阻止安装或本地编辑。
+- 工作台每次启动 Codex 时传入代理，覆盖浏览器授权、模型列表和图片分析。HTTPS 请求按 `HTTPS_PROXY`、`ALL_PROXY`、`HTTP_PROXY`、已启用的 Windows 手动代理的顺序取值。不会改动个人 Codex 配置或系统环境变量。只开代理客户端而未启用系统代理时，请开启系统代理或配置环境变量。环境变量变更后需完全退出并重新启动工作台。
+- 在向导点击「重新检测」。HTTP 代理会尝试到 chatgpt.com:443 的 CONNECT，不发送登录凭据，不调用模型。其他支持的代理协议只测 TCP 端口。若提示端口不可达，检查代理软件与端口。若提示绕过，检查 NO_PROXY 例外。PAC 脚本无法直接转换为固定地址。隧道连通后仍需验证登录与具体模型请求。
 - **Windows 安装时出现 `NSIS Error: Error writing temporary file. Make sure your temp folder is valid.`**：
   这是 NSIS 自解压外壳写 `%TEMP%` 失败，不是依赖下载脚本的问题。最省事：改用同版本的 `…-portable.zip`（解压后运行 `aiphoto-workbench.exe`）或 `.msi`（Windows Installer）。
   要继续用 NSIS：在一个 cmd 窗口里先 `mkdir C:\Temp\aiphoto`，再 `set TEMP=C:\Temp\aiphoto` 和 `set TMP=%TEMP%`，然后从**同一个窗口**运行安装包；或者到「系统属性 → 环境变量」把用户变量 `TEMP` 与 `TMP` 都改成有效可写目录（如 `C:\Temp\aiphoto`）后重开窗口。另可检查：`%TEMP%` 是否存在并有写权限（`icacls "%TEMP%"`）、磁盘是否已满、Windows 安全中心「受控文件夹访问」/杀毒软件是否拦截、安装包是否在压缩包预览/网络盘里（先解压到本地）。

@@ -103,6 +103,7 @@ function main() {
   const installer = path.join(RESOURCES, 'installer');
   fs.mkdirSync(installer, { recursive: true });
   copyFile(path.join(DESKTOP, 'installer', 'windows', 'install-dependencies.ps1'), path.join(installer, 'install-dependencies.ps1'));
+  copyFile(path.join(DESKTOP, 'installer', 'windows', 'codex-proxy.ps1'), path.join(installer, 'codex-proxy.ps1'));
   fs.writeFileSync(path.join(installer, 'dependencies.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
   // 4) 生成 macOS 脚本（把清单里的版本 / URL / sha256 写进脚本模板）
