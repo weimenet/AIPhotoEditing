@@ -61,7 +61,32 @@
 
   // ───────────────────────── 运行环境 ─────────────────────────
 
+  function showCodexProxy(report) {
+    const el = $('#codexProxy');
+    el.hidden = !report;
+    if (!report) return;
+    const states = {
+      direct: '未检测到显式代理，Codex 将按本机网络路由连接。若需要代理，请开启系统代理后重新检测。',
+      pac: '检测到自动代理脚本。工作台无法直接将脚本传给 Codex，请配置 HTTPS_PROXY 或开启手动系统代理。',
+      unsupported: '系统代理没有可识别的 HTTP 或 HTTPS 入口，请检查代理设置。',
+      invalid: '代理地址无效，请检查协议、主机与端口。',
+      bypass: 'NO_PROXY 包含 OpenAI 或 ChatGPT 域名，部分请求可能绕过代理。请核对例外列表。',
+      unreachable: '无法连接代理端口。请启动代理软件并核对端口，然后重新检测。',
+      tcp: '端口可连接，尚未验证此协议的代理隧道。请在下一步验证登录。',
+      noResponse: '代理端口已连接，但没有收到隧道响应。请核对 HTTP 代理端口和网络。',
+      rejected: '代理未接受到 chatgpt.com 的 HTTPS 隧道，请检查代理协议与分流规则。',
+      auth: '代理需要身份验证。检测不会发送凭据，请在下一步验证登录。',
+      tunnel: '到 chatgpt.com 的代理隧道已建立。工作台启动 Codex 时会自动传入代理。登录和模型连接需另行验证。'
+    };
+    const source = {system:'Windows 系统代理',environment:'环境变量'}[report.source];
+    const label = ['Codex 网络', source, report.endpoint].filter(Boolean).join(' · ');
+    el.textContent = label + '。' + (states[report.status] || '未能检测代理，请检查本机网络后重新检测。') +
+      (report.source === 'environment' ? ' 环境变量优先于系统代理，修改后需重启工作台。' : '');
+    el.classList.toggle('error', !['direct', 'tunnel'].includes(report.status));
+  }
+
   async function refreshDeps() {
+    showCodexProxy(null);
     const list = $('#depList');
     try {
       deps = await invoke('native_check_dependencies');
@@ -81,6 +106,7 @@
   function renderDeps() {
     const list = $('#depList');
     if (!deps || !Array.isArray(deps.items)) { list.innerHTML = '<p class="muted">没有检测结果</p>'; return; }
+    showCodexProxy(deps.codexProxy);
     list.innerHTML = deps.items.map((item) => {
       const ok = !!item.ok;
       const cls = ok ? 'ok' : 'missing';
