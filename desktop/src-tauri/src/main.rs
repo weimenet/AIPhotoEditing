@@ -8,6 +8,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chatgpt;
+#[cfg(windows)]
+mod proxy;
 
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -525,8 +527,13 @@ fn check_dependencies(app: &AppHandle) -> Value {
             "manualHint": "请重新安装应用。"
         }
     ]);
+    #[cfg(windows)]
+    let codex_proxy = proxy::probe();
+    #[cfg(not(windows))]
+    let codex_proxy = Value::Null;
     json!({
         "platform": std::env::consts::OS,
+        "codexProxy": codex_proxy,
         "items": items,
         "pythonReady": python_ok,
         "codexDetected": codex_ok,

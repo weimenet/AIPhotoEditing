@@ -56,6 +56,8 @@ fn prepare_home(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn configure_process(command: &mut Command, codex_home: &Path) {
     command.env("CODEX_HOME", codex_home);
+    #[cfg(windows)]
+    super::proxy::configure(command);
     for name in [
         "CODEX_ACCESS_TOKEN",
         "CODEX_API_KEY",
