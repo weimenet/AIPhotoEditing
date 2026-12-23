@@ -78,6 +78,10 @@
       '目标部位以外不需要修改的画面、衣料纹理和图案保持原样。不要在成图上画标记，也不要把任何区域变为透明。'
     ].filter(Boolean).join('\n');
     const payload={model:config.imageModel||'nano-banana-3',image:[source,...references],prompt};
+    if(edit.step==='foreground'||edit.step==='edit'){
+      payload.background='transparent';
+      payload.output_format='png';
+    }
     return withGenerationTask(label,async task=>{
       const [result]=await generateImagesWithTask(config,payload,task,label,1,{onTask,resumeTaskId});
       return {...result,prompt}
@@ -437,31 +441,42 @@
         return;
       }
       const pendingEdit=job.remoteTasks?.[group.key+'-edit'];
-      const pair=pendingEdit?[]:await generationReferences();
+      if(!pendingEdit)await generationReferences();
       job.subjectAssets??=[];
-      let cache=job.subjectAssets.find(entry=>(entry.policy===2||pendingEdit)&&entry.subject===group.subject&&
+      let cache=job.subjectAssets.find(entry=>entry.policy===3&&entry.subject===group.subject&&
         ((!entry.box&&!group.box)||(group.box&&entry.box?.length===4&&entry.box.every((v,i)=>Math.abs(v-group.box[i])<=30))));
       if(!cache){
-        cache={policy:2,subject:group.subject,box:group.box};
+        cache={policy:3,subject:group.subject,box:group.box};
         job.subjectAssets.push(cache);
       }
       const labels={foreground:'分离主体及阴影',background:'补全背景',edit:'一次修改主体'};
-      async function request(step,source){
+      async function request(step,source,accept){
         const key=group.key+'-'+step,label=group.subject+' · '+labels[step];
-        job.activeRegion=label;notify();
-        const references=step==='edit'&&!pendingEdit?[background.src,...pair]:[];
-        const taskPrompt=job.remoteTasks?.[key]?.taskPrompt||subjects.promptFor(group,step,pair.length===2);
-        const edit={...group,key,label,step,taskPrompt};
-        try{
-          const result=await generate({edit,source,width:w,height:h,references},job.name+' · '+label,async taskId=>{
-            job.remoteTasks={...job.remoteTasks,[key]:{...taskId,taskPrompt}};await persist();
-          },job.remoteTasks?.[key],directory?.name||'');
-          result.prompt??=edit.taskPrompt;
-          return result;
-        }catch(error){
-          if(error.terminalGeneration)delete job.remoteTasks?.[key];
-          throw error;
-        }
+        const pending=job.remoteTasks?.[key];
+        return subjects.retryAlphaOnce(async retry=>{
+          const resume=retry?null:pending;
+          if(retry){
+            delete job.remoteTasks?.[key];
+            await persist();
+          }
+          job.activeRegion=label+(retry?'（透明通道无效，重新生成）':'');notify();
+          const pair=step==='edit'&&!resume?await generationReferences():[];
+          if(retry&&pause)return null;
+          const references=step==='edit'&&!resume?[background.src,...pair]:[];
+          const taskPrompt=resume?.taskPrompt?.includes(subjects.transparent)?resume.taskPrompt:
+            subjects.promptFor(group,step,pair.length===2);
+          const edit={...group,key,label,step,taskPrompt};
+          try{
+            const result=await generate({edit,source,width:w,height:h,references},job.name+' · '+label,async taskId=>{
+              job.remoteTasks={...job.remoteTasks,[key]:{...taskId,taskPrompt,alphaRetry:retry}};await persist();
+            },resume,directory?.name||'');
+            result.prompt??=edit.taskPrompt;
+            return accept(result);
+          }catch(error){
+            if(error.terminalGeneration||error.candidate)delete job.remoteTasks?.[key];
+            throw error;
+          }
+        },()=>!pause&&!pending?.alphaRetry);
       }
       let splitSource,background;
       async function split(step,foreground){
@@ -470,12 +485,12 @@
           try{
             const data=await loadAsset(directory,asset.path);
             const image=await core.loadImage(data);
-            if(step==='foreground')return {image};
+            if(step==='foreground'){subjects.validateSubject({image});return {image}}
             const canvas=core.createCanvas(w,h);
             canvas.getContext('2d').drawImage(image,0,0,w,h);
             return {...asset,src:data,canvas};
           }catch(error){
-            if(error.name!=='NotFoundError')throw error;
+            if(error.name!=='NotFoundError'&&!error.retryAlpha)throw error;
           }
         }
         if(!splitSource){
@@ -485,8 +500,11 @@
           splitSource=frame.toDataURL('image/jpeg',.96);
           frame.width=0;
         }
-        const result=await request(step,splitSource);
-        const canvas=subjects.normalize(result,step,group,image,w,h,foreground);
+        const accepted=await request(step,splitSource,result=>({
+          result,canvas:subjects.normalize(result,step,group,image,w,h,foreground)
+        }));
+        if(!accepted)return;
+        const {result,canvas}=accepted;
         const path='主体素材/'+crypto.randomUUID()+'.png';
         await putProjectFile(directory,path,await core.canvasBlob(canvas));
         cache[step]={path,info:result.info,prompt:result.prompt};
@@ -500,8 +518,9 @@
         const base=subjects.prepareSubject(foreground.image,canvas,w,h);
         background=await split('background',foreground.image);
         if(pause)return;
-        const result=await request('edit',base.toDataURL());
-        const layers=subjects.compose(group,base,background,result,w,h,canvas);
+        const layers=await request('edit',base.toDataURL(),result=>
+          subjects.compose(group,base,background,result,w,h,canvas));
+        if(!layers)return;
         record.layers.push(...layers);
         record.dirty=true;
         await saveCheckpoint(record);

@@ -321,9 +321,15 @@ async function exerciseOpaqueWhiteRegeneration(){
       },
       generate:async r=>{
         const step=r.edit.step;state.calls.push(step);
+        if(step!=='background'&&(!r.edit.taskPrompt.includes('真实 Alpha')||/洋红|#ff00ff/i.test(r.edit.taskPrompt)))
+          throw Error('透明要求不正确');
+        if(state.mode==='strict'&&step==='foreground'&&state.calls.length===1){
+          return imageOf(ctx=>{ctx.fillStyle='#ff00ff';ctx.fillRect(0,0,100,120);ctx.fillStyle='#a43';ctx.fillRect(20,10,60,85)});
+        }
         if(step==='foreground')return foreground();
         if(step==='background')return background();
         state.editCalls++;
+        if(state.mode==='strict'&&state.editCalls===1)return imageOf(()=>{});
         return state.mode==='alwaysWhite'||(state.mode==='retryOnce'&&state.editCalls===1)?white():edited();
       }
     });
@@ -341,7 +347,23 @@ async function exerciseOpaqueWhiteRegeneration(){
   await rejectQueue.run([rejectFixture],{only:rejectJob});
   const manual={extraEditCalls:rejectState.editCalls-before,status:rejectJob.status,error:rejectJob.error,
     edit:!!rejectJob.edit,candidate:!!rejectJob.candidate};
-  return {auto,rejected,manual,
+  const strictFixture=await fixture('真透明双步骤'),strictState={mode:'strict',editCalls:0,calls:[]},strictJob=strictFixture.data.jobs[0];
+  await controller(strictState).run([strictFixture],{only:strictJob});
+  const strict=strictState.calls.join()==='foreground,foreground,background,edit,edit'&&!!strictJob.result&&!strictJob.candidate;
+  const subject=AIPhotoBatchSubject;
+  const invalid=[await imageOf(ctx=>{ctx.fillStyle='#333';ctx.fillRect(0,0,100,120)}),
+    await imageOf(ctx=>{ctx.fillStyle='#333';ctx.fillRect(0,0,100,120);ctx.clearRect(0,0,1,1)})];
+  const cut=mk(100,120);cut.getContext('2d').drawImage((await foreground()).image,0,0);
+  const webp=cut.toDataURL('image/webp').replace('image/webp','image/png');
+  invalid.push({src:webp,image:await core.loadImage(webp)});
+  const blocked=invalid.every(result=>{
+    try{subject.normalize(result,'foreground',{},null,100,120);return false}
+    catch(error){return error.retryAlpha&&error.candidate===result}
+  });
+  const vivid=await imageOf(ctx=>{ctx.fillStyle='#ff00ff';ctx.fillRect(20,10,60,85);ctx.fillStyle='rgba(255,0,255,.5)';ctx.fillRect(19,10,1,85)});
+  const rgba=subject.normalize(vivid,'foreground',{},null,100,120).getContext('2d').getImageData(19,20,2,1).data;
+  const preserved=rgba[0]===255&&rgba[2]===255&&Math.abs(rgba[3]-128)<=1&&rgba[7]===255;
+  return {auto,rejected,manual,strict,blocked,preserved,
     ok:auto.editCalls===2&&auto.calls==='foreground,background,edit,edit'&&!auto.error&&['done','review'].includes(auto.status)&&auto.edit&&!auto.candidate&&
       rejected.editCalls===2&&rejected.status==='error'&&rejected.error.includes('纯白底')&&rejected.error.includes('重新生成')&&
       rejected.candidateStep==='edit'&&!rejected.edit&&manual.extraEditCalls===1&&!manual.error&&['done','review'].includes(manual.status)&&manual.edit&&!manual.candidate};
@@ -474,7 +496,7 @@ async function exerciseOutfit(){
   await queue.run([resumed]);
   results.block=j.status==='error'&&!!j.candidate&&!j.output&&/参考背景/.test(j.error);
   bad=false;await queue.run([resumed]);
-  results.order=commands&&shadowRule&&scopeRule&&steps.join()==='foreground,background,edit,edit'&&chunks.length===2;
+  results.order=commands&&shadowRule&&scopeRule&&steps.join()==='foreground,background,edit,edit,edit'&&chunks.length===2;
   if(j.status!=='review'||!j.resultId)throw Error('换装审查保存失败 '+JSON.stringify({error:j.error,project:resumed.error,steps,results}));
   const output=await (await resumed.store.getDirectoryHandle('工程')).getDirectoryHandle(j.resultId);
   const snap=await readProjectFolder(output),layers=snap.project.layers;
@@ -534,7 +556,7 @@ async function exerciseOutfit(){
   await queue.run([p]);
   results.stale=p.error?.includes('清单已变更');
   results.version=j.resultId==='试拍--v2'&&j.status==='review'&&!j.output&&
-    steps.join()==='foreground,background,edit,edit,foreground,background,edit';
+    steps.join()==='foreground,background,edit,edit,edit,foreground,background,edit';
   const [staleResumed]=await api.scan(one),sj=staleResumed.data.jobs[0];
   sj.status='pending';sj.assets.foreground.prompt='旧版拆分提示词';
   const beforeStale=steps.length;
@@ -794,7 +816,7 @@ async function exerciseBatchRetouch(exifBase64) {
   let located=0, learnAttachments=0, firstRegionalCalls=0, resumed=false, otherGenerated=0, fullImageSent=true;
   const analysisLog=[];
   const steps=[];
-  let orderedSamples=true,pairCount=0,importedOnly=false;
+  let orderedSamples=true,pairCount=0,importedOnly=false,splitAttempts=0,editAttempts=0;
   const expectedPair=[base,sample].map(canvas=>AIPhotoBatchEdit.preview(canvas,1536).toDataURL('image/jpeg',.92));
   const provider={
     analyze:async request=>{
@@ -844,7 +866,9 @@ async function exerciseBatchRetouch(exifBase64) {
       if(label.startsWith('样图三')&&step==='edit')otherGenerated++;
       const generated=mk(source.naturalWidth,source.naturalHeight);
       const ctx=generated.getContext('2d');ctx.drawImage(source,0,0);
-      if(step==='foreground'){
+      if(label.startsWith('无样张')&&((step==='foreground'&&++splitAttempts===1)||(step==='edit'&&++editAttempts===1))){
+        ctx.fillStyle='#ff00ff';ctx.fillRect(0,0,80,120);
+      }else if(step==='foreground'){
         ctx.clearRect(0,0,8,120);ctx.clearRect(74,0,6,120);
       }else if(step==='background'){
         ctx.fillStyle='#209944';ctx.fillRect(0,0,80,120);
@@ -963,6 +987,7 @@ async function exerciseBatchRetouch(exifBase64) {
   await controller.approve(skill);
   await controller.locateAll({id:imported.jobs[0].id,correction:'明确右边'});
   await controller.renderAllJobs();
+  results.strictAlpha=splitAttempts===2&&editAttempts===2;
   results.importedOnly=importedOnly&&imported.jobs[0].status==='done';
   controller=AIPhotoBatchWorkbench.createController(provider);
   batch=await controller.open(folder);
@@ -2311,6 +2336,8 @@ async function main() {
     check(aspect.ratios.join(',')==='3:4,3:4,4:3,'&&aspect.sent==='3:4'&&aspect.explicit==='4:3',
       'Grsai 生图按原图显式携带 3:4 等画幅参数，已有显式画幅不被覆盖',aspect);
     const whiteRetry=await cdp.evaluate('('+exerciseOpaqueWhiteRegeneration.toString()+')()');
+    check(whiteRetry.strict&&whiteRetry.blocked&&whiteRetry.preserved,
+      '拒绝洋红底、空图、近乎全不透明图和伪装成 PNG 的透明 WebP，两步分别限次重试，保留真实洋红衣料及半透明边缘',whiteRetry);
     check(whiteRetry.auto.editCalls===2&&whiteRetry.auto.calls==='foreground,background,edit,edit'&&!whiteRetry.auto.error&&whiteRetry.auto.edit&&!whiteRetry.auto.candidate,
       '纯白底不透明换装结果判为失败并自动重新生成一次，成功后采用新结果且清掉旧候选',whiteRetry);
     check(whiteRetry.rejected.editCalls===2&&whiteRetry.rejected.status==='error'&&whiteRetry.rejected.error.includes('纯白底')&&whiteRetry.rejected.candidateStep==='edit'&&!whiteRetry.rejected.edit,
@@ -2326,6 +2353,7 @@ async function main() {
     check(batch.merged&&batch.cached,'主体多点一次修改，露出区域使用补全背景，重修复用主体与背景',batch);
     check(batch.adaptive,'成片 JPG 回贴超出定位边界的新增主体和背景补偿');
     check(batch.references,'仅在新提交的主体修改中按序附上无标记修前、修后样张，续查不重传',{references:batch.references});
+    check(batch.strictAlpha,'批量修图分离和编辑均拒绝不透明底并分别重试一次');
     check(batch.importedOnly,'仅导入 Skill 时按规则执行，不带入上一批次的样张');
     check(batch.outside && batch.inside[0]>185 && batch.metadata && batch.files===2 && batch.reviewJpeg && batch.width===80 && batch.height===120,
       '生成阶段发送完整原图，回贴只保留语义包络内实际变化的像素，输出原图尺寸、原图 EXIF 与 JPG 成片', batch);

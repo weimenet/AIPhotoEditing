@@ -167,10 +167,10 @@
   const clean='从背景同时移除该组合及其直接投影和接触阴影，只补全露出的区域，保留独立前景遮挡物和无关环境阴影。';
   const lighting='图1是唯一编辑底图。图2是干净背景，仅参考其光源方向、接触面和环境明暗，使接触阴影和投影贴合环境，按新轮廓自然变化。不得复制图2任何背景、地面或纹理，禁止合成场景。保持交叉遮挡物的形状、位置、材质和遮挡顺序，禁止修改。只输出原画幅的透明 PNG，主体及其自然半透明阴影以外 Alpha 必须为0，不输出底色、棋盘格或拼图。';
 
+  const transparent='只交付带真实 Alpha 通道的透明 PNG。主体及其自然阴影以外的像素 Alpha 必须为 0。保留发丝、衣料边缘、接触阴影及投影的半透明层次。禁止使用任何底色、棋盘格或合成背景模拟透明。';
   function promptFor(group,step,hasSamplePair=false){
     const target=group.subject+(group.box?'，原图千分位范围[左,上,右,下]为'+JSON.stringify(group.box):'');
     const frame='保持图1整幅画布的尺寸、比例、位置、镜头和透视。不得裁切、居中、缩放整图或添加文字。';
-    const transparent='交付独立透明 PNG，保留真实半透明发丝、衣料边缘、接触阴影及投影。主体以外完全透明，禁止棋盘格或白底。若不支持透明通道，只能使用纯洋红 #FF00FF 底色，阴影保留自然浓度。';
     if(step==='background')return frame+'生成干净完整背景，目标「'+target+'」。'+overlap+clean+'不得残留目标或其轮廓。';
     if(step==='foreground')return frame+'完整抠出「'+target+'」。'+overlap+shadow+'逐像素保留可见形状纹理，不修图、不补画被其他物体挡住的部分。'+transparent;
     if(group.outfit)return [frame,'图1为完整主体「'+target+'」。',group.outfit,shadow,shadowKeep,lighting,transparent].join('\n');
@@ -191,7 +191,7 @@
       '只执行以下已确认规则，在同一张完整主体上一次完成。保留图1身份、表情、姿势、遮挡关系及未要求改变的纹理与光影。根据图1透视和可见范围调整，侧身不强求左右对称，抬臂不强行拉平肩线。已经达到目标的部位不重复加重，遮挡部分不补画。投影随轮廓自然变化。',
       '图1的千分位坐标（左上右下）仅用于定位，不是裁切边界。轮廓可自然越界，保持与相邻部位的衔接，投影随之调整。同一指令有多个范围时仅应用一次。',
       ...instructions.map((text,i)=>(i+1)+'. '+text),
-      '只输出图1修改后的一个完整透明主体，不输出对照图或拼图。'
+      '只输出图1修改后的一个完整透明主体，不输出对照图或拼图。',transparent
     ].join('\n');
   }
 
@@ -203,8 +203,18 @@
   function pixels(canvas){
     return canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
   }
-  // 纯白底不透明图不是可用透明主体：只识别并标记为可重新生成的结果，
-  // 不做白底色键，避免把白色衣料、高光或抗锯齿边缘一起吞掉。
+  function invalidAlpha(reason){
+    return Object.assign(new Error(reason+'，请重新生成带真实透明通道的 PNG'),{retryAlpha:true});
+  }
+  // 只重试透明校验失败。网络中断、配准失败等沿用原有处理。
+  async function retryAlphaOnce(run,canRetry=()=>true){
+    try{return await run(false)}
+    catch(error){
+      if(!error.retryAlpha||!canRetry())throw error;
+      return run(true);
+    }
+  }
+  // 白底仅用于给出更具体的错误原因，不依据颜色修改像素。
   function opaqueWhiteBackdrop(data,w,h){
     let edge=0,white=0;
     const check=(x,y)=>{
@@ -215,41 +225,30 @@
     for(let y=1;y<h-1;y++){check(0,y);check(w-1,y)}
     return edge>0&&white>=edge*.9;
   }
-  // 只对明确返回指定洋红底的结果去色键；无法可靠分离时留作候选。
   function validateAlpha(canvas,background){
-    const {width:w,height:h}=canvas,frame=pixels(canvas),d=frame.data;
-    let clear=0,solid=0,key=0,keyBorder=0;
-    for(let p=0;p<d.length;p+=4){
-      if(d[p+3]<16)clear++;
-      if(d[p+3]>224)solid++;
-      if(d[p]>242&&d[p+1]<12&&d[p+2]>242){
-        key++;
-        const i=p/4;
-        if(i<w||i>=w*(h-1)||i%w===0||i%w===w-1)keyBorder++;
-      }
+    const {width:w,height:h}=canvas,d=pixels(canvas).data;
+    let clear=0,solid=0;
+    for(let p=3;p<d.length;p+=4){
+      if(d[p]===0)clear++;
+      if(d[p]>224)solid++;
     }
     const n=w*h;
     if(background){
       if(solid<n*.985)throw new Error('补全背景存在透明空洞');
       return;
     }
-    if(!clear&&key>n*.03&&keyBorder>(w+h)*.5){
-      for(let p=0;p<d.length;p+=4){
-        const spill=Math.min(d[p],d[p+2])-d[p+1];
-        if(spill<28||Math.abs(d[p]-d[p+2])>28)continue;
-        const a=spill>235?0:255-spill;
-        d[p+3]=a;
-        if(!a){clear++;continue}
-        d[p]=Math.max(0,d[p]-spill)*255/a;
-        d[p+1]=d[p+1]*255/a;
-        d[p+2]=Math.max(0,d[p+2]-spill)*255/a;
-      }
-      canvas.getContext('2d').putImageData(frame,0,0);
-      solid=n-key;
-    }
-    if(!background&&!clear&&opaqueWhiteBackdrop(d,w,h))
-      throw Object.assign(new Error('模型返回纯白底不透明图，未获取可用的透明主体，请重新生成'),{retryWhiteBackdrop:true});
-    if(clear<Math.max(1,n*.001)||solid<Math.max(1,n*.001))throw new Error('未获取可用的透明主体，已保留候选，请检查后重试');
+    if(!clear&&opaqueWhiteBackdrop(d,w,h))throw invalidAlpha('模型返回纯白底不透明图');
+    if(clear<Math.max(1,n*.001))throw invalidAlpha('模型返回的主体缺少有效透明背景');
+    if(solid<Math.max(1,n*.001))throw invalidAlpha('透明图缺少有效主体');
+  }
+
+  // 在配准、补边和另存为 PNG 之前检查原始文件。接口有时把其他格式也标为 image/png。
+  function validateSubject({src,image}){
+    if(!/^data:[^,]*;base64,iVBORw0KGgo/.test(src||image.src))
+      throw invalidAlpha('模型返回的主体不是 PNG 文件');
+    const canvas=raster(image,image.naturalWidth,image.naturalHeight);
+    try{validateAlpha(canvas,false)}
+    finally{canvas.width=0}
   }
 
   // 对已分离主体内部取样。如果背景几乎逐点复制了旧主体，不能作为补偿底图。
@@ -280,7 +279,7 @@
       if(bg&&Math.abs(next[i]-bg[i])+Math.abs(next[i+1]-bg[i+1])+Math.abs(next[i+2]-bg[i+2])<20)same++;
     }
     if(clear>320&&(covered>clear*.94||same>Math.max(256,clear*.25)))
-      throw new Error('疑似合成了参考背景，已拦截，请检查候选并重试');
+      throw invalidAlpha('疑似合成了参考背景，已拦截');
   }
 
   // 模型偶尔不按原图画幅返回（例如 3:4 输入返回 2:3）。此时按画面内容重新配准：
@@ -330,6 +329,7 @@
   function normalize(result,step,group,reference,w,h,foreground){
     const image=result.image;
     try{
+      if(step!=='background')validateSubject(result);
       const mismatch=Math.abs(Math.log((image.naturalWidth/image.naturalHeight)/(w/h)));
       let aligned=null;
       if(mismatch>.08){
@@ -653,5 +653,5 @@
     return layers;
   }
 
-  globalThis.AIPhotoBatchSubject={overlap,shadow,shadowKeep,clean,lighting,groupEdits,colorEdits,promptFor,normalize,prepareSubject,groundShadow,compose,roundedMask,maskCanvas,difference};
+  globalThis.AIPhotoBatchSubject={overlap,shadow,shadowKeep,clean,lighting,transparent,validateSubject,retryAlphaOnce,groupEdits,colorEdits,promptFor,normalize,prepareSubject,groundShadow,compose,roundedMask,maskCanvas,difference};
 }());

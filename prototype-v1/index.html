@@ -3045,15 +3045,21 @@ async function generateImagesWithTask(config,payload,task,target,expectedCount=1
   }))
 }
 async function requestSplitLayer(src,element,elements,task,{
-  chosenIds,prompt,references=[],config=loadConfig(),width=state.width,height=state.height,manual=false
+  chosenIds,prompt,references=[],config=loadConfig(),width=state.width,height=state.height,manual=false,initialResult
 }={}){
   if(!config.imageUrl||!config.imageKey)throw new Error('未配置生图接口，请在 API 设置中配置 Banana 3 地址和 Key');
-  const result=await generateImageWithTask(config,{
-    model:config.imageModel||'nano-banana-3',
-    image:[src,...references],
-    prompt:prompt||buildLayerPrompt(element,elements,chosenIds),
-    background:'transparent'
-  },task,element.label||'当前图层');
+  const foreground=element.type!=='background';
+  const result=await AIPhotoBatchSubject.retryAlphaOnce(async retry=>{
+    // 多图拆分只重新请求不合格的单层，保留其余已通过的结果。
+    const output=(!retry&&initialResult)||await generateImageWithTask(config,{
+      model:config.imageModel||'nano-banana-3',
+      image:[src,...references],
+      prompt:[prompt||buildLayerPrompt(element,elements,chosenIds),foreground?AIPhotoBatchSubject.transparent:''].filter(Boolean).join('\n'),
+      ...(foreground?{background:'transparent',output_format:'png'}:{})
+    },task,element.label||'当前图层');
+    if(foreground)AIPhotoBatchSubject.validateSubject(output);
+    return output
+  });
   return makeSplitLayer(element,result,width,height,manual,src)
 }
 async function makeSplitLayer(element,{src,info,image},width,height,manual=false,referenceSrc=null){
@@ -3244,16 +3250,6 @@ async function makeRemainingLayer(source,targets){
   });
   return layer
 }
-async function validateSplitForeground(layer){
-  const image=await loadImage(layer.src),bounds=imageAlphaBounds(image);
-  if(!bounds)throw new Error('「'+layer.name+'」没有可用的图层内容');
-  if(bounds.width<1||bounds.height<1)return;
-  const canvas=mk(64,64),ctx=canvas.getContext('2d',{willReadFrequently:true});
-  ctx.drawImage(image,0,0,64,64);
-  const data=ctx.getImageData(0,0,64,64).data;
-  for(let offset=3;offset<data.length;offset+=4)if(data[offset]<250)return;
-  throw new Error('「'+layer.name+'」没有可用的透明背景')
-}
 async function requestSplitOutputs(source,targets,config,options,task,{
   multiple=false,originalPrompt='',context=targets,references=[],manualRegion=''
 }={}){
@@ -3277,7 +3273,10 @@ async function requestSplitOutputs(source,targets,config,options,task,{
     const results=await generateImagesWithTask(config,{
       model:config.imageModel||'nano-banana-3',image:[src],prompt
     },task,order.map(element=>element.label).join('、'),order.length);
-    layers=await Promise.all(order.map((element,index)=>makeSplitLayer(element,results[index],width,height,false,src)));
+    layers=await Promise.all(order.map((element,index)=>requestSplitLayer(src,element,context,task,{
+      config,width,height,references,initialResult:results[index],
+      prompt:element===background?backgroundPrompt:foregroundPrompt(element)
+    })));
     if(background)backgroundLayer=layers.shift();
     layers.reverse()
   }else{
@@ -3293,7 +3292,6 @@ async function requestSplitOutputs(source,targets,config,options,task,{
     }
   }
   for(const layer of layers){
-    await validateSplitForeground(layer);
     if(backgroundLayer)layer.splitBackgroundId=backgroundLayer.id;
   }
   if(options.remainder)layers.push(await makeRemainingLayer(source,layers));
@@ -3569,25 +3567,29 @@ async function requestRegenerate(layer,prompt,references,task){
       layers.find(item=>(layer.batchRole==='subject'&&item.batchRole==='background'&&item.batchRegion?.subject===layer.batchRegion?.subject)||
         (isBackgroundLayer(item)&&item.splitSourceLayerId===layer.splitSourceLayerId));
     let base,bg;
-    if(linked?.src&&linked!==layer&&!isBackgroundLayer(layer)&&!isSourceLayer(layer)&&layer.batchRole!=='background'){
+    const editable=!isBackgroundLayer(layer)&&!isSourceLayer(layer)&&layer.batchRole!=='background';
+    const subjectLayer=editable&&(layer.batchRole==='subject'||layer.elementId||layer.splitBackgroundId);
+    if(editable&&(linked?.src&&linked!==layer||subjectLayer)){
       base=await loadImage(layer.src);
       const sample=mk(128,128).getContext('2d');sample.drawImage(base,0,0,128,128);
       const pixels=sample.getImageData(0,0,128,128).data;
-      if(pixels.some((n,i)=>i%4===3&&n<16))bg=await loadImage(linked.src)
+      if(linked?.src&&linked!==layer&&pixels.some((n,i)=>i%4===3&&n<16))bg=await loadImage(linked.src)
     }
-    const result=await generateImageWithTask(config,{
-      model:config.imageModel||'nano-banana-3',
-      image:bg?[layer.src,linked.src,...references]:[layer.src,...references],
-      prompt:bg?[prompt,references.length?'用户附图从图3开始。':'',AIPhotoBatchSubject.lighting].join('\n'):
-        prompt||'Regenerate this layer, preserve transparency and style.',
-      background:'transparent'
-    },task,layer.name);
-    if(bg){
-      const normalized=AIPhotoBatchSubject.normalize(result,'edit',{},bg,base.naturalWidth,base.naturalHeight,base);
-      result.src=normalized.toDataURL();
-      result.image=await loadImage(result.src)
-    }
-    return result
+    return await AIPhotoBatchSubject.retryAlphaOnce(async()=>{
+      const result=await generateImageWithTask(config,{
+        model:config.imageModel||'nano-banana-3',
+        image:bg?[layer.src,linked.src,...references]:[layer.src,...references],
+        prompt:[prompt||'Regenerate this layer, preserve transparency and style.',bg&&references.length?'用户附图从图3开始。':'',
+          bg&&AIPhotoBatchSubject.lighting,(bg||subjectLayer)&&AIPhotoBatchSubject.transparent].filter(Boolean).join('\n'),
+        background:'transparent',...(bg||subjectLayer?{output_format:'png'}:{})
+      },task,layer.name);
+      if(bg||subjectLayer){
+        const normalized=AIPhotoBatchSubject.normalize(result,'edit',{},bg,base.naturalWidth,base.naturalHeight,base);
+        result.src=normalized.toDataURL();
+        result.image=await loadImage(result.src)
+      }
+      return result
+    })
   }catch(e){
     clearModelCache('image',config.imageUrl||'');
     localServiceRequest('/api/image-models',{url:config.imageUrl||'',reset:true}).catch(()=>{});

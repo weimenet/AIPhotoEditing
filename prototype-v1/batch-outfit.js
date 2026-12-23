@@ -684,18 +684,23 @@
       async function step(key,label){
         phase(label);
         const asset=key==='edit'?j.edit:j.assets[key];
-        if(asset&&promptFresh(key,asset.prompt,group.outfit)&&p.store&&await work.exists(()=>projectFileHandle(p.store,asset.path))){
-          const canvas=core.createCanvas(w,h);
-          canvas.getContext('2d').drawImage(await core.loadImage(await work.loadAsset(p.store,asset.path)),0,0);
-          return canvas;
+        if(asset&&promptFresh(key,asset.prompt,group.outfit)&&(key==='background'||asset.prompt.includes(subject.transparent))&&p.store&&await work.exists(()=>projectFileHandle(p.store,asset.path))){
+          const cached=await core.loadImage(await work.loadAsset(p.store,asset.path));
+          try{
+            if(key!=='background')subject.validateSubject({image:cached});
+            const canvas=core.createCanvas(w,h);
+            canvas.getContext('2d').drawImage(cached,0,0);
+            return canvas;
+          }catch(error){if(!error.retryAlpha)throw error}
         }
         const resume=j.remote?.step===key&&promptFresh(key,j.remote.taskPrompt,group.outfit)?j.remote:null;
         if(j.remote&&!resume)delete j.remote;
-        const taskPrompt=resume?.taskPrompt||subject.promptFor(group,key);
+        // 允许续查已提交的旧任务。重试始终使用当前提示，旧结果也必须通过原文件校验。
+        const taskPrompt=subject.promptFor(group,key);
         // 上次编辑结果已下载，只是当时回贴校验未通过。重试时先按当前规则重新回贴：
         // 画幅/配准修复后可直接复用这份候选，就不必再调用一次生图模型。
-        if(key==='edit'&&j.candidate?.path&&(!j.candidate.step||j.candidate.step==='edit')&&
-           j.assets.foreground&&j.assets.background&&promptFresh(key,j.candidate.prompt||taskPrompt,group.outfit)){
+        if(key==='edit'&&j.candidate?.path&&!j.candidate.invalidAlpha&&j.candidate.prompt?.includes(subject.transparent)&&(!j.candidate.step||j.candidate.step==='edit')&&
+           j.assets.foreground&&j.assets.background&&promptFresh(key,j.candidate.prompt,group.outfit)){
           try{
             const candidate=await core.loadImage(await work.loadAsset(p.store,j.candidate.path));
             const canvas=subject.normalize({image:candidate},'edit',group,bg,w,h,base);
@@ -707,19 +712,22 @@
         }
         let refs=null;
         const source=key==='edit'?base.toDataURL():scene.toDataURL('image/jpeg',.97);
-        // 纯白底不透明图判为失败，不抠白底；本次任务只自动重新生成一次，避免无限消耗额度。
-        // 重新生成仍失败时保留最新候选并报错，用户可再次点击重试。暂停后不再发起新请求。
-        let retriesLeft=1;
-        for(;;){
+        return subject.retryAlphaOnce(async retry=>{
+          if(retry){
+            j.status=label+'（透明通道无效，重新生成）';j.error='';update();
+            await persist(p);
+            if(paused)return;
+          }
           try{
-            const resuming=retriesLeft===1?resume:null;
+            const resuming=retry?null:resume;
             // 自动重试是新请求，即使之前续查任务没有附参考图，也要按完整编辑请求补齐。
             if(key==='edit'&&!resuming&&!refs){
               refs=[bg.toDataURL()];
               for(const r of p.data.refs)refs.push(await imageAt(p.a,r.name,2304));
             }
+            if(retry&&paused)return;
             const result=await generate({source,width:w,height:h,references:refs||[],edit:{...group,step:key,taskPrompt}},j.name+' · '+label,
-              async task=>{j.remote={...task,step:key,taskPrompt};await persist(p)},resuming,p.path);
+              async task=>{j.remote={...task,step:key,taskPrompt,alphaRetry:retry};await persist(p)},resuming,p.path);
             const canvas=subject.normalize(result,key,group,key==='edit'?bg:image,w,h,base);
             const record={path:assetsFolder+'/'+crypto.randomUUID()+'.png',info:result.info,prompt:taskPrompt};
             await putProjectFile(await ensureStore(p),record.path,await core.canvasBlob(canvas));
@@ -732,17 +740,11 @@
               const path=assetsFolder+'/'+crypto.randomUUID()+'.png';
               await putProjectFile(await ensureStore(p),path,await core.canvasBlob(error.candidate.image instanceof HTMLCanvasElement?error.candidate.image:
                 await candidateCanvas(error.candidate.src)));
-              j.candidate={path,step:key,prompt:error.candidate.prompt||taskPrompt,info:error.candidate.info||null};
-            }
-            if(error.retryWhiteBackdrop&&retriesLeft>0&&!paused){
-              retriesLeft--;
-              j.status=label+'（白底无效，重新生成）';j.error='';update();
-              await persist(p);
-              continue;
+              j.candidate={path,step:key,invalidAlpha:!!error.retryAlpha,prompt:error.candidate.prompt||taskPrompt,info:error.candidate.info||null};
             }
             throw error;
           }
-        }
+        },()=>!paused&&!resume?.alphaRetry);
       }
       const raw=await step('foreground','拆分主体和阴影');
       if(paused)return;
