@@ -4,7 +4,7 @@
 ;   - 精简版：脚本按 resources 里锁定的清单联网下载 Python、Codex CLI，并检查 WebView2；
 ;             任一项失败都会被记录并继续，向导首次启动时给出缺失组件与手动安装入口。
 !macro NSIS_HOOK_POSTINSTALL
-  DetailPrint "正在检查并联网安装可选组件 (Python / Codex CLI / WebView2) ..."
+  DetailPrint "正在检测 Codex 代理连接并安装可选组件 (Python / Codex CLI / WebView2) ..."
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\installer\install-dependencies.ps1" -InstallDir "$INSTDIR"'
   Pop $0
   Pop $R9

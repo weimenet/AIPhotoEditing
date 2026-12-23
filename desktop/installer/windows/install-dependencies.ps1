@@ -17,8 +17,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [switch]$SkipWebView2,
-    # Optional: pass a proxy URL when the network requires one (defaults to the HTTPS_PROXY env var).
-    [string]$ProxyUrl = $env:HTTPS_PROXY
+    # Optional installer-only override.
+    [string]$ProxyUrl
 )
 
 $ErrorActionPreference = 'Continue'
@@ -78,7 +78,7 @@ function Download-File([string]$url, [string]$dest) {
         Invoke-WebRequest @request | Out-Null
         return $true
     } catch {
-        Write-Log ('download failed: ' + $_.Exception.Message)
+        Write-Log ('download failed: ' + $_.Exception.GetType().Name)
         return $false
     }
 }
@@ -240,6 +240,19 @@ if ($null -eq $target) {
 if (!(Test-Path -LiteralPath $runtimeDir)) { New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null }
 
 $allOk = $true
+
+# Check the actual desktop route, independently of any download-only override.
+try {
+    . (Join-Path $scriptDir 'codex-proxy.ps1')
+    $route = Get-AIPhotoProxyConfig
+    $probe = Test-AIPhotoProxy $route
+    if (!$ProxyUrl -and $route.https -match '^https?://' -and !$route.bypass) { $ProxyUrl = $route.https }
+    $summary = ('{0} {1} {2}' -f $probe.source,$probe.status,$probe.endpoint).Trim()
+    Write-Log ('Codex proxy: ' + $summary)
+    Add-Report 'codexProxy' ($probe.status -in @('direct','tunnel')) $summary ''
+} catch {
+    Add-Report 'codexProxy' $false 'check unavailable' ''
+}
 
 $pythonOk = Install-Python
 if ($pythonOk) { Add-Report 'python' $true ('Python ' + $target.python.version) 'https://www.python.org/downloads/' }
