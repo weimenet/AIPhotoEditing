@@ -39,7 +39,8 @@ html, body { font-size: 15px; }
 * { scrollbar-width: thin; scrollbar-color: #b9bec7 transparent; }
 .app {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) 375px;
+  --workspace-columns: 210px minmax(0, 1fr) 375px;
+  grid-template-columns: var(--workspace-columns);
   grid-template-rows: 50px 47.5px minmax(0, 1fr);
   grid-template-areas: "header header header" "options options options" "tools canvas panels";
   height: 100dvh;
@@ -157,11 +158,13 @@ html, body { font-size: 15px; }
 .generation-status { min-height: 40px; font-weight: 600; }
 .generation-status[data-status="running"] { color: #694700; background: #fff0b8; border-color: #d9b558; }
 .generation-status[data-status="failed"] { color: #922635; background: #fce5e8; border-color: #dc9ca6; }
+.generation-status[data-status="unconfirmed"] { color: #2455a5; background: var(--blue-soft); border-color: #9fb8e5; }
 .generation-status[data-status="succeeded"] { color: #1d6038; background: #e1f4e8; border-color: #9ac7ac; }
 .generation-task + .generation-task { border-top: 1.25px solid var(--border); margin-top: 15px; padding-top: 15px; }
 .generation-task .section-title { margin-top: 0; gap: 15px; }
 .generation-task p { margin: 7.5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .generation-task-error { color: #922635; }
+.generation-task-pending { color: #2455a5; }
 .generation-request { margin-top: 12.5px; }
 .generation-request pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7.5px 0; padding: 10px; background: var(--panel-2); font: inherit; }
 .generation-references { display: flex; flex-wrap: wrap; gap: 7.5px; }
@@ -338,13 +341,13 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .tool-field input[type=number], .tool-field input[type=color], .tool-field select, .tool-input { border-radius: 3.75px; background: #fafbfc; }
 .toast { border-radius: 5px; }
 @media (max-width: 1375px) {
-  .app { grid-template-columns: 180px minmax(0, 1fr) 345px; }
+  .app { --workspace-columns: 180px minmax(0, 1fr) 345px; }
   .workbench-header { gap: 17.5px; }
   .properties { height: 44%; }
   .save-status { max-width: 150px; }
 }
 @media (max-width: 1075px) {
-  .app { grid-template-columns: 157.5px minmax(0, 1fr) 322.5px; }
+  .app { --workspace-columns: 157.5px minmax(0, 1fr) 322.5px; }
   .sidebar { display: flex; width: auto; }
   .right { position: static; width: auto; box-shadow: none; }
   .workbench-header { gap: 10px; padding: 0 10px; }
@@ -495,17 +498,30 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .workbench-options { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 15px; }
 .workbench-options .document-name { justify-self: center; text-align: center; max-width: 100%; }
 .workbench-options .workspace-actions { justify-self: end; justify-content: flex-end; }
-.app[data-workspace="batch"] {
+.app:is([data-workspace="batch"],[data-workspace="outfit"]) {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 50px minmax(0, 1fr);
   grid-template-areas: "header" "batch";
 }
-.app[data-workspace="batch"] > :is(.workbench-options, .sidebar, .main, .right) { display: none; }
+.app:is([data-workspace="batch"],[data-workspace="outfit"]) > :is(.workbench-options, .sidebar, .main, .right) { display: none; }
 .batch-workspace { grid-area: batch; display: none; min-width: 0; min-height: 0; }
-.app[data-workspace="batch"] > .batch-workspace { display: block; }
+.app[data-workspace="batch"] > #batchWorkspace, .app[data-workspace="outfit"] > #outfitWorkspace { display: block; }
+.app[data-workspace="outfit"] #outfitBtn, .app[data-workspace="batch"] #batchRetouchBtn, .app[data-workspace="edit"] #editWorkspaceBtn { color:var(--blue); background:var(--blue-soft); border-color:var(--blue); }
+#outfitWorkspace .batch-field { gap:4px; }
+#outfitWorkspace input, #outfitWorkspace textarea { width:100%; min-width:0; }
+#outfitWorkspace .batch-thumb { flex:none; }
+#outfitWorkspace .batch-thumb img { object-fit:contain; }
+#outfitWorkspace .batch-thumb-name { text-overflow:ellipsis; }
+#outfitWorkspace .batch-thumb-status { max-width:100%; overflow:hidden; }
+#outfitWorkspace .outfit-refs { display:grid; grid-template-columns:54px minmax(0,1fr); gap:7px; align-items:center; }
+#outfitWorkspace .outfit-refs button { padding:2px; }
+#outfitWorkspace .outfit-refs img { height:58px; width:100%; }
+#outfitWorkspace .batch-stage h3 { margin:0; font-size:13px; }
+#outfitWorkspace .batch-drop { width:100%; }
+#outfitWorkspace .batch-drop.drag-over { outline:2px solid var(--blue); }
 
 /* ── 批量修图工作区：左 待修区 / 中 样图对比 / 右 任务区 ────────────── */
-.batch-shell { display: grid; grid-template-columns: clamp(190px, 16%, 240px) minmax(0, 1fr) clamp(330px, 26%, 390px); height: 100%; min-height: 0; background: var(--bg); }
+.batch-shell { display: grid; grid-template-columns:var(--workspace-columns); grid-template-rows:47.5px minmax(0,1fr); height: 100%; min-height: 0; background: var(--bg); }
 .batch-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
 .batch-pending { border-right: 1.25px solid var(--border); }
 .batch-pending > .side-footer { flex: none; }
@@ -532,12 +548,12 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 .batch-thumb[data-status="done"] .batch-thumb-status { background: #e1f4e8; color: #1d6038; }
 .batch-thumb[data-status="locating"] .batch-thumb-status, .batch-thumb[data-status="working"] .batch-thumb-status { background: #fff0b8; color: #694700; }
 .batch-thumb[data-status="uncertain"] .batch-thumb-status, .batch-thumb[data-status="error"] .batch-thumb-status { background: #fdecd8; color: #9a4a0b; }
+ .batch-thumb[data-status="unconfirmed"] .batch-thumb-status { background: #e8efff; color: #2857a4; }
 .batch-thumb-remove { flex: none; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; }
 .batch-thumb-remove:hover { background: var(--active); color: #b03030; }
 .batch-pending-empty { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; text-align: center; }
 .batch-compare { background: #dfe1e4; }
 .batch-pane-status { flex: none; }
-.batch-pane-status #batchLinkBtn { flex: none; margin-left: auto; }
 .batch-compare-panes { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25px; background: var(--border); }
 .batch-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #dfe1e4; }
 .batch-pane-head { display: flex; align-items: center; gap: 8px; min-height: 47.5px; flex: none; padding: 6px 12px; background: #eceef1; border-bottom: 1.25px solid var(--border); font-size: 12.5px; }
@@ -545,10 +561,8 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 .batch-pane-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .batch-pane-change { flex: none; height: var(--workbench-button-height); min-height: var(--workbench-button-height); padding: 0 10px; font-size: 12.5px; }
 .batch-pane-change[hidden] { display: none; }
-.batch-pane-head:has(#batchStackBtn:not([hidden])) { flex-wrap: wrap; }
-#batchStackBtn { color: #2455a5; background: var(--blue-soft); white-space: nowrap; }
-#batchStackBtn:hover { border-color: var(--blue); }
-#batchSampleStack .batch-pane-img { object-fit: contain; }
+.batch-pane-head [data-stack="open"] { color:#2455a5; background:var(--blue-soft); white-space:nowrap; }
+.batch-pane-head [data-stack="open"]:hover { border-color:var(--blue); }
 .batch-pane-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #dfe1e4; cursor: grab; touch-action: none; user-select: none; }
 .batch-pane-view.dragging { cursor: grabbing; }
 .batch-pane-view.drag-over { outline: 2px dashed var(--blue); outline-offset: -4px; }
@@ -561,9 +575,8 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 .batch-pane-view.is-locked { cursor: default; }
 .batch-pane-view.is-locked .batch-pane-empty { cursor: default; }
 .batch-preview { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: #dfe1e4; }
-.batch-preview[hidden], .batch-preview [hidden], .batch-pending [data-review][hidden] { display: none; }
-.batch-pending [data-review] { padding: 4px 7px; font-size: 12.5px; flex: none; }
-.batch-preview .batch-pane-head { flex-wrap: wrap; }
+.batch-preview[hidden], .batch-preview [hidden], .batch-shell .workbench-options [hidden] { display: none; }
+.pair-stack .batch-pane-head { flex-wrap: wrap; }
 .batch-preview .batch-pane-head .btn { padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
 .batch-preview .canvas-compare, .batch-review-nav { display: flex; align-items: center; gap: 6px; }
 .batch-preview .compare-icon { width: 17px; height: 17px; }
@@ -597,26 +610,73 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 #batchReviewVersion, #batchSkillHistory { max-width: 100%; min-width: 0; padding: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; }
 #batchPreview .batch-pane-status { flex-wrap: wrap; gap: 4px; }
 .batch-comment { margin: 0; }
-@media (max-width: 1375px) {
-  .batch-shell { grid-template-columns: clamp(180px, 15%, 220px) minmax(0, 1fr) clamp(310px, 25%, 350px); }
+/* 批量工作区沿用单图的通栏、侧栏标题与状态栏尺寸，样式限定在批量面板内。 */
+.batch-shell { --workspace-foot:37.5px; --workspace-gap:6px; }
+.batch-shell > .workbench-options { grid-area:auto / 1 / auto / -1; }
+.batch-col-head,.batch-pane-head { min-height:41.25px; padding-block:3px; }
+.batch-shell .side-footer { flex-shrink:0; }
+.workspace-task-actions { flex-shrink:0; border-top:1.25px solid var(--border); }
+.workspace-task-actions { display:flex; gap:var(--workspace-gap); align-items:center; flex-wrap:wrap; margin-inline:10px; padding:8.75px 0 10px; }
+.workspace-task-actions .btn { font-size:12.5px; padding:5px 8px; min-height:var(--workbench-button-height); }
+.workspace-task-actions:empty { display:none; }
+.batch-thumb[data-project]::before { content:'›'; font-size:16px; line-height:1; width:10px; text-align:center; }
+.batch-thumb[data-project][aria-expanded=true]::before { transform:rotate(90deg); }
+#outfitWorkspace [data-job] { margin-left:12px; width:calc(100% - 12px); }
+#outfitWorkspace .batch-stage h3 { display:flex; align-items:center; gap:7px; }
+#batchReviewVersion { flex:0 1 auto; min-width:75px; }
+.batch-compare { position:relative; container-type:inline-size; }
+.batch-compare > .canvas-generation-status { top:auto; bottom:calc(var(--workspace-foot) + 12px); }
+.batch-compare-panes { grid-template-rows:minmax(0,1fr); }
+.batch-compare [hidden] { display:none!important; }
+.batch-pane-head { padding-inline:10px; }
+.batch-pane-view.is-locked .batch-pane-empty { background:transparent; border:0; overflow-wrap:anywhere; }
+.batch-preview .batch-pane-img { object-fit:contain; }
+.batch-pane-status [data-link] { flex:none; margin-left:auto; }
+#reviewSplit { flex:1; display:flex; min-height:0; }
+#batchPreview > .batch-pane-head { flex-wrap:wrap; }
+.batch-pane-status .zoom-group { align-items:center; }
+.batch-task-body { grid-template-columns:minmax(0,1fr); }
+.batch-stage { min-width:0; overflow-wrap:anywhere; }
+.batch-stage > .tool-row-buttons:empty { display:none; }
+@container (max-width:610px) {
+  .batch-pane-head { padding-inline:5px; gap:4px; }
+  .batch-pane-head .btn { padding-inline:5px; font-size:12px; }
+  .batch-pane-status { gap:2px; padding-inline:4px; }
+  .batch-pane-status .zoom-group { gap:1px; }
+  .batch-pane-status .btn { padding-inline:4px; min-width:22px; }
+  .batch-pane-status .zoom { min-width:38px; }
+  .batch-pane-status .divider { margin-inline:1px; }
+  .batch-pane .batch-pane-name { display:none; }
+  .batch-pane .batch-pane-title { margin-right:auto; }
 }
-@media (max-width: 1075px) {
-  .batch-shell { grid-template-columns: 170px minmax(0, 1fr) 310px; }
-  .batch-pane-status .btn:not(.icon) { padding: 2.5px 5px; }
-  .batch-pane-status .zoom { min-width: 40px; }
-  .workbench-options { gap: 10px; }
+@container (max-width:470px) {
+  .batch-pane-status .zoom-group { flex-wrap:wrap; justify-content:center; }
+  .batch-pane .batch-pane-head { flex-wrap:wrap; }
+  .batch-pane-status .btn { min-width:19px; padding-inline:2px; }
+  .batch-pane-status .divider { display:none; }
 }
-@media (max-width: 825px) {
-  .app[data-workspace="batch"] { grid-template-rows: 50px auto; }
-  .batch-shell { display: flex; flex-direction: column; height: auto; }
-  .batch-pending { border-right: 0; border-bottom: 1.25px solid var(--border); }
-  .batch-pending-body { max-height: 260px; }
-  .batch-thumbs { flex-direction: row; flex-wrap: wrap; }
-  .batch-thumb { width: 200px; }
-  .batch-compare-panes { min-height: 360px; }
-  .batch-tasks { border-left: 0; border-top: 1.25px solid var(--border); }
-  .workbench-options { display: flex; flex-wrap: wrap; gap: 6px 10px; }
-  .workbench-options .document-name { order: -1; flex: 1 1 100%; justify-self: start; text-align: left; }
+@media (max-width:825px) {
+  .app:is([data-workspace="batch"],[data-workspace="outfit"]) { grid-template-rows:auto auto; }
+  .batch-shell { grid-template-columns:150px minmax(0,1fr); grid-template-rows:auto 650px auto; height:auto; }
+  .batch-tasks { grid-column:1/-1; height:700px; }
+  .workbench-options .project-actions { max-width:100%; }
+  .workbench-options .workspace-actions { flex-wrap:wrap; }
+  .batch-compare-panes { min-height:0; }
+  .batch-pending-body { max-height:none; }
+  .batch-tasks { border-left:0; border-top:1.25px solid var(--border); }
+  .workbench-options { display:flex; flex-wrap:wrap; gap:6px 10px; }
+  .workbench-options .document-name { flex:1 1 72px; }
+}
+@media (max-width:600px) {
+  .app[data-workspace="edit"] { grid-template-columns: minmax(0,1fr); grid-template-areas:"header" "options" "tools" "canvas" "panels";grid-template-rows:auto auto auto 500px auto; }
+  .sidebar .side-content { max-height:170px; }
+  .batch-shell { display:flex; flex-direction:column; }
+  .batch-compare { height:500px; }
+  .batch-tasks { height:auto; }
+  .batch-pending-body { max-height:240px; }
+  .batch-thumbs { flex-direction:row; flex-wrap:wrap; }
+  .batch-thumb { width:200px; }
+  .batch-col-head { flex-wrap:wrap; }
 }
 </style>
 </head>
@@ -627,6 +687,7 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
     <div class="header-end workbench-button-row">
       <button class="btn" id="editWorkspaceBtn">单图编辑</button>
       <button class="btn" id="batchRetouchBtn">批量修图</button>
+      <button class="btn" id="outfitBtn">批量换装</button>
       <button type="button" class="btn icon" id="settingsBtn" aria-label="API 设置" title="API 设置">
         <svg class="settings-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <path d="M10.5 3.5h3l.45 2.05 1.45.6 1.8-1.12 1.77 1.77-1.12 1.8.6 1.45 2.05.45v3l-2.05.45-.6 1.45 1.12 1.8-1.77 1.77-1.8-1.12-1.45.6-.45 2.05h-3l-.45-2.05-1.45-.6-1.8 1.12-1.77-1.77 1.12-1.8-.6-1.45-2.05-.45v-3l2.05-.45.6-1.45L5.03 6.8 6.8 5.03l1.8 1.12 1.45-.6Z"/>
@@ -736,6 +797,7 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
       <div class="adjust-bar workbench-button-row"><button class="btn" data-adjust="adjust">调节</button><button class="btn" data-adjust="curves">曲线</button><button class="btn" data-adjust="filter">滤镜</button><button class="btn" data-adjust="local">局部</button></div>
     </section>
   </aside>
+  <section class="batch-workspace" id="outfitWorkspace" aria-label="批量换装工作区"></section>
   <section class="batch-workspace" id="batchWorkspace" aria-label="批量修图工作区"></section>
 </div>
 <input type="file" id="fileInput" accept="image/*" multiple hidden>
@@ -754,7 +816,10 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 <script src="batch-subject.js"></script>
 <script src="batch-retouch.js"></script>
 <script src="batch-workbench.js"></script>
+<script src="workspace.js"></script>
 <script src="batch-panel.js"></script>
+<script src="batch-outfit.js"></script>
+<script src="outfit-panel.js"></script>
 <script>
 'use strict';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -1028,18 +1093,19 @@ function toggleOriginalComparison(){
   state.lastPointer=null;
   renderToolbar();renderStage();renderBoxes();renderMaskOverlay()
 }
-const generationStatusLabels={running:'生成中',failed:'生成失败',succeeded:'已生成'};
+const generationStatusLabels={running:'生成中',failed:'生成失败',unconfirmed:'结果待确认',succeeded:'已生成'};
 let generationTasks=[];
-function generationWorkspace(){return $('#app')?.dataset.workspace==='batch'?'batch':'edit'}
+function generationWorkspace(){return $('#app')?.dataset.workspace||'edit'}
 function visibleGenerationTasks(){const owner=generationWorkspace();return generationTasks.filter(item=>item.owner===owner)}
 function generationTaskScope(task){
-  if(task.owner!=='batch')return '单图编辑';
-  return '批量修图'+(task.origin?' · '+task.origin:'')
+  if(task.owner==='edit')return '单图编辑';
+  return (task.owner==='outfit'?'批量换装':'批量修图')+(task.origin?' · '+task.origin:'')
 }
 function renderGenerationStatus(){
   const button=$('#generationStatus');
   const tasks=visibleGenerationTasks();
   const task=tasks.findLast(item=>item.status==='running')||
+    tasks.findLast(item=>item.status==='unconfirmed')||
     tasks.findLast(item=>item.status==='failed')||
     tasks.findLast(item=>!item.expired);
   const wasHidden=button.hidden;
@@ -1057,7 +1123,7 @@ function renderGenerationStatus(){
       <section class="generation-task">
         <div class="section-title"><strong>${escapeHtml(item.label)}</strong><span>${generationStatusLabels[item.status]}</span></div>
         <p class="small">${escapeHtml(generationTaskScope(item))} · 提交时间 ${new Date(item.startedAt).toLocaleTimeString('zh-CN')}</p>
-        ${item.error?`<p class="generation-task-error">${escapeHtml(item.error)}</p>`:''}
+        ${item.error?`<p class="${item.status==='unconfirmed'?'generation-task-pending':'generation-task-error'}">${escapeHtml(item.error)}</p>`:''}
         ${item.requests.map(request=>`
           <div class="generation-request">
             <p>作用图层 ${escapeHtml(request.target)}</p>
@@ -1095,7 +1161,7 @@ async function withGenerationTask(label,run,options={}){
     setTimeout(()=>{task.expired=true;renderGenerationStatus()},10000);
     return result
   }catch(error){
-    task.status='failed';
+    task.status=error?.resultPending?'unconfirmed':'failed';
     task.error=error?.name==='TimeoutError'?'生图请求超时':(error?.message||String(error));
     throw error
   }finally{renderGenerationStatus()}
@@ -1140,16 +1206,12 @@ function zoomCanvasAt(targetScale,clientX,clientY){
   const area=$('#canvasArea'),rect=area.getBoundingClientRect();
   const oldScale=Number.isFinite(state.zoom)?state.zoom:currentViewScale(),newScale=clamp(targetScale,.05,8);
   if(Math.abs(newScale-oldScale)<.0001)return;
-  const oldW=state.width*oldScale,oldH=state.height*oldScale;
-  const oldLeft=(area.clientWidth-oldW)/2+(state.panX||0),oldTop=(area.clientHeight-oldH)/2+(state.panY||0);
-  const px=clientX-rect.left,py=clientY-rect.top,k=newScale/oldScale;
-  state.zoom=newScale;
-  state.panX=px-(px-oldLeft)*k-(area.clientWidth-state.width*newScale)/2;
-  state.panY=py-(py-oldTop)*k-(area.clientHeight-state.height*newScale)/2;
+  const ax=clientX-rect.left-area.clientWidth/2,ay=clientY-rect.top-area.clientHeight/2;
+  Object.assign(state,AIPhotoWorkspace.anchoredPan(state,newScale/oldScale,ax,ay),{zoom:newScale});
   fitStage()
 }
 function resetStagePan(){state.panX=0;state.panY=0}
-function flattenLayers(){const out=[];function walk(list){for(const l of list){out.push(l);if(l.children)walk(l.children)}}walk(state.layers);return out}
+function flattenLayers(layers=state.layers){const out=[];function walk(list){for(const l of list){out.push(l);if(l.children)walk(l.children)}}walk(layers);return out}
 function findLayerLocation(id,list=state.layers,parent=null){for(let i=0;i<list.length;i++){const l=list[i];if(l.id===id)return {layer:l,list,index:i,parent};if(l.children){const found=findLayerLocation(id,l.children,l);if(found)return found}}return null}
 const MAX_GROUP_DEPTH=5;
 function boxCorners(b){return [[b.minX,b.minY],[b.maxX,b.minY],[b.maxX,b.maxY],[b.minX,b.maxY]]}
@@ -1187,14 +1249,14 @@ function ensureGroupPivot(g,width=state.width,height=state.height){
   }
   return g;
 }
-function ancestorGroups(layer){
-  const out=[];let loc=findLayerLocation(layer.id);
-  while(loc&&loc.parent){out.unshift(loc.parent);loc=findLayerLocation(loc.parent.id)}
+function ancestorGroups(layer,layers=state.layers){
+  const out=[];let loc=findLayerLocation(layer.id,layers);
+  while(loc&&loc.parent){out.unshift(loc.parent);loc=findLayerLocation(loc.parent.id,layers)}
   return out;
 }
-function parentGroupMatrix(layer,width=state.width,height=state.height){
+function parentGroupMatrix(layer,width=state.width,height=state.height,layers=state.layers){
   let m=new DOMMatrix();
-  for(const g of ancestorGroups(layer))m=m.multiply(groupMatrix(g,width,height));
+  for(const g of ancestorGroups(layer,layers))m=m.multiply(groupMatrix(g,width,height));
   return m;
 }
 function layerGroupOpacity(layer){let o=1;for(const g of ancestorGroups(layer))o*=g.opacity??1;return o}
@@ -1318,7 +1380,7 @@ function clipTargetFor(a,flat,resolve=false){
   )||null
 }
 function revalidateClipTargets(){const flat=flattenLayers();let broke=false;flat.forEach(a=>{if(a.type!=='adjustment'||!a.clip||!a.clipTarget)return;if(!clipTargetFor(a,flat)){a.clip=false;a.clipTarget=null;broke=true}});return broke}
-function adjustmentApplies(a,layer,flat){if(!a||a.type!=='adjustment'||!a.visible)return false;if(!a.clip)return true;const target=clipTargetFor(a,flat,true);if(!target)return false;if(target.id===layer.id)return true;if(target.type==='group')return layerInGroup(layer,target.id);return false}
+function adjustmentApplies(a,layer,flat){if(!a||a.type!=='adjustment'||!a.visible)return false;if(!a.clip)return true;const target=clipTargetFor(a,flat,true);if(!target)return false;if(target.id===layer.id)return true;if(target.type==='group')return !!findLayerLocation(layer.id,target.children||[]);return false}
 function adjustmentFilter(a,pixelScale=1){const p=a.params||{},f=[];if(p.grayscale)f.push('grayscale(1)');if(p.sepia)f.push('sepia(.45)');if(p.brightness!==undefined)f.push(`brightness(${p.brightness}%)`);if(p.contrast!==undefined)f.push(`contrast(${p.contrast}%)`);if(p.saturation!==undefined)f.push(`saturate(${p.saturation}%)`);if(p.hue)f.push(`hue-rotate(${p.hue}deg)`);if(p.blur)f.push(`blur(${p.blur*pixelScale}px)`);return f.join(' ')}
 function filterForLayer(layer,flat,pixelScale=1){const idx=flat.indexOf(layer);let f=[];for(let i=idx-1;i>=0;i--){const a=flat[i];if(!adjustmentApplies(a,layer,flat)||isMaskAdjustment(a))continue;if(a.adjustment==='curves')f.push(`url(#curve_${a.id})`);const s=adjustmentFilter(a,pixelScale);if(s)f.push(s)}return f.join(' ')||'none'}
 function renameLayer(id,name){
@@ -2199,8 +2261,8 @@ async function localServiceRequest(path,body={},signal){
       signal?.throwIfAborted();
     }
   }
-  const base=localServiceBase(loadConfig());let resp;try{resp=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-AIPhoto-Client':'aiphoto-prototype-v1'},body:JSON.stringify(body),signal})}catch(e){if(signal?.aborted)throw signal.reason;if(location.protocol==='https:')throw new Error('浏览器已拦截在线页面对本机服务的访问。请打开本机工作台 http://127.0.0.1:8766/ 后再授权。');throw new Error('无法连接本机授权服务，请先启动 auth_service.py，或打开 http://127.0.0.1:8766/。')}const data=await resp.json().catch(()=>({}));if(!resp.ok)throw new Error(apiErrorMessage(resp.status,data,'本机服务返回 '+resp.status));return data}
-const defaultAnalysisPrompt="Analyze the attached image at the granularity of useful photo-editing layers. Return JSON {elements:[{id,label,description,type,bbox:{x,y,width,height},occluded_by,occludes}]}. Use unique stable string IDs, concise Chinese labels and concrete Chinese visual descriptions, including position and distinguishing details. Use type 'subject', 'occluder', 'background' or 'other'. The bbox uses normalized coordinates, covers the largest plausible whole element and is clipped to the image. occluded_by and occludes identify reciprocal physical occlusion only. Nesting a head or face inside a person is not an occlusion. Prioritize each main whole person, their entire head including hair, entire face excluding hair, hairstyle, clothing, meaningful accessories and foreground objects that actually cover the subject. Keep a garment or accessory as a unit, including attached straps or chains. Do not list separate facial features, fragments or minor ornaments. Keep the environment, furnishings and other background details in one full-canvas element of type 'background'. Do not split background details except when explicitly requested. Put the background last.";
+  const base=localServiceBase(loadConfig());let resp;try{resp=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-AIPhoto-Client':'aiphoto-prototype-v1'},body:JSON.stringify(body),signal})}catch(e){if(signal?.aborted)throw signal.reason;if(location.protocol==='https:')throw new Error('浏览器已拦截在线页面对本机服务的访问。请打开本机工作台 http://127.0.0.1:8766/ 后再授权。');throw new Error('无法连接本机授权服务，请先启动 auth_service.py，或打开 http://127.0.0.1:8766/。')}const data=await resp.json().catch(()=>({}));if(!resp.ok){const error=new Error(apiErrorMessage(resp.status,data,'本机服务返回 '+resp.status));error.status=resp.status;throw error}return data}
+const defaultAnalysisPrompt="Analyze the attached image at the granularity of useful photo-editing layers. Return JSON {elements:[{id,label,description,type,bbox:{x,y,width,height},occluded_by,occludes}]}. Use unique stable string IDs, concise Chinese labels and concrete Chinese visual descriptions, including position and distinguishing details. Use type 'subject', 'occluder', 'background' or 'other'. The bbox uses normalized coordinates, covers the largest plausible whole element and is clipped to the image. occluded_by and occludes identify reciprocal physical occlusion only. Nesting a head or face inside a person is not an occlusion. Prioritize each main whole person, their entire head including hair, entire face excluding hair, hairstyle, clothing, meaningful accessories and foreground objects that actually cover the subject. Keep a garment or accessory as a unit, including attached straps or chains. Do not list separate facial features, fragments or minor ornaments. If a person and an object mutually occlude each other (hand over desk, desk over legs), list that whole object separately with BOTH directions of occlusion and include cast and contact shadows in bounds. Keep the environment, other furnishings and other background details in one full-canvas element of type 'background'. Do not split background details except when explicitly requested. Put the background last.";
 
 const analysisResponseSchema={
   type:'object',additionalProperties:false,required:['elements'],
@@ -2490,7 +2552,7 @@ function regSolve(sample,ref,target,width,height,minScore=.2){
 }
 const registrationImageCache=new WeakMap();
 function registrationReduced(image,maxDim){
-  const iw=image.naturalWidth,ih=image.naturalHeight;
+  const iw=image.naturalWidth||image.width,ih=image.naturalHeight||image.height;
   if(!iw||!ih)return null;
   const k=Math.min(1,maxDim/Math.max(iw,ih)),w=Math.max(1,Math.round(iw*k)),h=Math.max(1,Math.round(ih*k));
   const canvas=mk(w,h),ctx=canvas.getContext('2d',{willReadFrequently:true});
@@ -2697,6 +2759,29 @@ function floatAction(action){
   if(action==='prompt')openPromptModal(layer,null)
 }
 function elementDescription(el){if(!el)return '选中区域';return el.description||el.label||el.id}
+// 只有真实的双向遮挡才自动并入。两个方向可以分别记录在任一端。
+function combinedSplitTargets(targets,context){
+  const done=new Set(),results=[];
+  const covers=(a,b)=>a.occludes?.includes(b.id)||b.occluded_by?.includes(a.id);
+  for(const target of targets){
+    if(done.has(target.id))continue;
+    const ids=new Set(target.elementIds||[target.id]),members=[target];
+    const queue=context.filter(e=>ids.has(e.id));
+    for(const a of queue){
+      for(const b of context){
+        if(ids.has(b.id)||b.type==='background'||!covers(a,b)||!covers(b,a))continue;
+        ids.add(b.id);members.push(b);queue.push(b)
+      }
+    }
+    ids.forEach(id=>done.add(id));
+    if(members.length===1){results.push(target);continue}
+    const merged=mergeElements(members);
+    merged.elementIds=[...ids];
+    for(const key of ['occludes','occluded_by'])merged[key]=merged[key].filter(id=>!ids.has(id));
+    results.push(merged)
+  }
+  return results
+}
 function buildLayerPrompt(el,elements,chosenIds){
   const chosen=(chosenIds||[el.id]).map(id=>elements.find(e=>e.id===id)).filter(Boolean);
   const chosenSet=new Set([el.id,...chosen.map(e=>e.id)]);
@@ -2705,19 +2790,29 @@ function buildLayerPrompt(el,elements,chosenIds){
   const front=(el.occluded_by||[]).map(id=>elements.find(e=>e.id===id)).filter(Boolean).filter(e=>!chosenSet.has(e.id)).map(e=>e.label||e.id).join('、');
   const behind=(el.occludes||[]).map(id=>elements.find(e=>e.id===id)).filter(Boolean).filter(e=>!chosenSet.has(e.id)).map(e=>e.label||e.id).join('、');
   let prompt=`从参考图中只分离出以下目标，不要裁切参考图。要分离的目标：${targetName}。`;
-  if(desc&&desc!==targetName)prompt+=`目标的定位描述：${desc}。这段描述只用于确认目标在画面中的位置和外观；描述中提到的其他物体（例如被目标握持、拎着、佩戴，或通过链条/带子与目标相连的物体）不属于分离目标，除非它们也列在“要分离的目标”中。`;
-  prompt+='目标的外观、颜色、材质、光照和细节必须以参考图中该目标本身的实际像素为准，不要按文字重新设计或美化，也不要把与目标接触或相连的其他物体画进本层。';
+  if(desc&&desc!==targetName)prompt+=`目标的定位描述：${desc}。这段描述只用于确认目标在画面中的位置和外观；仅凭位置描述提到的无关物不并入。`;
+  prompt+='目标的外观、颜色、材质、光照和细节必须以参考图中该目标本身的实际像素为准，不要按文字重新设计或美化，不并入仅相邻的独立物体。';
   prompt+='若画面中存在相似人物或物体，只分离具有上述位置和外观特征的目标，不要混淆、替换或合并其他元素。';
   if(chosen.length>1)prompt+=`“要分离的目标”中列出的多个物体都要包含在本层，不要遗漏，也不要把未列出的物体加进来。`;
   if(el.type==='background'){
     prompt+='输出完整纯背景层，移除主体和前景遮挡物。仅清除被移除对象本身及其直接造成的投影/接触阴影；背景中原本存在、与这些对象无关的阴影、暗角、环境遮蔽和光照变化必须保留，不要整体抹平。仅在被遮挡区域参考周围环境补全；不要改变任何原本可见且未被对象遮挡的背景像素，不要包含主体或前景对象。';
   }else{
-    prompt+='完整分离该元素。所有原本可见的部分必须逐像素保留参考图中的形状、颜色、材质、光照、纹理、边缘和细节，禁止重绘、锐化、磨皮、换色、换装、改变姿态或风格；仅对被其他元素遮挡的隐藏部分，依据同一元素可见部分和周围关系做最小限度补全。';
+    prompt+='完整分离该元素。所有原本可见的部分必须逐像素保留参考图中的形状、颜色、材质、光照、纹理、边缘和细节，禁止重绘、锐化、磨皮、换色、换装、改变姿态或风格；保持交叉遮挡关系。';
     prompt+='该元素在原图中产生的接触阴影和投影属于该元素，必须随元素一起保留为半透明像素；即使阴影落在元素轮廓之外，也不要删除、填空或把 Alpha 设为 0。只保留原图中真实存在的阴影，不要新增、加深或重画阴影。';
   }
+  if(el.type!=='background')prompt+=AIPhotoBatchSubject.overlap+AIPhotoBatchSubject.shadow;
   if(front)prompt+=`位于它前方、需要单独分拆的遮挡物：${front}，不要并入本层；这些遮挡物造成的投影同样不要并入本层。`;
   if(behind)prompt+=`它遮挡的后方元素：${behind}，不要出现在本层。这些后方元素是独立物体，会保留在背景层；不要把它们并入本层，也不要在补全时把它们抹成透明。`;
   return prompt+'输出单张透明背景 PNG/RGBA 图层，画布尺寸、元素位置和比例与参考图一致；除目标本体及其自然投影/接触阴影外，其他区域的 Alpha 必须为 0。投影区域保留原图半透明明暗，不要白底、黑底、灰底或棋盘格底。'
+}
+const ASYNC_GENERATION_POLL_INTERVAL_MS=2000;
+const ASYNC_GENERATION_POLL_TIMEOUT_MS=15*60*1000;
+const ASYNC_GENERATION_POLL_ATTEMPTS=Math.ceil(ASYNC_GENERATION_POLL_TIMEOUT_MS/ASYNC_GENERATION_POLL_INTERVAL_MS);
+const ASYNC_GENERATION_POLL_REQUEST_TIMEOUT_MS=60000;
+function generationPendingError(taskId,cause){
+  return Object.assign(new Error('本轮等待已超时，生图结果待确认；任务 ID 已保留，可继续查询。'),{
+    name:'GenerationPendingError',code:'GENERATION_PENDING',resultPending:true,taskId:String(taskId??''),...(cause?{cause}:{})
+  })
 }
 function generationFailureDetails(data){
   const messages=[data?.error?.message,data?.failure_reason,data?.reason,data?.msg,data?.message,data?.error];
@@ -2764,26 +2859,104 @@ async function imageResultToDataUrl(value){
   if(value.b64_json)return 'data:image/png;base64,'+value.b64_json;
   throw new Error('无法解析生图接口返回的图片')
 }
+// Grsai / Nano Banana 3 接受固定枚举的画幅。只把与原图非常接近的比例显式写上，
+// 其余仍交给 auto；显式指定能避免部分 4K 任务被模型自行改成 2:3 等其它画幅。
+const GRSAI_ASPECT_RATIOS=[[1,1],[4,3],[3,4],[3,2],[2,3],[16,9],[9,16],[5,4],[4,5],[21,9]];
+function grsaiAspectRatio(width,height){
+  if(!(width>0&&height>0))return '';
+  const ratio=width/height;
+  let result='',best=.02;
+  for(const [w,h] of GRSAI_ASPECT_RATIOS){
+    const error=Math.abs(Math.log(ratio/(w/h)));
+    if(error<best){best=error;result=w+':'+h}
+  }
+  return result
+}
+const backgroundGenerationChecks=new Map();
+function backgroundGenerationReady(config){
+  const base=localServiceBase(config);
+  if(config?.backgroundGeneration===false)return Promise.resolve(false);
+  if(config?.backgroundGeneration!==true){
+    try{
+      if(new URL(base).origin!==location.origin&&!(window.AIPhotoDesktop?.isDesktop&&!location.port))return Promise.resolve(false)
+    }catch(error){return Promise.resolve(false)}
+  }
+  if(backgroundGenerationChecks.has(base))return backgroundGenerationChecks.get(base);
+  const check=(async()=>{
+    try{return (await localServiceRequest('/api/generation/capabilities',{},AbortSignal.timeout(5000)))?.background===true}
+    catch(error){return false}
+  })();
+  backgroundGenerationChecks.set(base,check);
+  return check
+}
+async function postBackgroundImageGeneration(config,payload,request,expectedCount=1,{onTask,resumeTaskId,outputImageSize,sourceWidth,sourceHeight}={}){
+  const origin=new URL(config.imageUrl).origin,resuming=resumeTaskId?.background===true&&!!resumeTaskId.id;
+  let id=resuming?String(resumeTaskId.id):'';
+  if(resuming){
+    request.id=id;request.model=resumeTaskId.model||payload.model;renderGenerationStatus();
+  }else{
+    id='bg-'+crypto.randomUUID();
+    request.id=id;request.model=payload.model;renderGenerationStatus();
+    if(onTask)await onTask({id,model:payload.model,origin,background:true});
+    try{
+      await localServiceRequest('/api/generation/submit',{
+        id,imageUrl:config.imageUrl,imageKey:config.imageKey,model:payload.model,prompt:payload.prompt,
+        images:payload.image,aspectRatio:payload.aspectRatio||grsaiAspectRatio(sourceWidth,sourceHeight)||'auto',imageSize:outputImageSize||'1K'
+      },AbortSignal.timeout(180000));
+    }catch(error){
+      throw generationPendingError(id,error)
+    }
+  }
+  let data={};
+  for(let i=0;i<ASYNC_GENERATION_POLL_ATTEMPTS;i++){
+    let response;
+    try{
+      response=await localServiceRequest('/api/generation/status',{id},AbortSignal.timeout(60000));
+    }catch(error){
+      if(error?.status===404)throw Object.assign(new Error('后台生图任务不存在或已过期，请重试此图'),{terminalGeneration:true,taskId:id});
+      throw generationPendingError(id,error)
+    }
+    data=response?.task||{};
+    if(data.status==='failed'||data.status==='interrupted')
+      throw Object.assign(new Error(data.error||'generate failed'),{terminalGeneration:true,taskId:id});
+    if(data.status==='succeeded'){
+      if(!generationImageValues(data).length)throw Object.assign(new Error('生图接口未返回图片'),{terminalGeneration:true,taskId:id});
+      break
+    }
+    if(data.status==='unconfirmed')throw generationPendingError(id);
+    if(i===ASYNC_GENERATION_POLL_ATTEMPTS-1)throw generationPendingError(id);
+    await new Promise(resolve=>setTimeout(resolve,ASYNC_GENERATION_POLL_INTERVAL_MS));
+  }
+  const info={model:payload.model,taskId:data.providerTaskId||request.id||id,imageSize:outputImageSize||null,
+    sourceWidth,sourceHeight,time:new Date().toISOString(),prompt:payload.prompt};
+  return {data,info}
+}
 async function postImageGeneration(config,payload,request,expectedCount=1,{onTask,resumeTaskId}={}){
   if(/\/responses\/?$/i.test(config.imageUrl))throw new Error('当前生图地址是 /v1/responses 文本接口。请在 API 设置中配置 Banana 3 生图地址。');
   const asyncGrsai=isGrsaiGenerateUrl(config.imageUrl);
-  let outputImageSize='1K',sourceWidth=null,sourceHeight=null;
+  let outputImageSize='1K',sourceWidth=null,sourceHeight=null,sourceAspectRatio='';
   if(asyncGrsai){
     try{
       const img=await loadImage(payload.image[0]);
       sourceWidth=img.naturalWidth;sourceHeight=img.naturalHeight;
       const edge=Math.max(sourceWidth,sourceHeight);
-      outputImageSize=edge>2048?'4K':edge>1024?'2K':'1K'
+      outputImageSize=edge>2048?'4K':edge>1024?'2K':'1K';
+      sourceAspectRatio=grsaiAspectRatio(sourceWidth,sourceHeight)
     }catch(e){}
   }
-  const signal=AbortSignal.timeout(300000);
+  if(asyncGrsai&&resumeTaskId?.background)
+    return postBackgroundImageGeneration(config,payload,request,expectedCount,{onTask,resumeTaskId,outputImageSize,sourceWidth,sourceHeight});
+  if(asyncGrsai&&!resumeTaskId&&await backgroundGenerationReady(config))
+    return postBackgroundImageGeneration(config,payload,request,expectedCount,{onTask,resumeTaskId,outputImageSize,sourceWidth,sourceHeight});
+  const submitSignal=AbortSignal.timeout(300000);
   const headers={'Authorization':'Bearer '+config.imageKey};
   const send=async()=>{
     const body=asyncGrsai?{
-      model:payload.model,prompt:payload.prompt,images:payload.image,aspectRatio:payload.aspectRatio||'auto',imageSize:outputImageSize,replyType:'async'
+      model:payload.model,prompt:payload.prompt,images:payload.image,
+      aspectRatio:payload.aspectRatio||sourceAspectRatio||'auto',imageSize:outputImageSize,replyType:'async'
     }:payload;
     const response=await fetch(config.imageUrl,{
-      method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body),signal
+      method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body),signal:submitSignal
     });
     return {response,data:await readGenerationResponse(response)}
   };
@@ -2800,7 +2973,7 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
     ({response,data}=await send());
     if(response.status===400&&/model\s*not\s*found|model.*not.*exist|unknown model|unsupported model/i.test(generationFailureDetails(data))){
       const isGrsai=/^https?:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com)\//i.test(config.imageUrl);
-      const list=isGrsai?grsaiImageModelList():await localServiceRequest('/api/image-models',{url:config.imageUrl,key:config.imageKey,force:true},signal);
+      const list=isGrsai?grsaiImageModelList():await localServiceRequest('/api/image-models',{url:config.imageUrl,key:config.imageKey,force:true},submitSignal);
       const models=list.models||[];
       const replacement=models.find(model=>model.id==='nano-banana-3')||
         models.find(model=>model.id==='gemini-nano-banana-3')||models.find(model=>/banana[-_ ]?3/i.test(model.id));
@@ -2827,10 +3000,16 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
   if(asyncGrsai&&taskId!=null&&!hasResults(data)){
     const resultUrl=new URL('/v1/api/result',config.imageUrl);
     resultUrl.searchParams.set('id',taskId);
-    for(let i=0;i<90;i++){
-      await new Promise(resolve=>setTimeout(resolve,2000));
-      const poll=await fetch(resultUrl,{headers,signal});
-      data=await readGenerationResponse(poll);
+    for(let i=0;i<ASYNC_GENERATION_POLL_ATTEMPTS;i++){
+      await new Promise(resolve=>setTimeout(resolve,ASYNC_GENERATION_POLL_INTERVAL_MS));
+      let poll,pollData;
+      try{
+        poll=await fetch(resultUrl,{headers,signal:AbortSignal.timeout(ASYNC_GENERATION_POLL_REQUEST_TIMEOUT_MS)});
+        pollData=await readGenerationResponse(poll);
+      }catch(error){
+        throw generationPendingError(taskId,error)
+      }
+      data=pollData;
       if(!poll.ok||generationFailed(data)){
         const fallback=poll.ok?'生图任务失败（'+(data.status||'未知状态')+'）':'生图任务查询失败（HTTP '+poll.status+'）';
         throw Object.assign(new Error(generationFailureDetails(data)||fallback),{
@@ -2838,7 +3017,7 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
         })
       }
       if(hasResults(data))break;
-      if(i===89)throw new Error('等待生图结果超时')
+      if(i===ASYNC_GENERATION_POLL_ATTEMPTS-1)throw generationPendingError(taskId)
     }
   }
   const info={model:payload.model,taskId:request.id||null,imageSize:asyncGrsai?outputImageSize:null,sourceWidth,sourceHeight,time:new Date().toISOString(),prompt:payload.prompt};
@@ -2894,7 +3073,7 @@ async function makeSplitLayer(element,{src,info,image},width,height,manual=false
       const reference=referenceSrc?await loadImage(referenceSrc).catch(()=>null):null;
       const solved=reference?solveLayerRegistration(image,reference,bounds,width,height):null;
       if(solved)Object.assign(layer,solved);
-      else if(!(manual&&alreadyWithinSelection(image,bounds,width,height))){
+      else if(!alreadyWithinSelection(image,bounds,width,height)){
         const alignment=layerAlignment(layer,image,bounds,width,height);
         if(alignment)Object.assign(layer,alignment)
       }
@@ -2905,13 +3084,14 @@ async function makeSplitLayer(element,{src,info,image},width,height,manual=false
 function alreadyWithinSelection(image,box,width,height){
   const bounds=imageAlphaBounds(image);
   if(!bounds||Math.abs(image.naturalWidth/image.naturalHeight/(width/height)-1)>.02)return false;
-  const margin=.01;
-  return bounds.x>=box.x-margin&&bounds.y>=box.y-margin&&
-    bounds.x+bounds.width<=box.x+box.width+margin&&bounds.y+bounds.height<=box.y+box.height+margin
+  // 定位框不能作为裁剪框。框外投影或交叉遮挡物不应触发自动缩小。
+  const w=Math.min(bounds.x+bounds.width,box.x+box.width)-Math.max(bounds.x,box.x);
+  const h=Math.min(bounds.y+bounds.height,box.y+box.height)-Math.max(bounds.y,box.y);
+  return w>0&&h>0&&w*h>=.5*Math.min(bounds.width*bounds.height,box.width*box.height)
 }
 function mergeElements(elements){
   return {
-    id:'combined_'+Date.now(),
+    id:uid('combined'),
     label:elements.map(element=>element.label).join(' + '),
     description:elements.map(element=>element.description||element.label).join('；'),
     type:'other',
@@ -2939,7 +3119,7 @@ function buildBackgroundSplitPrompt(selected,fronts,elements=[]){
   const removeIds=new Set([...selected.map(e=>e.id),...fronts.map(e=>e.id)]);
   const keep=(elements||[]).filter(e=>e&&!removeIds.has(e.id)&&e.bbox&&e.bbox.width>0&&e.bbox.height>0&&e.bbox.width*e.bbox.height<0.9);
   const keepNames=keep.slice(0,24).map(e=>(e.label?e.label+'：':'')+elementDescription(e).replace(/[。；]+$/,'')).join('；');
-  return `从参考图生成一张完整背景层，只移除以下名称所指的目标物体本身：${names}。${frontNames?`同时移除位于目标前方并造成遮挡的元素：${frontNames}。`:''}${keepNames?`画面中以下物体不是移除目标，必须完整保留在背景层：${keepNames}。`:''}特别注意：即使某个未被移除的物体与被移除目标接触、被其握持或拎着、通过链条/带子相连、与其重叠或紧邻，也绝对不得一并移除，不得用周围纹理填补它，不得改变它的形状、颜色或位置。由被移除对象直接造成的投影和接触阴影也要从背景层移除，因为它们会随元素层一起输出；背景中原本存在、与这些对象无关的阴影、暗角、环境遮蔽和光照变化必须保留，不要整体抹平。除这些目标及其直接投影外，后方及周围所有元素、纹理、光照和颜色都保留在原来的位置，不要单独拆分其他元素，不要改变构图。仅在被移除目标原来的区域参考周围环境补全背景，补全范围严格限制在目标本身实际占据的像素内，不得扩大到相邻物体；所有原本可见且未被对象遮挡的背景像素必须逐像素保留，禁止重绘、美化或换色。输出完整画布尺寸的背景图，保留原图已有的透明区域，不要添加白底、黑底、灰底或棋盘格底。`
+  return `从参考图生成一张完整背景层，只移除以下名称所指的目标物体本身：${names}。${frontNames?`同时移除位于目标前方并造成遮挡的元素：${frontNames}。`:''}${keepNames?`画面中以下物体不是移除目标，必须完整保留在背景层：${keepNames}。`:''}${AIPhotoBatchSubject.overlap}${AIPhotoBatchSubject.clean}由被移除对象直接造成的投影和接触阴影也要从背景层移除，因为它们会随元素层一起输出；背景中原本存在、与这些对象无关的阴影、暗角、环境遮蔽和光照变化必须保留，不要整体抹平。除这些目标及其直接投影外，后方及周围所有元素、纹理、光照和颜色都保留在原来的位置，不要单独拆分其他元素，不要改变构图。仅在被移除目标原来的区域参考周围环境补全背景，补全范围包括组合主体及其直接阴影，不得扩大到相邻物体；所有原本可见且未被对象遮挡的背景像素必须逐像素保留，禁止重绘、美化或换色。输出完整画布尺寸的背景图，保留原图已有的透明区域，不要添加白底、黑底、灰底或棋盘格底。`
 }
 function openCustomAnalysis(){
   const source=splitSource(),config=loadConfig(),multiple=supportsMultipleSplitLayers(config);
@@ -2979,7 +3159,7 @@ function openCustomAnalysis(){
   }
 }
 async function customSplitTargets(src,prompts,multiple){
-  const structure='只返回用户指定的拆分目标。单独指定的背景物体标为 other，不要返回整张背景。用户归为同一图层的多个物体必须合成一个结果，框出它们在原图的联合范围。使用简短的中文图层名和可区分相似物体的定位描述。图层包含被指定的对象即可，禁止臆造，禁止自行增加图层。';
+  const structure=AIPhotoBatchSubject.overlap+AIPhotoBatchSubject.shadow+'在相应目标的名称和描述中注明合并的遮挡物，返回联合范围。只返回用户指定的拆分目标。单独指定的背景物体标为 other，不要返回整张背景。用户归为同一图层的多个物体必须合成一个结果，框出它们在原图的联合范围。使用简短的中文图层名和可区分相似物体的定位描述。图层包含被指定的对象即可，禁止臆造，禁止自行增加图层。';
   const request=multiple?
     structure+'按照从后到前的叠放顺序返回各图层。用户的拆分要求：'+prompts[0]:
     structure+'每条编号对应一个图层，编号即元素 id（例如 layer_1）。保持输入编号；若图中找不到该目标则跳过该编号。拆分要求：'+
@@ -3035,9 +3215,8 @@ async function makeRemainingLayer(source,targets){
   const sourceToDocument=raster?layerRasterTransform(raster,original,width,height):
     new DOMMatrix().scale(width/canvas.width,height/canvas.height);
   const documentToSource=sourceToDocument.inverse();
-  ctx.drawImage(original,0,0);
-  ctx.globalCompositeOperation='destination-out';
-  for(const layer of targets){
+  // 从下往上合成所有拆出的层，反推剩余像素，避免半透明投影被叠两次。
+  for(const layer of [...targets].reverse()){
     const image=await loadImage(layer.src);
     const transform=documentToSource.multiply(parentGroupMatrix(layer,width,height)).multiply(layerRasterTransform(layer,image,width,height));
     ctx.save();
@@ -3045,6 +3224,18 @@ async function makeRemainingLayer(source,targets){
     ctx.drawImage(image,0,0);
     ctx.restore()
   }
+  const over=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(original,0,0);
+  const rest=ctx.getImageData(0,0,canvas.width,canvas.height),pixels=rest.data;
+  for(let i=0;i<pixels.length;i+=4){
+    const a=over[i+3],total=pixels[i+3];
+    if(!a)continue;
+    if(a>=total){pixels[i+3]=0;continue}
+    for(let k=i;k<i+3;k++)pixels[k]=(pixels[k]*total-over[k]*a)/(total-a);
+    pixels[i+3]=255*(total-a)/(255-a)
+  }
+  ctx.putImageData(rest,0,0);
   const layer=makeImageLayer('剩余元素',canvas.toDataURL('image/png'));
   Object.assign(layer,{
     elementId:uid('remainder'),naturalWidth:canvas.width,naturalHeight:canvas.height,
@@ -3070,9 +3261,9 @@ async function requestSplitOutputs(source,targets,config,options,task,{
   const background=options.background?fullBackground(uid('background'),'移除选中目标后的补全背景'):null;
   if(background&&options.remainder)background.label='补全背景';
   const backgroundPrompt=background?selectedOnlyBackgroundPrompt(targets)+manualRegion+
-    (manualRegion?'。框选区域外的内容全部保留。':''):'';
+    (manualRegion?'。只用框选范围定位，组合主体及其阴影允许延伸到框外。':''):'';
   const foregroundPrompt=target=>buildLayerPrompt(target,context)+manualRegion+
-    (options.remainder?'。剩余元素需独立保留。本图层只分离原图中实际可见的目标像素，不补绘被其他对象挡住的部分，不包含其他元素。':'');
+    (options.remainder?'。剩余元素需独立保留。本图层只分离原图中实际可见的目标像素，不补绘被其他对象挡住的部分，不包含组合主体及其投影以外的其他元素。':'');
   let layers,backgroundLayer;
   if(multiple&&(targets.length>1||background)){
     const order=[...targets].reverse();
@@ -3101,7 +3292,10 @@ async function requestSplitOutputs(source,targets,config,options,task,{
       backgroundLayer=await requestSplitLayer(src,background,targets,task,{...requestOptions,prompt:backgroundPrompt})
     }
   }
-  for(const layer of layers)await validateSplitForeground(layer);
+  for(const layer of layers){
+    await validateSplitForeground(layer);
+    if(backgroundLayer)layer.splitBackgroundId=backgroundLayer.id;
+  }
   if(options.remainder)layers.push(await makeRemainingLayer(source,layers));
   if(backgroundLayer){
     backgroundLayer.visible=!options.remainder;
@@ -3204,6 +3398,7 @@ function openAnalyzedSplit(targets,title){
   const layer=state.analysisLayerId?findLayerLocation(state.analysisLayerId)?.layer:flattenLayers().find(isSourceLayer);
   if(state.analysisLayerId&&!layer){toast('分析的来源图层已删除，请重新分析');return}
   const source=splitSource(layer??null),context=state.elements;
+  targets=combinedSplitTargets(targets,context);
   openModal('<h2>'+title+'</h2><form id="analyzedSplitForm"><div class="modal-row">'
     +'<label>拆分目标</label><div>'+targets.map(element=>escapeHtml(element.label)).join('、')+'</div></div>'
     +splitOptionsMarkup(source)
@@ -3355,19 +3550,44 @@ async function regenerateLayer(layer,box,prompt,references=[],referenceIds=[]){
     applyLayerVersion(layer,version);
     layer.versions??=[];
     layer.versions.push(version)
-  }catch(error){if(session===projectSession)toast('生成失败：'+error.message);return}
+  }catch(error){
+    if(session!==projectSession)return;
+    if(error.candidate?.src&&findLayerLocation(layer.id)?.layer===layer){
+      layer.versions??=[];
+      layer.versions.push({src:error.candidate.src,label:'未通过透明检查',time:Date.now(),auditOnly:true,referenceIds});
+      addHistory('保留未通过透明检查的候选');renderAll()
+    }
+    toast('生成失败：'+error.message);return
+  }
   state.historyPreview=null;state.historyPreviewLayerId=null;
   addHistory('重新生成图层');renderAll();toast('已生成新版本')
 }
 async function requestRegenerate(layer,prompt,references,task){
   const config=loadConfig();
   try{
-    return await generateImageWithTask(config,{
+    const layers=flattenLayers(),linked=layers.find(item=>item.id===layer.splitBackgroundId)||
+      layers.find(item=>(layer.batchRole==='subject'&&item.batchRole==='background'&&item.batchRegion?.subject===layer.batchRegion?.subject)||
+        (isBackgroundLayer(item)&&item.splitSourceLayerId===layer.splitSourceLayerId));
+    let base,bg;
+    if(linked?.src&&linked!==layer&&!isBackgroundLayer(layer)&&!isSourceLayer(layer)&&layer.batchRole!=='background'){
+      base=await loadImage(layer.src);
+      const sample=mk(128,128).getContext('2d');sample.drawImage(base,0,0,128,128);
+      const pixels=sample.getImageData(0,0,128,128).data;
+      if(pixels.some((n,i)=>i%4===3&&n<16))bg=await loadImage(linked.src)
+    }
+    const result=await generateImageWithTask(config,{
       model:config.imageModel||'nano-banana-3',
-      image:[layer.src,...references],
-      prompt:prompt||'Regenerate this layer, preserve transparency and style.',
+      image:bg?[layer.src,linked.src,...references]:[layer.src,...references],
+      prompt:bg?[prompt,references.length?'用户附图从图3开始。':'',AIPhotoBatchSubject.lighting].join('\n'):
+        prompt||'Regenerate this layer, preserve transparency and style.',
       background:'transparent'
-    },task,layer.name)
+    },task,layer.name);
+    if(bg){
+      const normalized=AIPhotoBatchSubject.normalize(result,'edit',{},bg,base.naturalWidth,base.naturalHeight,base);
+      result.src=normalized.toDataURL();
+      result.image=await loadImage(result.src)
+    }
+    return result
   }catch(e){
     clearModelCache('image',config.imageUrl||'');
     localServiceRequest('/api/image-models',{url:config.imageUrl||'',reset:true}).catch(()=>{});
@@ -3614,7 +3834,7 @@ function bindDesktopChatGptSettings(){
   refresh.onclick=readStatus;
   readStatus();
 }
-function openSettings(){const c=loadConfig();const local=c.analysisMode==='local',desktop=window.AIPhotoDesktop;openModal(`<h2>设置</h2><div class="settings-section"><label class="settings-label">项目存储</label><div class="modal-row"><label>项目文件夹</label><div style="display:flex;gap:8px;flex:1;align-items:center"><span class="small" id="cfgFolderStatus" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(folderLabel(folderRoot))}</span><button class="btn" id="cfgProjectFolder" type="button">选择文件夹</button></div></div></div><div class="settings-divider"></div><div class="settings-section"><label class="settings-label">GPT 接入方式</label><div class="segmented"><button class="btn ${local?'selected':''}" data-auth-mode="local">账号授权</button><button class="btn ${!local?'selected':''}" data-auth-mode="key">API Key</button></div></div><div id="localAuthBox" style="display:${local?'block':'none'}"><div class="auth-status"><span class="status-dot" id="authDot" style="background:${c.authLoggedIn?'var(--green)':'var(--muted)'}"></span><span id="authStatus">${c.authLoggedIn?(desktop?'Codex 已登录':'Codex 已授权'):'尚未授权'}</span></div><div class="modal-row" style="display:${desktop?'none':''}"><label>本机授权服务</label><input id="cfgServiceUrl" value="${escapeHtml(c.serviceUrl||'http://127.0.0.1:8766')}"></div><div class="auth-actions"><button class="btn" id="browserAuth">浏览器授权</button>${desktop?'':'<button class="btn" id="codexAuth">Codex 授权</button><button class="btn" id="reloginAuth">重新授权</button>'}<button class="btn" id="refreshAuth">刷新状态</button></div><div class="small" id="authDetail">${escapeHtml(c.authDetail||(desktop?'在默认浏览器中登录工作台的 Codex。':'浏览器授权会打开 Codex 官方登录页；Codex 授权复用本机已登录状态。'))}</div></div><div id="keyAuthBox" style="display:${local?'none':'block'}"><div class="modal-row"><label>GPT 识别接口地址</label><input id="cfgAnalysisUrl" value="${escapeHtml(c.analysisUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>GPT API Key</label><input id="cfgAnalysisKey" type="password" value="${escapeHtml(c.analysisKey||'')}"></div></div><div class="modal-row"><label>GPT 模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgAnalysisModel"><option value="">请获取模型</option></select><button class="btn" id="fetchModels" type="button">获取模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>生图接口地址</label><input id="cfgImageUrl" value="${escapeHtml(c.imageUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>生图 API Key</label><input id="cfgImageKey" type="password" value="${escapeHtml(c.imageKey||'')}"></div><div class="modal-row"><label>生图模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgImageModel"><option value="">请获取模型</option></select><button class="btn" id="fetchImageModels" type="button">获取生图模型</button></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="saveCfg">保存</button></div>`);$('#cfgProjectFolder').onclick=async()=>{await chooseProjectFolder();const status=$('#cfgFolderStatus');if(status)status.textContent=folderLabel(folderRoot)};$('#cfgAnalysisModel').dataset.preferred=c.analysisModel||'';$('#cfgImageModel').dataset.preferred=c.imageModel||'';$('#cfgAnalysisModel').onchange=e=>e.target.dataset.preferred=e.target.value;$('#cfgImageModel').onchange=e=>e.target.dataset.preferred=e.target.value;if(local&&(!desktop||c.authLoggedIn))fetchCodexModels();$('#fetchModels').onclick=()=>fetchCodexModels(true);$('#fetchImageModels').onclick=fetchImageModels;if($('#cfgImageUrl').value.trim())fetchImageModels();let mode=local?'local':'key';const serviceUrl=()=>$('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766';const persistAuth=(loggedIn,detail)=>{const next=loadConfig();next.analysisMode=mode;next.serviceUrl=serviceUrl();next.authLoggedIn=loggedIn;next.authDetail=detail;saveConfig(next);$('#authDot').style.background=loggedIn?'var(--green)':'var(--muted)';$('#authStatus').textContent=loggedIn?'Codex 已授权':'尚未授权';$('#authDetail').textContent=detail};$$('[data-auth-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.authMode;$$('[data-auth-mode]').forEach(x=>x.classList.toggle('selected',x===b));$('#localAuthBox').style.display=mode==='local'?'block':'none';$('#keyAuthBox').style.display=mode==='local'?'none':'block';if(!desktop||mode==='key'||loadConfig().authLoggedIn)fetchCodexModels(true)});if(desktop)bindDesktopChatGptSettings();else{$('#browserAuth').onclick=async()=>{persistAuth(false,'正在检查浏览器授权…');try{const data=await localServiceRequest('/api/auth/browser');persistAuth(!!data.loggedIn,data.alreadyLoggedIn?data.message:data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#reloginAuth').onclick=async()=>{if(!confirm('重新授权会先备份当前 Codex 登录凭据，然后退出当前登录并打开浏览器授权。是否继续？'))return;persistAuth(false,'正在准备重新授权…');try{const data=await localServiceRequest('/api/auth/relogin',{confirm:true});persistAuth(false,data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#codexAuth').onclick=async()=>{persistAuth(false,'正在检查 Codex 登录状态…');try{const data=await localServiceRequest('/api/auth/codex');persistAuth(!!data.loggedIn,data.status||data.error||(data.loggedIn?'已复用 Codex 登录授权。':'Codex 尚未登录。'))}catch(e){persistAuth(false,e.message)}};$('#refreshAuth').onclick=()=>$('#codexAuth').click()}$('#saveCfg').onclick=()=>{saveConfig({...loadConfig(),analysisMode:mode,serviceUrl:serviceUrl(),authLoggedIn:mode==='local'?!!loadConfig().authLoggedIn:false,authDetail:loadConfig().authDetail||'',analysisUrl:$('#cfgAnalysisUrl').value.trim(),analysisKey:$('#cfgAnalysisKey').value.trim(),analysisModel:$('#cfgAnalysisModel').value.trim()||$('#cfgAnalysisModel').dataset.preferred||'',imageUrl:$('#cfgImageUrl').value.trim(),imageKey:$('#cfgImageKey').value.trim(),imageModel:$('#cfgImageModel').value.trim()||$('#cfgImageModel').dataset.preferred||''});closeModal();toast('API 配置已保存')}}
+function openSettings(){const c=loadConfig();const local=c.analysisMode==='local',desktop=window.AIPhotoDesktop;openModal(`<h2>设置</h2><div class="settings-section"><div class="modal-row"><label>项目文件夹</label><div style="display:flex;gap:8px;flex:1;align-items:center"><span class="small" id="cfgFolderStatus" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(folderLabel(folderRoot))}</span><button class="btn" id="cfgProjectFolder" type="button">选择文件夹</button></div></div></div><div class="settings-divider"></div><div class="settings-section"><label class="settings-label">GPT 接入方式</label><div class="segmented"><button class="btn ${local?'selected':''}" data-auth-mode="local">账号授权</button><button class="btn ${!local?'selected':''}" data-auth-mode="key">API Key</button></div></div><div id="localAuthBox" style="display:${local?'block':'none'}"><div class="auth-status"><span class="status-dot" id="authDot" style="background:${c.authLoggedIn?'var(--green)':'var(--muted)'}"></span><span id="authStatus">${c.authLoggedIn?(desktop?'Codex 已登录':'Codex 已授权'):'尚未授权'}</span></div><div class="modal-row" style="display:${desktop?'none':''}"><label>本机授权服务</label><input id="cfgServiceUrl" value="${escapeHtml(c.serviceUrl||'http://127.0.0.1:8766')}"></div><div class="auth-actions"><button class="btn" id="browserAuth">浏览器授权</button>${desktop?'':'<button class="btn" id="codexAuth">Codex 授权</button><button class="btn" id="reloginAuth">重新授权</button>'}<button class="btn" id="refreshAuth">刷新状态</button></div><div class="small" id="authDetail">${escapeHtml(c.authDetail||(desktop?'在默认浏览器中登录工作台的 Codex。':'浏览器授权会打开 Codex 官方登录页；Codex 授权复用本机已登录状态。'))}</div></div><div id="keyAuthBox" style="display:${local?'none':'block'}"><div class="modal-row"><label>GPT 识别接口地址</label><input id="cfgAnalysisUrl" value="${escapeHtml(c.analysisUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>GPT API Key</label><input id="cfgAnalysisKey" type="password" value="${escapeHtml(c.analysisKey||'')}"></div></div><div class="modal-row"><label>GPT 模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgAnalysisModel"><option value="">请获取模型</option></select><button class="btn" id="fetchModels" type="button">获取模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>生图接口地址</label><input id="cfgImageUrl" value="${escapeHtml(c.imageUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>生图 API Key</label><input id="cfgImageKey" type="password" value="${escapeHtml(c.imageKey||'')}"></div><div class="modal-row"><label>生图模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgImageModel"><option value="">请获取模型</option></select><button class="btn" id="fetchImageModels" type="button">获取生图模型</button></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="saveCfg">保存</button></div>`);$('#cfgProjectFolder').onclick=async()=>{await chooseProjectFolder();const status=$('#cfgFolderStatus');if(status)status.textContent=folderLabel(folderRoot)};$('#cfgAnalysisModel').dataset.preferred=c.analysisModel||'';$('#cfgImageModel').dataset.preferred=c.imageModel||'';$('#cfgAnalysisModel').onchange=e=>e.target.dataset.preferred=e.target.value;$('#cfgImageModel').onchange=e=>e.target.dataset.preferred=e.target.value;if(local&&(!desktop||c.authLoggedIn))fetchCodexModels();$('#fetchModels').onclick=()=>fetchCodexModels(true);$('#fetchImageModels').onclick=fetchImageModels;if($('#cfgImageUrl').value.trim())fetchImageModels();let mode=local?'local':'key';const serviceUrl=()=>$('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766';const persistAuth=(loggedIn,detail)=>{const next=loadConfig();next.analysisMode=mode;next.serviceUrl=serviceUrl();next.authLoggedIn=loggedIn;next.authDetail=detail;saveConfig(next);$('#authDot').style.background=loggedIn?'var(--green)':'var(--muted)';$('#authStatus').textContent=loggedIn?'Codex 已授权':'尚未授权';$('#authDetail').textContent=detail};$$('[data-auth-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.authMode;$$('[data-auth-mode]').forEach(x=>x.classList.toggle('selected',x===b));$('#localAuthBox').style.display=mode==='local'?'block':'none';$('#keyAuthBox').style.display=mode==='local'?'none':'block';if(!desktop||mode==='key'||loadConfig().authLoggedIn)fetchCodexModels(true)});if(desktop)bindDesktopChatGptSettings();else{$('#browserAuth').onclick=async()=>{persistAuth(false,'正在检查浏览器授权…');try{const data=await localServiceRequest('/api/auth/browser');persistAuth(!!data.loggedIn,data.alreadyLoggedIn?data.message:data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#reloginAuth').onclick=async()=>{if(!confirm('重新授权会先备份当前 Codex 登录凭据，然后退出当前登录并打开浏览器授权。是否继续？'))return;persistAuth(false,'正在准备重新授权…');try{const data=await localServiceRequest('/api/auth/relogin',{confirm:true});persistAuth(false,data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#codexAuth').onclick=async()=>{persistAuth(false,'正在检查 Codex 登录状态…');try{const data=await localServiceRequest('/api/auth/codex');persistAuth(!!data.loggedIn,data.status||data.error||(data.loggedIn?'已复用 Codex 登录授权。':'Codex 尚未登录。'))}catch(e){persistAuth(false,e.message)}};$('#refreshAuth').onclick=()=>$('#codexAuth').click()}$('#saveCfg').onclick=()=>{saveConfig({...loadConfig(),analysisMode:mode,serviceUrl:serviceUrl(),authLoggedIn:mode==='local'?!!loadConfig().authLoggedIn:false,authDetail:loadConfig().authDetail||'',analysisUrl:$('#cfgAnalysisUrl').value.trim(),analysisKey:$('#cfgAnalysisKey').value.trim(),analysisModel:$('#cfgAnalysisModel').value.trim()||$('#cfgAnalysisModel').dataset.preferred||'',imageUrl:$('#cfgImageUrl').value.trim(),imageKey:$('#cfgImageKey').value.trim(),imageModel:$('#cfgImageModel').value.trim()||$('#cfgImageModel').dataset.preferred||''});closeModal();toast('API 配置已保存')}}
 function download(blob,name){if(window.AIPhotoDesktop?.saveBlob)return window.AIPhotoDesktop.saveBlob(blob,name);const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return true}
 // Preview caches stay outside saved project data and undo snapshots.
 const maskPreviewCache=new WeakMap();
@@ -3655,15 +3875,15 @@ function previewBuffer(layer,slot,w,h){
   return canvas
 }
 function applyCurveCanvas(canvas,a){const lut=curveLut(a.params?.curvePoints).map(v=>Math.round(v*255)),ctx=canvas.getContext('2d'),pixels=ctx.getImageData(0,0,canvas.width,canvas.height);for(let i=0;i<pixels.data.length;i+=4){pixels.data[i]=lut[pixels.data[i]];pixels.data[i+1]=lut[pixels.data[i+1]];pixels.data[i+2]=lut[pixels.data[i+2]]}ctx.putImageData(pixels,0,0)}
-async function projectImageMask(layer,image,transform,canvas){
-  return drawImageMask(layer,image,transform,canvas,await ensureMaskCanvas(layer))
+async function projectImageMask(layer,image,transform,canvas,project=state){
+  return drawImageMask(layer,image,transform,canvas,await ensureMaskCanvas(layer),project)
 }
-function drawImageMask(layer,image,transform,canvas,base){
+function drawImageMask(layer,image,transform,canvas,base,project=state){
   const ctx=canvas.getContext('2d');
   const width=image.naturalWidth,height=image.naturalHeight;
   const feather=Number(layer.maskFeather)||0;
   ctx.save();
-  ctx.scale(canvas.width/state.width,canvas.height/state.height);
+  ctx.scale(canvas.width/project.width,canvas.height/project.height);
   ctx.transform(transform.a,transform.b,transform.c,transform.d,transform.e,transform.f);
   if(feather<=0)ctx.drawImage(base,0,0,width,height);
   else{
@@ -3683,21 +3903,21 @@ function drawImageMask(layer,image,transform,canvas,base){
     // Blur the erased pixels so feathering does not fade untouched image edges.
     ctx.fillRect(0,0,width,height);
     ctx.globalCompositeOperation='destination-out';
-    ctx.filter='blur('+(feather*canvas.width/state.width)+'px)';
+    ctx.filter='blur('+(feather*canvas.width/project.width)+'px)';
     ctx.drawImage(cached.hidden,0,0,width,height)
   }
   ctx.restore();
   return canvas
 }
-async function layerCanvas(layer,preview=null,{opacity=layerEffectiveOpacity(layer),adjustments=true,source=layer.src,imageMask=true}={}){
-  const width=preview?.width||state.width,height=preview?.height||state.height;
+async function layerCanvas(layer,preview=null,{project=state,opacity=layerEffectiveOpacity(layer),adjustments=true,source=layer.src,imageMask=true}={}){
+  const width=preview?.width||project.width,height=preview?.height||project.height;
   const buffer=slot=>preview?previewBuffer(layer,slot,width,height):mk(width,height);
-  const c=buffer(0),ctx=c.getContext('2d'),pixelScale=width/state.width;
+  const c=buffer(0),ctx=c.getContext('2d'),pixelScale=width/project.width;
   if(layer.type!=='image'||!source)return c;
-  const flat=flattenLayers(),idx=flat.indexOf(layer),img=await loadImage(source);
-  const transform=parentGroupMatrix(layer).multiply(layerRasterTransform(layer,img,state.width,state.height));
+  const flat=flattenLayers(project.layers),idx=flat.indexOf(layer),img=await loadImage(source);
+  const transform=parentGroupMatrix(layer,project.width,project.height,project.layers).multiply(layerRasterTransform(layer,img,project.width,project.height));
   ctx.save();
-  ctx.scale(width/state.width,height/state.height);
+  ctx.scale(width/project.width,height/project.height);
   ctx.globalAlpha=opacity;
   ctx.transform(transform.a,transform.b,transform.c,transform.d,transform.e,transform.f);
   if(adjustments)ctx.filter=filterForLayer(layer,flat,pixelScale);
@@ -3728,20 +3948,30 @@ async function layerCanvas(layer,preview=null,{opacity=layerEffectiveOpacity(lay
     }
   }
   if(imageMask&&hasImageMask(layer)){
-    const mask=await projectImageMask(layer,img,transform,buffer(3));
+    const mask=await projectImageMask(layer,img,transform,buffer(3),project);
     ctx.save();ctx.globalCompositeOperation='destination-in';
     ctx.drawImage(mask,0,0);ctx.restore()
   }
   return c
 }
+// 可直接合成已保存的换装工程，不切换或修改单图工作区。
+async function composeProjectCanvas(project=state){
+  const canvas=mk(project.width,project.height),ctx=canvas.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+  for(const layer of flattenLayers(project.layers).reverse()){
+    if(layer.type!=='image'||!layer.visible)continue;
+    const parents=ancestorGroups(layer,project.layers);
+    if(parents.some(g=>!g.visible))continue;
+    const opacity=parents.reduce((v,g)=>v*(g.opacity??1),layer.opacity??1);
+    ctx.drawImage(await layerCanvas(layer,null,{project,opacity}),0,0);
+  }
+  return canvas
+}
 async function exportComposite(){
   if(!state.originalSrc)return;
   const session=projectSession,revision=state.revision,original=state.originalSrc;
   try{
-    const canvas=mk(state.width,state.height),ctx=canvas.getContext('2d');
-    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
-    const layers=flattenLayers().filter(layer=>layer.type==='image'&&isLayerVisible(layer)).reverse();
-    for(const layer of layers)ctx.drawImage(await layerCanvas(layer),0,0);
+    const canvas=await composeProjectCanvas();
     const {blob,warnings}=await AIPhotoImageMetadata.encodeJpeg(canvas,original);
     if(projectSession!==session||state.revision!==revision)throw new Error('项目已改变，请重新导出');
     const stem=projectFileStem((state.originalName||'未命名项目').replace(/\.[^.]+$/,'')||'未命名项目');
@@ -4051,7 +4281,7 @@ async function writeProjectFolder(snapshot,root,session){
 }
 
 const SAVE_DB_NAME='aiphoto-workbench',SAVE_STORE='drafts',SAVE_KEY='current-project';
-const FOLDER_KEY='project-folder',RECENT_KEY='recent-projects',AUTOSAVE_MS=5*60*1000;
+const FOLDER_KEY='project-folder',RECENT_KEY='recent-projects',OUTFIT_KEY='outfit-workspace',AUTOSAVE_MS=5*60*1000;
 let saveChain=Promise.resolve(),pendingSaves=0,folderRoot=null,recentProjects=[];
 let closingSave=null,closingApproved=false;
 let projectSession={active:false,id:uid('project'),folder:null};
@@ -4183,9 +4413,23 @@ async function saveProject(manual=false){
   updateSaveStatus('saving');
   return queueSave(async()=>{
     if(session!==projectSession)return false;
-    let folder=null,diskError=accessError,draftError,draftSaved=false;
+    let folder=null,diskError=accessError,draftError,draftSaved=false,outfitSynced=false,outfitError=null;
     if(root){
-      try{folder=await writeProjectFolder(snapshot,root,session)}
+      try{
+        folder=await writeProjectFolder(snapshot,root,session);
+        const link=snapshot.project?.extensions?.outfit;
+        if(folder&&link?.resultId&&session===projectSession&&(state.revision||0)===revision){
+          try{
+            const canvas=await composeProjectCanvas();
+            const {blob}=await AIPhotoImageMetadata.encodeJpeg(canvas,state.originalSrc);
+            const info=await globalThis.AIPhotoOutfit?.syncReview?.(link,blob);
+            if(info){
+              outfitSynced=true;
+              globalThis.AIPhotoOutfitPanel?.reviewRefreshed?.(info);
+            }
+          }catch(error){outfitError=error}
+        }
+      }
       catch(error){diskError=error}
     }
     if(folder){
@@ -4204,7 +4448,10 @@ async function saveProject(manual=false){
         updateSaveStatus(folder?'saved':'dirty',folder?'已保存 · '+projectSavedTime(snapshot.savedAt):'已保存浏览器草稿')
       }else updateSaveStatus('dirty');
       if(manual){
-        if(folder)toast('项目已保存到 '+folder.name);
+        if(folder){
+          if(outfitError)toast('项目已保存，但审查图同步失败：'+outfitError.message);
+          else toast('项目已保存到 '+folder.name+(outfitSynced?'，审查图已刷新':''));
+        }
         else if(diskError)showSaveRecovery(diskError,true);
         else toast('已保存浏览器草稿。选择项目文件夹后可写入本地，也可导出项目 ZIP。')
       }
@@ -4289,7 +4536,7 @@ function applyProject(p,savedAt,metadata={},directory=null){
     historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskTool:'paint',mode:null,
     compareOriginal:!!p.compareOriginal,dirty:false,revision:0
   });
-  generationTasks=generationTasks.filter(task=>task.owner==='batch');
+  generationTasks=generationTasks.filter(task=>task.owner!=='edit');
   renderGenerationStatus();renderAll();
   updateSaveStatus('saved','已恢复 · '+(savedAt?projectSavedTime(savedAt):'本地项目'))
 }
@@ -4321,9 +4568,17 @@ async function loadProject(snapshot,directory=null,{confirmed=false}={}){
   }
   return true
 }
-async function openProjectDirectory(directory){
+async function openProjectDirectory(directory,options={}){
   const snapshot=await readProjectFolder(directory);
-  if(await loadProject(snapshot,directory))toast('项目已打开')
+  if(options.outfit){
+    const project=snapshot.project||snapshot;
+    project.extensions={...(project.extensions||{}),outfit:{...options.outfit}};
+  }
+  if(await loadProject(snapshot,directory)){
+    toast('项目已打开'+(options.outfit?' · 保存后自动刷新审查图':''));
+    return true
+  }
+  return false
 }
 function openProjectList(){
   openModal('<h2>打开项目</h2><div class="modal-actions project-open-actions">'
@@ -4513,15 +4768,26 @@ function bindSave(){
   Promise.all([
     projectStore('readonly',store=>store.get(FOLDER_KEY)).catch(()=>null),
     projectStore('readonly',store=>store.get(RECENT_KEY)).catch(()=>null),
-    projectStore('readonly',store=>store.get(SAVE_KEY)).catch(()=>null)
-  ]).then(([root,recent,draft])=>{
+    projectStore('readonly',store=>store.get(SAVE_KEY)).catch(()=>null),
+    projectStore('readonly',store=>store.get(OUTFIT_KEY)).catch(()=>null)
+  ]).then(async ([root,recent,draft,outfit])=>{
     if(!folderRoot&&root?.handle)folderRoot=root.handle;
     if(!folderRoot&&root?.path&&window.AIPhotoDesktop)folderRoot=window.AIPhotoDesktop.dirHandle(root.path);
     if(!recentProjects.length&&Array.isArray(recent?.projects))recentProjects=recent.projects.map(item=>item&&item.path&&!item.handle&&window.AIPhotoDesktop?{...item,handle:window.AIPhotoDesktop.dirHandle(item.path)}:item);
-    if(projectSession===session)offerRestore(draft)
+    if(projectSession!==session)return;
+    const outfitTime=outfit?.savedAt?Date.parse(outfit.savedAt):0,draftTime=draft?.savedAt?Date.parse(draft.savedAt):0;
+    if(outfit&&outfit.projectId&&outfitTime>=draftTime){
+      let resumed=false;
+      if(window.AIPhotoOutfitPanel?.resumePending){
+        try{resumed=await window.AIPhotoOutfitPanel.resumePending(outfit)}catch(error){resumed=false}
+      }
+      if(resumed)return;
+      window.AIPhotoOutfitPanel?.offerRestore?.(outfit);
+    }
+    offerRestore(draft)
   })
 }
-function bindUI(){$('#chooseImages').onclick=()=>$('#fileInput').click();$('#chooseFolder').onclick=()=>$('#folderInput').click();$('#fileInput').onchange=e=>handleFiles(e.target.files);$('#folderInput').onchange=e=>handleFiles(e.target.files);$('#newLayerBtn').onclick=()=>openModal(`<h2>新建图层</h2><div class="preset-grid"><button class="preset-btn" id="blankLayer">空白图层</button><button class="preset-btn" id="uploadLayer">上传图片</button></div><div class="modal-actions"><button class="btn" data-close>取消</button></div>`);$('#newGroupBtn').onclick=newGroup;$('#ungroupBtn').onclick=ungroupSelectedLayers;$('#deleteSelectedBtn').onclick=deleteSelectedLayers;$('#settingsBtn').onclick=openSettings;$('#exportMenu').onclick=openExportMenu;$$('[data-adjust]').forEach(b=>b.onclick=()=>addAdjustment(b.dataset.adjust));$('#zoomIn').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current+.1,.05,8);fitStage()};$('#zoomOut').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current-.1,.05,8);fitStage()};$('#fitBtn').onclick=()=>{state.zoom=null;resetStagePan();fitStage()};$('#actualSizeBtn').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#zoomLabel').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#checkerBtn').onclick=()=>{$('#stage').classList.toggle('result-mode');toast('已切换透明背景显示')};$('#modalBackdrop').onclick=e=>{if(e.target===$('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(state.mode==='manual-split'){stopManualSplit();return}state.selectedElements.clear();state.selectedLayers.clear();state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderBoxes();renderLayers();renderProperties()}else if((e.key==='Delete'||e.key==='Backspace')&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop').classList.contains('open')&&$('#app').dataset.workspace!=='batch'&&state.selectedLayers.size){e.preventDefault();[...state.selectedLayers].forEach(deleteLayer)}});let dragDepth=0;const batchWorkspaceActive=()=>$('#app')?.dataset.workspace==='batch';document.addEventListener('dragenter',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth++;$('#dropOverlay').classList.add('show')});document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('dragleave',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth--;if(dragDepth<=0)$('#dropOverlay').classList.remove('show')});document.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#dropOverlay').classList.remove('show');if(batchWorkspaceActive())return;handleFiles(e.dataTransfer.files)});window.addEventListener('resize',()=>{if(batchWorkspaceActive())return;fitStage()});bindModalDynamic();bindCanvas()}
+function bindUI(){$('#chooseImages').onclick=()=>$('#fileInput').click();$('#chooseFolder').onclick=()=>$('#folderInput').click();$('#fileInput').onchange=e=>handleFiles(e.target.files);$('#folderInput').onchange=e=>handleFiles(e.target.files);$('#newLayerBtn').onclick=()=>openModal(`<h2>新建图层</h2><div class="preset-grid"><button class="preset-btn" id="blankLayer">空白图层</button><button class="preset-btn" id="uploadLayer">上传图片</button></div><div class="modal-actions"><button class="btn" data-close>取消</button></div>`);$('#newGroupBtn').onclick=newGroup;$('#ungroupBtn').onclick=ungroupSelectedLayers;$('#deleteSelectedBtn').onclick=deleteSelectedLayers;$('#settingsBtn').onclick=openSettings;$('#exportMenu').onclick=openExportMenu;$$('[data-adjust]').forEach(b=>b.onclick=()=>addAdjustment(b.dataset.adjust));$('#zoomIn').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current+.1,.05,8);fitStage()};$('#zoomOut').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current-.1,.05,8);fitStage()};$('#fitBtn').onclick=()=>{state.zoom=null;resetStagePan();fitStage()};$('#actualSizeBtn').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#zoomLabel').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#checkerBtn').onclick=()=>{$('#stage').classList.toggle('result-mode');toast('已切换透明背景显示')};$('#modalBackdrop').onclick=e=>{if(e.target===$('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(state.mode==='manual-split'){stopManualSplit();return}state.selectedElements.clear();state.selectedLayers.clear();state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderBoxes();renderLayers();renderProperties()}else if((e.key==='Delete'||e.key==='Backspace')&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop').classList.contains('open')&&generationWorkspace()==='edit'&&state.selectedLayers.size){e.preventDefault();[...state.selectedLayers].forEach(deleteLayer)}});let dragDepth=0;const batchWorkspaceActive=()=>generationWorkspace()!=='edit';document.addEventListener('dragenter',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth++;$('#dropOverlay').classList.add('show')});document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('dragleave',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth--;if(dragDepth<=0)$('#dropOverlay').classList.remove('show')});document.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#dropOverlay').classList.remove('show');if(batchWorkspaceActive())return;handleFiles(e.dataTransfer.files)});window.addEventListener('resize',()=>{if(batchWorkspaceActive())return;fitStage()});bindModalDynamic();bindCanvas()}
 function bindModalDynamic(){document.addEventListener('click',e=>{if(e.target.id==='blankLayer'){closeModal();newBlankLayer()}if(e.target.id==='uploadLayer'){closeModal();$('#layerImageInput').click()}if(e.target.id==='expMerge'){}if(e.target.id==='exportMenu'){openExportMenu()}});$('#layerImageInput').onchange=async e=>{await handleFiles(e.target.files);e.target.value=''};const observer=new MutationObserver(()=>{const b=$('#exportMenu');if(b&&!b._bound){b._bound=true;b.onclick=openExportMenu}});observer.observe($('#contextActions'),{childList:true})}
 function bindCanvas(){
   const stage=$('#stage');let drag=null;
@@ -4636,7 +4902,7 @@ function bindCanvas(){
     state._panPointer=null;state.lastPointer=null;renderBoxes()
   };
   document.addEventListener('keydown',e=>{
-    if((e.code!=='Space'&&e.key!==' ')||spaceKeyControl(e)||$('#modalBackdrop').classList.contains('open')||$('#app').dataset.workspace==='batch')return;
+    if((e.code!=='Space'&&e.key!==' ')||spaceKeyControl(e)||$('#modalBackdrop').classList.contains('open')||generationWorkspace()!=='edit')return;
     e.preventDefault();
     if(spacePan)return;
     spacePan=true;area.classList.add('space-pan');
@@ -4673,16 +4939,18 @@ function bindCanvas(){
   area.addEventListener('wheel',e=>{
     if(!state.originalSrc)return;
     e.preventDefault();
-    const unit=e.deltaMode===1?18:e.deltaMode===2?area.clientHeight:1;
-    const delta=clamp(e.deltaY*unit,-240,240);
     const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();
-    zoomCanvasAt(current*Math.exp(-delta*.0015),e.clientX,e.clientY)
+    zoomCanvasAt(AIPhotoWorkspace.wheelScale(e,current,area.clientHeight),e.clientX,e.clientY)
   },{passive:false})
 }
 (async function bootWorkbench(){
   if(window.AIPhotoDesktop?.bootstrap&&!(await window.AIPhotoDesktop.bootstrap()))return;
   $('#editWorkspaceBtn').onclick=()=>{
-    try{window.AIPhotoBatchPanel?.close?.()}catch(_){}
+    window.AIPhotoWorkspace?.switchWorkspace('edit').catch(error=>toast(error.message))
+  };
+  $('#outfitBtn').onclick=()=>{
+    if(!window.AIPhotoOutfitPanel)return toast('换装脚本未加载，请重启工作台服务并刷新');
+    AIPhotoOutfitPanel.open().catch(e=>toast(e.message))
   };
   $('#batchRetouchBtn').onclick=()=>{
     const fail=error=>openModal('<h2>暂时无法打开批量修图</h2><p>'+escapeHtml(error?.message||String(error))

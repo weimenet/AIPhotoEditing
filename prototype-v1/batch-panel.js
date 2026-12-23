@@ -19,108 +19,33 @@
   const pendingUrls=new Map();
   let jobThumbUrls={};
   let panel=null, skillDraft=null, error='', notice='', lastUncertain=0, selectedJobId=null;
-  const compare={linked:true,before:emptySide(),after:emptySide(),stack:emptySide(),review:emptySide()};
-  let drag=null, keyBound=false, switching=false;
+  const workspace=AIPhotoWorkspace;
+  const {switchWorkspace,paneStatusHtml,emptySide}=workspace;
+  const inBatch=()=>generationWorkspace()==='batch';
+  const canUpload=()=>!controller.state().batch;
+  const paneFileInput=side=>panel.querySelector('#'+(side==='before'?'batchSampleBefore':'batchSampleAfter'));
+  let keyBound=false,compare,viewer,reviewPair;
+  let fitLoadedSide,refitCompare,renderCompare,closeSampleStack,paneOf,renderComparison,fitSide;
   const controller=AIPhotoBatchWorkbench.createController({update:()=>refresh()});
 
-  function emptySide(){return {src:'',name:'',objectUrl:null,w:0,h:0,scale:1,panX:0,panY:0,fitted:true,checker:false}}
-
-  /* ── 工作区切换（顶部/底部固定，主体按工作区重构） ───────────────── */
-  const appEl=()=>$('#app');
-  const inBatch=()=>appEl()?.dataset.workspace==='batch';
-  function mountFooter(mode){
-    const footer=$('#appFooter');if(!footer)return;
-    const host=mode==='batch'?panel?.querySelector('.batch-col.batch-pending'):$('.sidebar');
-    if(host&&footer.parentElement!==host)host.appendChild(footer);
-  }
-  function setWorkspace(mode){
-    const app=appEl();if(!app)return;
-    app.dataset.workspace=mode;
-    mountFooter(mode);
-    if(typeof renderGenerationStatus==='function')renderGenerationStatus();
-    if(mode==='batch')requestAnimationFrame(()=>refitCompare());
-    else if(typeof fitStage==='function')fitStage();
-  }
-  /* 切换工作区前先把单图编辑里未保存的改动写入项目；批量侧本身逐步落盘。 */
-  async function saveBeforeSwitch(){
-    const flush=globalThis.AIPhotoFlushSave;
-    if(typeof flush!=='function')return;
-    try{await flush()}catch(_){}
-  }
-  async function switchWorkspace(mode){
-    if(switching)return false;
-    switching=true;
-    try{
-      await saveBeforeSwitch();
-      setWorkspace(mode);
-      return true;
-    }finally{switching=false}
-  }
-
-  /* ── 骨架 ─────────────────────────────────────────────────────── */
-  function paneStatusHtml(side,title){
-    const sync=side==='after'?`<button type="button" class="btn icon" id="batchLinkBtn" aria-pressed="true" aria-label="同步控制" title="同步控制：缩放或拖动时同步原图与修好样图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.6 13.4a4 4 0 0 0 5.66 0l2.1-2.1a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M13.4 10.6a4 4 0 0 0-5.66 0l-2.1 2.1a4 4 0 0 0 5.66 5.66l1-1"/></svg></button>`:'';
-    return `<div class="canvas-status batch-pane-status" data-side="${side}">
-      <div class="toolbar-group zoom-group">
-        <button type="button" class="btn icon" data-pane-checker="${side}" aria-pressed="false" aria-label="透明棋盘格" title="透明棋盘格"><span class="checker"></span></button>
-        <span class="divider"></span>
-        <button type="button" class="btn icon" data-cmp-zoom="out" data-cmp-side="${side}" aria-label="缩小${title}" title="缩小">−</button>
-        <span class="zoom" data-pane-zoom="${side}">—</span>
-        <button type="button" class="btn icon" data-cmp-zoom="in" data-cmp-side="${side}" aria-label="放大${title}" title="放大">+</button>
-        <button type="button" class="btn" data-cmp-zoom="fit" data-cmp-side="${side}" title="适应窗口">适应</button>
-        <button type="button" class="btn" data-cmp-zoom="actual" data-cmp-side="${side}" title="按实际像素 1:1 显示">1:1</button>
-      </div>
-      ${side==='review'?'<select id="batchReviewVersion" aria-label="成片版本" hidden></select>':sync}
-    </div>`;
-  }
-  function paneHtml(side,title,inputId){
-    return `<div class="batch-pane" data-side="${side}">
-      <div class="batch-pane-head">
-        <span class="batch-pane-title">${title}</span>
-        <span class="batch-pane-name" data-pane-name="${side}"></span>
-        <button type="button" class="btn batch-pane-change" data-pane-change="${side}" hidden>更换</button>
-        ${side==='after'?'<button type="button" class="btn batch-pane-change" id="batchStackBtn" data-stack="open" aria-controls="batchSampleStack" hidden>叠加对比</button>':''}
-      </div>
-      <div class="batch-pane-view" data-side="${side}">
-        <img class="batch-pane-img" alt="${title}" draggable="false" hidden>
-        <div class="batch-pane-empty" data-pane-empty="${side}"><span>拖拽图片到此处</span><span>或点击上传${title}</span></div>
-        <input id="${inputId}" type="file" accept="image/*" hidden>
-      </div>
-      ${paneStatusHtml(side,title)}
-    </div>`;
-  }
-  function shellHtml(){
-    return `<aside class="batch-col batch-pending">
-      <header class="batch-col-head"><h2>待修区</h2><span class="batch-col-meta" id="batchPendingCount"></span>
-        <button type="button" class="btn" data-review="start" hidden>审查成片</button>
-      </header>
-      <div class="batch-pending-body">
-        <div class="batch-drop" id="batchDropZone" role="button" tabindex="0" aria-label="上传待修图片">
+  function build(){
+    const host=$('#batchWorkspace');
+    if(!host)throw new Error('批量修图工作区未就绪');
+    panel=workspace.mount(host,{
+      id:'batchRetouchPanel',leftTitle:'待修区',rightTitle:'任务',taskId:'batchTaskBody',
+      actions:btn('new','新建批次')+btn('open','打开批次'),
+      context:'<button type="button" class="btn" data-review="start" hidden>审查成片</button>',
+      leftTools:'<span class="batch-col-meta" id="batchPendingCount"></span>',
+      pending:`        <div class="batch-drop" id="batchDropZone" role="button" tabindex="0" aria-label="上传待修图片">
           <span class="batch-drop-plus">＋</span>
           <span>拖拽图片到此处，或点击上传</span>
           <input id="batchSourceFiles" type="file" accept="image/*" multiple hidden>
         </div>
         <div class="batch-thumbs" id="batchThumbs"></div>
-        <p class="batch-pending-empty" id="batchPendingEmpty">还没有待修图片</p>
-      </div>
-    </aside>
-    <section class="batch-col batch-compare">
-      <div class="batch-compare-panes">
-        ${paneHtml('before','原图','batchSampleBefore')}
-        ${paneHtml('after','修好样图','batchSampleAfter')}
-        <section class="batch-preview" id="batchSampleStack" aria-label="样图叠加对比" hidden>
-          <div class="batch-pane-head">
-            <strong class="batch-pane-title" aria-live="polite"></strong>
-            <span class="batch-pane-name"></span>
-            <button type="button" class="btn canvas-compare" data-stack="compare" aria-pressed="false">
-              ${$('#compareBtn svg').outerHTML}<span>对比原图</span>
-            </button>
-            <button type="button" class="btn" data-stack="close" title="返回左右并排视图（Esc）">并排对比</button>
-          </div>
-          <div class="batch-pane-view" data-side="stack"></div>
-          ${paneStatusHtml('stack','样图')}
-        </section>
-        <section class="batch-preview" id="batchPreview" aria-label="批量审查" hidden>
+        <p class="batch-pending-empty" id="batchPendingEmpty">还没有待修图片</p>`,
+    });
+    const center=panel.querySelector('.batch-compare');
+    center.innerHTML=workspace.pairHtml('batch',{upload:true})+`        <section class="batch-preview" id="batchPreview" aria-label="批量审查" hidden>
           <div class="batch-pane-head">
             <strong class="batch-pane-title" id="batchReviewTitle" aria-live="polite"></strong>
             <span class="batch-col-meta" id="batchLocationHint" hidden>蓝色为定位参考，生成后自动确定回贴范围</span>
@@ -128,6 +53,7 @@
             <button type="button" class="btn canvas-compare" id="batchCompareBtn" data-review="compare" aria-pressed="false">
               ${$('#compareBtn svg').outerHTML}<span>对比原图</span>
             </button>
+            <button class="btn" data-review="layout" hidden>并排对比</button>
             <div class="batch-review-nav">
               <button type="button" class="btn" data-review="prev" title="上一张（←）">上一张</button>
               <span id="batchReviewCount"></span>
@@ -135,140 +61,17 @@
             </div>
             <button type="button" class="btn" data-review="close" title="关闭（Esc）">退出审查</button>
           </div>
+          <div id="reviewSplit" hidden></div>
           <div class="batch-pane-view" data-side="review">
             <span id="batchReviewMessage" role="status"></span>
           </div>
           ${paneStatusHtml('review','预览')}
-        </section>
-      </div>
-    </section>
-    <aside class="batch-col batch-tasks">
-      <header class="batch-col-head"><h2>任务</h2>
-        <div class="workbench-button-row">${btn('new','新建批次')}${btn('open','打开批次')}</div>
-      </header>
-      <div class="batch-task-body" id="batchTaskBody"></div>
-    </aside>`;
-  }
-  function build(){
-    const host=$('#batchWorkspace');
-    if(!host)throw new Error('批量修图工作区未就绪');
-    host.innerHTML=`<div id="batchRetouchPanel" class="batch-shell">${shellHtml()}</div>`;
-    panel=$('#batchRetouchPanel');
+        </section>`;
+    const preview=$('#batchPreview');
+    viewer=workspace.createPair(center.firstElementChild,{canUpload,review:preview});
+    ({compare,fitLoadedSide,refitCompare,renderCompare,closeSampleStack,paneOf,renderComparison,fitSide}=viewer);
     bindPanel();
   }
-
-  /* ── 对比区缩放 / 拖动 / 联动 ──────────────────────────────────── */
-  const paneOf=side=>panel.querySelector(`.batch-pane-view[data-side="${side}"]`);
-  const zoomTargets=side=>SIDES.includes(side)&&compare.linked?SIDES:[side];
-  function fitScale(side){
-    const s=compare[side],view=paneOf(side);
-    if(!view||!s.w||!s.h)return 1;
-    const w=Math.max(40,view.clientWidth-40),h=Math.max(40,view.clientHeight-40);
-    return clamp(Math.min(w/s.w,h/s.h),.02,8);
-  }
-  function fitSide(side){
-    const s=compare[side];if(!s.w)return;
-    s.scale=fitScale(side);s.panX=0;s.panY=0;s.fitted=true;
-  }
-  function fitLoadedSide(side){
-    const other=compare[side==='before'?'after':'before'];
-    if(!compare.linked||!other.w){fitSide(side);return}
-    if(other.fitted){fitAll();return}
-    const {scale,panX,panY}=other;
-    Object.assign(compare[side],{scale,panX,panY,fitted:false});
-  }
-  function fitAll(){
-    const ready=SIDES.filter(side=>compare[side].src&&compare[side].w);
-    if(!ready.length)return;
-    ready.forEach(fitSide);
-    if(compare.linked&&ready.length===2){
-      const both=Math.min(compare.before.scale,compare.after.scale);
-      compare.before.scale=both;compare.after.scale=both;
-    }
-  }
-  function refitCompare(){
-    if(!panel?.isConnected)return;
-    for(const side of ['stack','review']){
-      if(compare[side].w&&compare[side].fitted){fitSide(side);renderViewport(side)}
-    }
-    const ready=SIDES.filter(side=>compare[side].src&&compare[side].w);
-    if(!ready.length){renderCompare();return}
-    ready.forEach(side=>{if(compare[side].fitted)fitSide(side)});
-    if(compare.linked&&ready.length===2&&compare.before.fitted&&compare.after.fitted){
-      const both=Math.min(compare.before.scale,compare.after.scale);
-      compare.before.scale=both;compare.after.scale=both;
-    }
-    renderCompare();
-  }
-  function applyZoom(side,nextScale,ax=0,ay=0){
-    const source=compare[side],scale=clamp(nextScale,.02,16),ratio=scale/source.scale;
-    if(!Number.isFinite(ratio)||ratio<=0||Math.abs(ratio-1)<1e-4)return;
-    // 以操作侧画布中心为原点，只计算一次指针锚定后的偏移，两侧共用。
-    const panX=ax-(ax-source.panX)*ratio,panY=ay-(ay-source.panY)*ratio;
-    for(const key of zoomTargets(side)){
-      if(!compare[key].w)continue;
-      Object.assign(compare[key],{scale,panX,panY,fitted:false});
-      renderViewport(key);
-    }
-  }
-  function handleZoom(kind,side='before'){
-    const targets=zoomTargets(side);
-    if(kind==='fit'){
-      if(targets===SIDES)fitAll();else fitSide(side);
-      targets.forEach(renderViewport);return;
-    }
-    if(kind==='actual'){
-      for(const key of targets){
-        const s=compare[key];if(s.w){s.scale=1;s.panX=0;s.panY=0;s.fitted=false}
-      }
-      targets.forEach(renderViewport);return;
-    }
-    const factor=kind==='in'?1.25:1/1.25;
-    const ref=compare[side].w?side:targets.find(key=>compare[key].w);
-    if(ref)applyZoom(ref,compare[ref].scale*factor);
-  }
-  function toggleLink(){
-    compare.linked=!compare.linked;
-    if(compare.linked&&compare.before.w&&compare.after.w)fitLoadedSide('after');
-    renderCompare();
-  }
-  function onWheel(event,side){
-    const s=compare[side];if(!s.w)return;
-    event.preventDefault();
-    const view=event.currentTarget,rect=view.getBoundingClientRect();
-    const unit=event.deltaMode===1?18:event.deltaMode===2?rect.height:1;
-    const delta=clamp(event.deltaY*unit,-180,180);
-    applyZoom(side,s.scale*Math.exp(-delta*.0018),
-      event.clientX-rect.left-rect.width/2,event.clientY-rect.top-rect.height/2);
-  }
-  function onPanePointerDown(event,side){
-    const view=event.currentTarget,s=compare[side];
-    if(event.button!==0||!s.w)return;
-    drag={side,pointerId:event.pointerId,view,x:event.clientX,y:event.clientY};
-    view.classList.add('dragging');
-    try{view.setPointerCapture(event.pointerId)}catch(_){}
-    event.preventDefault();
-  }
-  function onPanePointerMove(event){
-    if(!drag||event.pointerId!==drag.pointerId)return;
-    const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
-    if(!dx&&!dy)return;
-    drag.x=event.clientX;drag.y=event.clientY;
-    const targets=zoomTargets(drag.side);
-    for(const key of targets){
-      const s=compare[key];if(!s.w)continue;
-      s.panX+=dx;s.panY+=dy;s.fitted=false;
-    }
-    targets.forEach(renderViewport);
-  }
-  function onPanePointerUp(event){
-    if(!drag||event.pointerId!==drag.pointerId)return;
-    const {view,pointerId}=drag;drag=null;
-    view.classList.remove('dragging');
-    try{if(view.hasPointerCapture(pointerId))view.releasePointerCapture(pointerId)}catch(_){}
-  }
-  const paneFileInput=side=>panel.querySelector('#'+(side==='before'?'batchSampleBefore':'batchSampleAfter'));
-  const canUpload=()=>!controller.state().batch;
 
   function setCompareSide(side,{src,name='',objectUrl=null}){
     closeSampleStack();
@@ -297,83 +100,6 @@
     compare.linked=true;
     if(panel)renderCompare();
   }
-  function renderViewport(side){
-    const s=compare[side];
-    const img=SIDES.includes(side)?paneOf(side).querySelector('.batch-pane-img'):(s.showOriginal?s.original:s.result);
-    if(img&&s.w){
-      img.style.width=s.w+'px';img.style.height=s.h+'px';
-      img.style.transform=`translate(-50%, -50%) translate(${s.panX.toFixed(2)}px, ${s.panY.toFixed(2)}px) scale(${s.scale})`;
-    }
-    img?.classList.toggle('show-checker',!!s.checker);
-    panel.querySelector(`[data-pane-checker="${side}"]`).setAttribute('aria-pressed',String(!!s.checker));
-    panel.querySelector(`[data-pane-zoom="${side}"]`).textContent=s.w?Math.round(s.scale*100)+'%':'—';
-  }
-  function renderCompare(){
-    if(!panel?.isConnected)return;
-    const link=$('#batchLinkBtn');if(!link)return;
-    $('#batchStackBtn').hidden=!compare.before.w||!compare.after.w;
-    link.classList.toggle('selected',compare.linked);
-    link.setAttribute('aria-pressed',String(compare.linked));
-    const locked=!!controller.state().batch;
-    for(const side of SIDES){
-      const s=compare[side],view=paneOf(side);
-      if(!view)continue;
-      const img=view.querySelector('.batch-pane-img'),empty=view.querySelector('.batch-pane-empty');
-      const name=panel.querySelector(`[data-pane-name="${side}"]`),change=panel.querySelector(`[data-pane-change="${side}"]`);
-      view.classList.toggle('is-locked',locked);
-      if(s.src&&s.w){
-        if(img.getAttribute('src')!==s.src)img.setAttribute('src',s.src);
-        img.hidden=false;empty.hidden=true;
-      }else{
-        img.hidden=true;if(img.hasAttribute('src'))img.removeAttribute('src');empty.hidden=false;
-      }
-      renderViewport(side);
-      if(name)name.textContent=s.name||'';
-      if(change)change.hidden=!s.src||locked;
-    }
-  }
-
-  function renderComparison(side,toggle,returnLabel){
-    const s=compare[side];
-    toggle.disabled=!s.original;
-    toggle.classList.toggle('selected',!!s.showOriginal);
-    toggle.setAttribute('aria-pressed',String(!!s.showOriginal));
-    toggle.querySelector('span').textContent=s.showOriginal?returnLabel:'对比原图';
-    if(s.result)s.result.hidden=!!s.showOriginal;
-    if(s.original)s.original.hidden=!s.showOriginal;
-    renderViewport(side);
-  }
-  function renderSampleStack(){
-    const host=$('#batchSampleStack'),s=compare.stack;
-    const source=s.showOriginal?compare.before:compare.after;
-    host.querySelector('.batch-pane-title').textContent=s.showOriginal?'原图':'修好样图';
-    const name=host.querySelector('.batch-pane-name');
-    name.textContent=name.title=source.name;
-    renderComparison('stack',host.querySelector('[data-stack="compare"]'),'返回修好样图');
-  }
-  function openSampleStack(){
-    if(!compare.before.w||!compare.after.w||compare.stack.w)return;
-    const {w,h,scale,panX,panY,fitted,checker}=compare.after;
-    const [original,result]=SIDES.map(side=>paneOf(side).querySelector('img').cloneNode(false));
-    Object.assign(compare.stack,{w,h,scale,panX,panY,fitted,checker,original,result});
-    paneOf('stack').replaceChildren(original,result);
-    $('#batchSampleStack').hidden=false;
-    if(fitted)fitSide('stack');
-    renderSampleStack();
-    renderPreview();
-    $('[data-stack="compare"]').focus({preventScroll:true});
-  }
-  function closeSampleStack(){
-    if(!compare.stack.w)return;
-    if(drag?.side==='stack')onPanePointerUp(drag);
-    compare.stack=emptySide();
-    paneOf('stack').replaceChildren();
-    $('#batchSampleStack').hidden=true;
-    renderPreview();
-    $('#batchStackBtn').focus({preventScroll:true});
-  }
-
-  /* ── 上传：待修区 / 样图对比 ───────────────────────────────────── */
   async function addPendingFiles(fileList){
     const files=[...(fileList||[])].filter(isImageFile);
     if(!files.length){say('请选择图片文件');return}
@@ -520,7 +246,7 @@
     }
     const badge=editStep==='analyze'?'检查中':approved?'已完成':hasSkill?'待编辑修正':busy==='分析样图'?'分析中':batch?'待分析':'待开始';
     return `<section class="batch-stage" data-stage="analyze" data-state="${approved&&editStep!=='analyze'?'done':'on'}">
-      <div class="batch-stage-head"><h3><span class="batch-step">1</span>自动分析</h3><span class="batch-stage-badge">${badge}</span></div>
+      ${workspace.stageHead(1,'自动分析',badge)}
       ${body}
     </section>`;
   }
@@ -574,7 +300,7 @@
       body='<p class="small batch-comment">完成自动分析后，可在这里检查并修正每条修图规则。</p>';
     }
     return `<section class="batch-stage" data-stage="refine" data-state="${approved?'done':hasSkill?'on':'off'}">
-      <div class="batch-stage-head"><h3><span class="batch-step">2</span>编辑修正</h3><span class="batch-stage-badge">${approved?'已确认':hasSkill?'待确认':'未开始'}</span></div>
+      ${workspace.stageHead(2,'编辑修正',approved?'已确认':hasSkill?'待确认':'未开始')}
       ${body}
     </section>`;
   }
@@ -620,7 +346,7 @@
   function runStage(batch,busy,pause,deferred,active){
     if(!batch?.approved){
       return `<section class="batch-stage" data-stage="run" data-state="off">
-        <div class="batch-stage-head"><h3><span class="batch-step">3</span>批量执行</h3><span class="batch-stage-badge">未开始</span></div>
+        ${workspace.stageHead(3,'批量执行','未开始')}
         <p class="small batch-comment">确认 Skill 后，可逐张分析待修图并开始批量修图。</p>
       </section>`;
     }
@@ -637,7 +363,7 @@
     const allDone=jobs.length>0&&done===jobs.length;
     const badge=locating?'分析中':rendering?'修图中':!jobs.length?'待上传':allDone?'已完成':'进行中';
     return `<section class="batch-stage" data-stage="run" data-state="${allDone?'done':jobs.length?'on':'off'}">
-      <div class="batch-stage-head"><h3><span class="batch-step">3</span>批量执行</h3><span class="batch-stage-badge">${badge}</span></div>
+      ${workspace.stageHead(3,'批量执行',badge)}
       <div class="tool-row-buttons">
         ${btn('locate','逐张分析待修图',!!busy||!pending,true)}
         ${btn('render','开始批量修图',!!busy||!ready||!!pending||!!issues,true)}
@@ -651,9 +377,8 @@
     </section>`;
   }
   function taskHtml(){
-    const {batch,directory,busy,pause,deferred,active}=controller.state();
-    return `${directory?`<p class="small batch-location">批次目录：${esc(directory.path||directory.name)}</p>`:''}
-      <p class="batch-live small" aria-live="polite">${esc(busy?'正在'+busy+'…':notice)}</p>
+    const {batch,busy,pause,deferred,active}=controller.state();
+    return `<p class="batch-live small" aria-live="polite">${esc(busy?'正在'+busy+'…':notice)}</p>
       ${error?`<p class="batch-error" role="alert">${esc(error)}</p>`:''}
       ${analyzeStage(batch,busy)}
       ${refineStage(batch,busy)}
@@ -665,17 +390,26 @@
     $('[data-review="start"]').hidden=!jobs.length||!!r.output;
     host.hidden=!r.job;
     $('#batchSampleStack').inert=!!r.job;
-    panel.querySelectorAll('.batch-pane').forEach(pane=>pane.inert=!!r.job||!!compare.stack.w);
+    panel.querySelector('.batch-compare-panes').inert=!!r.job;
+    const split=$('#reviewSplit');
+    split.hidden=!r.split;
+    paneOf('review').hidden=!!r.split;
+    host.querySelector('.batch-pane-status[data-side="review"]').hidden=!!r.split;
+    const layout=host.querySelector('[data-review="layout"]');
+    layout.hidden=!r.original;
+    layout.textContent=r.split?'叠合对比':'并排对比';
     if(!r.job)return;
     const index=jobs.findIndex(job=>job.id===r.job.id);
     const version=$('#batchReviewVersion');
+    const versionHost=r.split?host.querySelector('.batch-pane-head'):host.querySelector('.batch-pane-status[data-side="review"]');
+    if(version.parentElement!==versionHost)versionHost.append(version);
     const entries=versionsOf(jobs[index]||r.job);
     version.hidden=!r.output||entries.length<2;
     if(!version.hidden){
       version.innerHTML=entries.map((item,i)=>item.review?`<option value="${i}">${i===entries.length-1?'当前':'历史'} V${i+1}</option>`:'').reverse().join('');
       version.value=String(r.index);
     }
-    $('#batchReviewTitle').textContent=r.output?(r.showOriginal?'原图':'成片'):'选区';
+    $('#batchReviewTitle').textContent=r.split?'成片审查':r.output?(r.showOriginal?'原图':'成片'):'选区';
     $('#batchLocationHint').hidden=r.output||!r.job.plan?.regions?.some(region=>region.method==='generate');
     $('#batchReviewName').textContent=$('#batchReviewName').title=r.job.name;
     $('#batchReviewMessage').textContent=r.message;
@@ -685,16 +419,17 @@
     $('[data-review="next"]').disabled=index<0||index>=jobs.length-1;
     $('[data-review="close"]').textContent=r.output?'退出审查':'关闭预览';
     const toggle=$('#batchCompareBtn');
-    toggle.hidden=!r.output;
+    toggle.hidden=!r.output||!!r.split;
     renderComparison('review',toggle,'返回成片');
   }
 
   function refresh(){
-    const {batch,busy}=controller.state();
+    const {batch,busy,directory}=controller.state();
     const uncertain=batch?.jobs.filter(job=>job.status==='uncertain').length||0;
     if(uncertain>lastUncertain&&(!inBatch()||$('#modalBackdrop').classList.contains('open')))say('批量修图有图片需要纠正定位');
     lastUncertain=uncertain;
     if(!panel?.isConnected)return;
+    workspace.setTitle(panel,directory?.name||directory?.path||'未命名批次',directory?.path);
     const body=$('#batchTaskBody');
     const active=document.activeElement;
     const focusInfo=body&&body.contains(active)?{
@@ -705,6 +440,9 @@
     const scroll=body?body.scrollTop:0;
     if(body){
       body.innerHTML=taskHtml();
+      const footer=panel.querySelector('.workspace-task-actions');
+      const commands=body.querySelectorAll('.batch-stage > .tool-row-buttons > .primary, [data-batch-action="pause"]');
+      footer.replaceChildren(...commands);
       body.scrollTop=scroll;
     }
     if(focusInfo){
@@ -720,7 +458,7 @@
       }
     }
     for(const action of ['new','open']){
-      const button=panel.querySelector(`.batch-col-head [data-batch-action="${action}"]`);
+      const button=panel.querySelector(`.workbench-options [data-batch-action="${action}"]`);
       if(button)button.disabled=!!busy;
     }
     renderThumbs();
@@ -741,11 +479,6 @@
     });
     panel.querySelectorAll('.batch-pane-view').forEach(view=>{
       const side=view.dataset.side;
-      view.addEventListener('wheel',event=>onWheel(event,side),{passive:false});
-      view.addEventListener('pointerdown',event=>onPanePointerDown(event,side));
-      view.addEventListener('pointermove',onPanePointerMove);
-      view.addEventListener('pointerup',onPanePointerUp);
-      view.addEventListener('pointercancel',onPanePointerUp);
       if(!SIDES.includes(side))return;
       view.addEventListener('click',event=>{
         if(compare[side].src||!canUpload()||event.target.closest('input'))return;
@@ -788,14 +521,6 @@
     });
   }
   function onClick(event){
-    const stackAction=event.target.closest('[data-stack]')?.dataset.stack;
-    if(stackAction==='open')return openSampleStack();
-    if(stackAction==='close')return closeSampleStack();
-    if(stackAction==='compare'){
-      compare.stack.showOriginal=!compare.stack.showOriginal;
-      renderSampleStack();
-      return;
-    }
     const reviewButton=event.target.closest('[data-review]');
     if(reviewButton){reviewAction(reviewButton.dataset.review);return}
     const remove=event.target.closest('[data-remove-rule]');
@@ -816,15 +541,6 @@
       }).finally(()=>{if(actionButton.isConnected)actionButton.disabled=false});
       return;
     }
-    const checkerButton=event.target.closest('[data-pane-checker]');
-    if(checkerButton){
-      const s=compare[checkerButton.dataset.paneChecker];
-      if(s){s.checker=!s.checker;renderViewport(checkerButton.dataset.paneChecker)}
-      return;
-    }
-    const zoomButton=event.target.closest('[data-cmp-zoom]');
-    if(zoomButton){handleZoom(zoomButton.dataset.cmpZoom,zoomButton.dataset.cmpSide||'before');return}
-    if(event.target.closest('#batchLinkBtn')){toggleLink();return}
     const changeButton=event.target.closest('[data-pane-change]');
     if(changeButton){if(canUpload())paneFileInput(changeButton.dataset.paneChange)?.click();return}
     const thumbRemove=event.target.closest('[data-thumb-remove]');
@@ -890,15 +606,41 @@
   /* ── 预览 ─────────────────────────────────────────────────────── */
   function closePreview(){
     if(!compare.review.job)return;
-    if(drag?.side==='review')onPanePointerUp(drag);
+    viewer.stopDrag();
+    if(reviewPair){
+      reviewPair.stopDrag();
+      reviewPair.showPair({before:{title:'原图'},after:{title:'成片'}});
+    }
+    for(const url of compare.review.urls||[])URL.revokeObjectURL(url);
     compare.review.result?.remove();
     compare.review.original?.remove();
     compare.review=emptySide();
     renderPreview();
   }
+  function setReviewLayout(split,saved){
+    const r=compare.review;
+    r.split=split;
+    renderPreview();
+    const container=$('#reviewSplit');
+    if(!split){
+      if(r.fitted)fitSide('review');
+      renderPreview();return;
+    }
+    if(!reviewPair){
+      container.innerHTML=workspace.pairHtml('review',{stack:false});
+      reviewPair=workspace.createPair(container.firstElementChild);
+    }
+    if(r.pairLoaded){reviewPair.refitCompare();return}
+    r.pairLoaded=true;
+    reviewPair.showPair({
+      before:{title:'原图',name:r.job.name,load:()=>r.original.src},
+      after:{title:'成片',name:r.job.name,load:()=>r.result.src}
+    },saved);
+  }
   function reviewAction(action){
     const r=compare.review;
     if(action==='close'){closePreview();return}
+    if(action==='layout'&&r.original){setReviewLayout(!r.split);return}
     if(action==='compare'){
       if(r.original){r.showOriginal=!r.showOriginal;renderPreview()}
       return;
@@ -908,10 +650,13 @@
       :jobs[jobs.findIndex(item=>item.id===r.job.id)+(action==='next'?1:-1)];
     if(job)void showPreview(job);
   }
-  async function loadReviewImage(job,original){
-    const url=URL.createObjectURL(await controller.previewFile(job,original));
-    try{return await AIPhotoBatchEdit.loadImage(url)}
-    finally{URL.revokeObjectURL(url)}
+  async function loadReviewImage(review,job,original){
+    const file=await controller.previewFile(job,original);
+    if(compare.review!==review)throw Error('预览已关闭');
+    // 并排模式稍后还会引用同一张图，退出审查时再统一释放。
+    const url=URL.createObjectURL(file);
+    (review.urls??=[]).push(url);
+    return AIPhotoBatchEdit.loadImage(url);
   }
   function selectionPreview(image,job){
     const canvas=AIPhotoBatchEdit.preview(image,900),ctx=canvas.getContext('2d');
@@ -927,6 +672,7 @@
   }
   async function showPreview(job,index=latestOutput(job)){
     const previous=compare.review;
+    const saved=previous.split&&previous.job.id===job.id?reviewPair.snapshot():null;
     closePreview();
     const r=compare.review;
     const output=index>=0;
@@ -935,8 +681,8 @@
     renderPreview();
     try{
       const [image,original]=await Promise.all([
-        loadReviewImage(output?versionsOf(job)[index]:job,!output),
-        r.output?loadReviewImage(job,true).catch(()=>null):null
+        loadReviewImage(r,output?versionsOf(job)[index]:job,!output),
+        r.output?loadReviewImage(r,job,true).catch(()=>null):null
       ]);
       // 切图或关闭后，旧请求不能覆盖当前画面。
       if(compare.review!==r)return;
@@ -955,6 +701,7 @@
         const {scale,panX,panY,fitted,checker}=previous;
         Object.assign(r,{scale,panX,panY,fitted,checker});
       }else fitSide('review');
+      if(previous.split&&original)setReviewLayout(true,saved);
     }catch(caught){
       if(compare.review!==r)return;
       r.message='预览加载失败：'+(caught.message||String(caught));
@@ -1114,7 +861,6 @@
 
   /* ── 打开 / 关闭 / 切换工作区 ─────────────────────────────────── */
   async function open(){
-    if(switching)return;
     if(!panel||!panel.isConnected){
       build();
       if(!keyBound){
@@ -1133,16 +879,16 @@
             reviewAction(event.key==='ArrowLeft'?'prev':'next');
           }
         },true);
-        window.addEventListener('resize',()=>{if(inBatch())refitCompare()});
+
       }
     }
-    if(!inBatch()&&!await switchWorkspace('batch'))return;
+    if(!await switchWorkspace('batch'))return;
     refresh();
     refitCompare();
     requestAnimationFrame(()=>refitCompare());
   }
   async function close(){
-    if(!panel||!inBatch())return;
+    if(generationWorkspace()==='edit')return;
     if(!await switchWorkspace('edit'))return;
   }
   function toggle(){
@@ -1150,5 +896,5 @@
     return open();
   }
 
-  globalThis.AIPhotoBatchPanel={open,close,toggle};
+  globalThis.AIPhotoBatchPanel={open,close,toggle,switchWorkspace};
 }());

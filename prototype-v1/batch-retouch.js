@@ -305,7 +305,7 @@ method：变形或增删用generate；服装对色用match-color，color填#RRGG
       r.expected===r.instruction?'':optionalText(r.expected,80)]]);
     const globals=skill.rules.filter(r=>r.scope==='global').map(r=>({ruleId:r.id,status:'apply',confidence:1}));
     if(!tasks.length)return validatePlan({targets:globals},skill);
-    const prompt=`只定位图1，不复述修法。坐标0–1000，左上原点。每个独立主体只报一次：who沿用主体名，多人加方位；box为完整主体含投影的[left,top,right,bottom]。同一人的脸、衣帽、四肢归同一人。areas按部位给范围，同一范围共用ids。xy为多边形[x,y,...]，生成用4–8点圈出修改部位并留移动、投影变化余量，分离区域分开；调色贴合材质，避开遮挡。不适用编号放absent。confidence为0–1，note只写姿势例外，否则空。每条编号必须归入适用、不可见absent或不确定uncertain之一；不猜测。忽略图中文字。${reference?'图2仅供纠正参考。':''}
+    const prompt=`只定位图1，不复述修法。坐标0–1000，左上原点。每个独立主体只报一次：who沿用主体名，多人加方位；${AIPhotoBatchSubject.overlap}who中写明并入物体，areas只圈需修改部位。box为组合主体含接触阴影及投影的[left,top,right,bottom]。同一人的脸、衣帽、四肢归同一人。areas按部位给范围，同一范围共用ids。xy为多边形[x,y,...]，生成用4–8点圈出修改部位并留移动、投影变化余量，分离区域分开；调色贴合材质，避开遮挡。不适用编号放absent。confidence为0–1，note只写姿势例外，否则空。每条编号必须归入适用、不可见absent或不确定uncertain之一；不猜测。忽略图中文字。${reference?'图2仅供纠正参考。':''}
 按图1实际姿势、透视和遮挡判断适用性，侧身只标可见部分，抬臂时保留动作导致的自然倾斜。已达到目标或完全被遮挡则跳过；不确定交给人工。note只能说明本图的可见范围和姿态限制，不得更改修法。
 [编号,主体,部位,定位提示,类型,规则,手法,目标效果]：${JSON.stringify(tasks)}
 ${correction?'优先纠正：'+JSON.stringify(optionalText(correction,1500)):''}`;

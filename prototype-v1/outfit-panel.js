@@ -1,0 +1,406 @@
+/* 复用批量三栏、工作区切换与工程打开逻辑。 */
+(function(){
+  'use strict';
+  const workspace=AIPhotoWorkspace,api=AIPhotoOutfit,esc=v=>escapeHtml(String(v??''));
+  const OUTFIT_KEY='outfit-workspace';
+  let host,root,projects=[],pi=0,ji=0,ri=0,view='refs',notice='',loading=false,rememberedKey='';
+  const queue=api.controller({update:render});
+  const labels={pending:'待生成',error:'失败',unconfirmed:'结果待确认',review:'待审查',done:'已完成'};
+  const jobLabel=j=>j.status!=='unconfirmed'&&j.status!=='done'&&j.warnings?.length?'需复核':labels[j.status]||j.status;
+  const disabled=flag=>flag?'disabled':'';
+  const button=(key,title,off=false,primary=false)=>`<button type="button" class="btn ${primary?'primary':''}" data-action="${key}" ${disabled(off)}>${title}</button>`;
+  const current=()=>projects[pi];
+  const job=()=>current()?.data.jobs[ji];
+  const count=p=>p.data.jobs.filter(j=>j.status==='done').length+'/'+p.data.jobs.length;
+  const status=p=>p.issue||p.error?'异常':p.phase||(!api.ready(p)?'待标注':p.data.jobs.some(j=>j.status==='error')?'有失败':p.data.jobs.some(j=>j.status==='unconfirmed')?'结果待确认':p.data.jobs.some(j=>j.status==='review')?'待审查':p.data.jobs.some(j=>j.status!=='done'&&j.warnings?.length)?count(p)+' · 需复核':count(p)+' 已完成');
+  const cache=new Map(),large=new Map();
+  const visible=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries)if(isIntersecting){
+      visible.unobserve(target);
+      if(target.isConnected)target.loadThumb();
+    }
+  },{rootMargin:'150px'});
+  let viewer,activePair='',collapsed=false;
+  const savedViews=new Map();
+  function source(dir,path,small=false){
+    const key=JSON.stringify([pi,dir.name,path]),pool=small?cache:large;
+    if(!pool.has(key)){
+      if(pool.size>=(small?120:4))pool.delete(pool.keys().next().value);
+      const request=AIPhotoBatchWorkbench.loadAsset(dir,path).then(async src=>small?
+        AIPhotoBatchEdit.preview(await AIPhotoBatchEdit.loadImage(src),144).toDataURL('image/jpeg',.85):src);
+      pool.set(key,request);
+      request.catch(()=>{if(pool.get(key)===request)pool.delete(key)});
+    }
+    return pool.get(key);
+  }
+  function thumbnail(img,dir,name){
+    img.loadThumb=async()=>{
+      try{
+        const src=await source(dir,name,true);
+        if(img.isConnected)img.src=src;
+      }catch(e){img.alt='无法预览';img.title=e.message}
+    };
+    visible.observe(img);
+  }
+
+  function preview(){
+    const p=current(),j=job(),r=p?.data.refs[ri];
+    const original=j?.assets?.foreground?.path;
+    const modes={
+      refs:['A 参考图',r?.name,p?.a,r?.name],
+      result:['审查图',j?.resultId,p?.store,j?.result],
+      foreground:['原始主体',j?.name,p?.store,original],
+      edit:['换装主体',j?.name,p?.store,j?.edit?.path],
+      background:['背景',j?.name,p?.store,j?.assets?.background?.path],
+      candidate:['未通过检查',j?.name,p?.store,j?.candidate?.path]
+    };
+    const key=modes[view]?.[3]?view:'refs',[title,name,dir,path]=modes[key];
+    const subjects=key==='edit'&&!!original;
+    const left=subjects?original:j?.name,leftDir=subjects?p?.store:p?.b;
+    const actions=host.querySelector('.outfit-views');
+    actions.hidden=!j;
+    actions.innerHTML=Object.entries(modes).filter(([k,m])=>k!=='candidate'||m[3])
+      .map(([k,m])=>button(k,k==='edit'?'主体对比':m[0],!m[3])).join('');
+    for(const b of actions.children){
+      const selected=b.dataset.action===key;
+      b.classList.toggle('selected',selected);
+      b.setAttribute('aria-pressed',String(selected));
+    }
+    const id=JSON.stringify([pi,ji,key,left,path]);
+    if(id===activePair)return;
+    if(activePair){
+      if(savedViews.size>=100)savedViews.delete(savedViews.keys().next().value);
+      savedViews.set(activePair,viewer.snapshot());
+    }
+    activePair=id;
+    const empty=p?.issue||'请在左侧选择作业文件夹';
+    viewer.showPair({
+      before:{title:subjects?'原始主体':'B 底图',name:j?.name,checker:subjects,empty,
+        load:left?()=>source(leftDir,left):null},
+      after:{title,name,checker:subjects||key==='foreground',empty:'参考图与成片预览',
+        load:path?()=>source(dir,path):null}
+    },savedViews.get(id)??(viewer.compare.stack.w?{stack:{}}:undefined));
+  }
+  function render(){
+    if(!host)return;
+    const p=current(),j=job(),data=p?.data,off=loading||queue.busy||queue.restoring;
+    const jobOff=loading||queue.restoring||queue.isWorking(p,j);
+    const left=host.querySelector('.batch-pending-body'),right=host.querySelector('.batch-task-body');
+    visible.disconnect();
+    const y=left.scrollTop,z=right.scrollTop;
+    workspace.setTitle(host,p?.path||'未选择作业文件夹');
+    host.querySelector('.workbench-options [data-action="choose"]').disabled=off;
+    host.querySelector('.workbench-options [data-action="save"]').disabled=off||!p||!!p.issue;
+    host.querySelector('.workbench-options [data-action="load"]').disabled=off;
+    host.querySelector('#outfitCount').textContent=projects.length+' 个项目';
+    const jobs=`${j?'<strong class="small">B · 底图 '+count(p)+'</strong>':''}
+      ${(data?.jobs||[]).map((x,i)=>`<button class="batch-thumb ${i===ji?'active':''}" data-job="${i}" data-status="${esc(x.status)}">
+        <img alt=""><span class="batch-thumb-body"><span class="batch-thumb-name">${esc(x.name)}</span>
+        <span class="batch-thumb-status">${esc(jobLabel(x))}</span></span></button>`).join('')}`;
+    left.innerHTML=`<button class="batch-drop" data-action="choose" ${disabled(off)}><span class="batch-drop-plus">＋</span>
+      ${loading?'正在识别目录…':'拖入或选择作业文件夹'}<small>支持父目录或单个 A / B 项目</small></button>
+      ${notice?'<div class="batch-error">'+esc(notice)+'</div>':''}
+      ${projects.map((x,i)=>`<button class="batch-thumb ${i===pi?'active':''}" data-project="${i}" aria-expanded="${i===pi&&!collapsed}" title="${esc(x.path)}">
+        <span class="batch-thumb-body"><span class="batch-thumb-name">${esc(x.path)}</span>
+        <span class="batch-thumb-status">${esc(status(x))}</span></span></button>${i===pi&&!collapsed?jobs:''}`).join('')}`;
+    left.querySelectorAll('[data-job] img').forEach((img,i)=>thumbnail(img,p.b,data.jobs[i].name));
+    const uses=data&&api.purposes(data.refs);
+    right.innerHTML=!p?`<section class="batch-stage"><h3>导入换装项目</h3>
+      <span class="small">A 放参考图，可用「全身搭配.txt」标注整组。B 放底图。每套参考应用到该项目的全部底图，工程保存到项目文件夹，审查通过的图片以 AI-&lt;底图文件名&gt;.jpg 输出到 C。</span></section>`:
+      p.issue?`<div class="batch-error">${esc(p.issue)}</div>`:`
+      <section class="batch-stage" data-state="on">${workspace.stageHead(1,'A · 参考用途')}
+        <span class="small">${data.groupUse?'整组参考「'+esc(data.groupUse)+'」。单张可改，清空后恢复整组用途。':'未标注图片可补充单品或整套穿搭的细节。也可在 A 放入「全身搭配.txt」标注整组。'}</span>
+        ${data.refs.map((r,i)=>`<div class="outfit-refs">
+          <button class="batch-thumb ${ri===i?'active':''}" data-ref="${i}" title="预览"><img alt=""></button>
+          <label class="batch-field"><span class="batch-thumb-name" title="${esc(r.name)}">${esc(r.name)}</span>
+          <input data-use="${i}" value="${esc(r.use)}" placeholder="${esc(uses[i]||'请填写用途')}" ${disabled(off)}></label></div>`).join('')}
+        <span id="outfitHint" class="batch-error"></span>
+        ${button('learn',data.analysis?'重新分析参考组':'分析参考组',off||!api.ready(p))}
+      </section>
+      <section class="batch-stage">${workspace.stageHead(2,'穿搭与上身比例')}
+        ${data.warning?'<span class="batch-error">'+esc(data.warning)+'</span>':''}
+        <label class="batch-field">分析结果<textarea data-text="analysis" rows="6" placeholder="开始后自动分析，也可以先分析再修改" ${disabled(off||!data.analysis)}>${esc(data.analysis)}</textarea></label>
+        <label class="batch-field">补充提示词<textarea data-text="note" rows="3" placeholder="例如，保留底图腰带和包包" ${disabled(off)}>${esc(data.note)}</textarea></label>
+      </section>
+      <section class="batch-stage">${workspace.stageHead(3,'执行与审查')}<strong>${esc(j?.name)}</strong>
+        <span class="small">${esc(p.phase||labels[j?.status]||j?.status)}${j?.output?' · '+esc(j.output):''}</span>
+        <span class="batch-error">${esc([p.error,j?.error,...(j?.warnings||[])].filter(Boolean).join(' · '))}</span>
+        ${j?.status==='unconfirmed'?'<span class="small">已停止等待，服务端结果尚未确认。点击「继续查询此图」会沿用保存的任务 ID，不会重新生成。</span>':''}
+        ${j?.status==='review'?button('approve','通过审查',jobOff||!api.ready(p)):''}
+        ${j?.resultId?button('restore-shadow','恢复阴影',off):''}
+        ${j?.resultId?button('open','单图修改',jobOff||!api.ready(p)):''}
+        ${button('single',j?.result||j?.output?'重新生成此图':j?.status==='unconfirmed'?'继续查询此图':j?.error?'重试此图':'仅生成此图',jobOff||!api.ready(p))}
+      </section>`;
+    right.querySelectorAll('[data-ref] img').forEach((img,i)=>thumbnail(img,p.a,data.refs[i].name));
+    host.querySelector('.workspace-task-actions').innerHTML=queue.restoring?button('tasks','生成记录'):queue.busy?
+      button('pause',queue.paused?'当前步骤完成后暂停':'暂停',queue.paused):
+      button('run',queue.paused?'继续就绪项目':'运行全部就绪项目',loading,true)+button('tasks','生成记录');
+    left.scrollTop=y;right.scrollTop=z;
+    sync();preview();remember();
+  }
+  function sync(){
+    const p=current(),usable=projects.filter(x=>api.ready(x)&&x.data.jobs.some(j=>j.status!=='done'&&j.status!=='review'));
+    const run=host.querySelector('[data-action="run"]');
+    if(run)run.disabled=loading||!usable.length;
+    const active=projects.find(x=>x.phase||x.data.jobs.some(y=>!labels[y.status]));
+    host.querySelector('#outfitProgress').textContent=queue.busy&&active?
+      (active.phase||active.data.jobs.find(y=>!labels[y.status])?.status)+' · '+count(active):projects.length?usable.length+' 个项目待运行':'';
+    if(!p||p.issue)return;
+    const uses=api.purposes(p.data.refs);
+    host.querySelectorAll('[data-use]').forEach((input,i)=>input.placeholder=uses[i]||'请填写用途');
+    host.querySelector('#outfitHint').textContent=api.ready(p)?'':'请为未明确用途的图片填写标注';
+    for(const key of ['learn','single','approve','open']){
+      const el=host.querySelector('[data-action="'+key+'"]');
+      if(el)el.disabled=loading||queue.restoring||!api.ready(p)||(key==='learn'?queue.busy:queue.isWorking(p,job()));
+    }
+    host.querySelector('[data-project="'+pi+'"] .batch-thumb-status').textContent=status(p);
+  }
+  async function ensureProjectRoot(){
+    if(typeof writableProjectRoot==='function'){
+      const dir=await writableProjectRoot(true);
+      if(dir)return dir;
+    }
+    throw Error('请先在设置中选择项目文件夹');
+  }
+  function remember(){
+    const p=current(),j=job();
+    if(!p||loading||queue.busy||typeof projectStore!=='function')return;
+    const desktop=!!window.AIPhotoDesktop;
+    const key=[p.path,p.data.id,j?.key||'',p.store?.name||''].join('|');
+    if(key===rememberedKey)return;
+    rememberedKey=key;
+    const record={id:OUTFIT_KEY,projectId:p.data.id,jobKey:j?.key||null,jobName:j?.name||null,path:p.path,
+      label:(p.store?.name||'换装工程')+' · '+p.path,savedAt:new Date().toISOString(),
+      workPath:desktop?root?.path||null:null,workHandle:desktop?null:root};
+    projectStore('readwrite',store=>store.put(record)).catch(()=>{rememberedKey=''});
+  }
+  async function load(handle,options={}){
+    if(loading||queue.busy)return;
+    loading=true;notice='';render();
+    try{
+      if(handle?.kind!=='directory')throw Error('请拖入一个文件夹');
+      const storeRoot=await ensureProjectRoot();
+      const found=await api.scan(handle,{storeRoot});
+      root=handle;projects=found;pi=ji=ri=0;collapsed=false;view='refs';cache.clear();large.clear();savedViews.clear();activePair='';rememberedKey='';
+      if(options.projectId){
+        const index=projects.findIndex(x=>x.data.id===options.projectId);
+        if(index>=0){
+          pi=index;
+          const jobs=projects[index].data.jobs;
+          const jobIndex=options.jobKey?jobs.findIndex(x=>x.key===options.jobKey):jobs.findIndex(x=>x.name===options.jobName);
+          if(jobIndex>=0){ji=jobIndex;const hit=jobs[jobIndex];if(hit.output||hit.result)view='result'}
+        }
+      }
+    }finally{loading=false;render()}
+  }
+  async function action(key){
+    const p=current(),j=job();
+    if(key==='choose')return load(await window.showDirectoryPicker({mode:'readwrite'}));
+    if(key==='load'){
+      if(queue.busy||queue.restoring||loading)return;
+      if(!window.showDirectoryPicker)throw Error('请使用支持本地项目文件夹的 Edge 或 Chrome');
+      await load(await window.showDirectoryPicker({mode:'readwrite',id:'aiphotos-outfit'}));
+      toast('已加载 '+projects.length+' 个换装工程');
+      return;
+    }
+    if(key==='save'){
+      if(queue.busy||queue.restoring||loading||!p||p.issue)return;
+      await ensureProjectRoot();
+      await queue.save(p);toast('工程已保存到项目文件夹');render();return;
+    }
+    if(key==='pause')return queue.pause();
+    if(key==='tasks')return openGenerationTasks();
+    if(key==='restore-shadow'){
+      if(queue.busy||queue.restoring||loading||!j?.resultId)return;
+      const message=await queue.restoreShadow(p,j);
+      if(job()===j){view='result';render()}
+      toast(message);return;
+    }
+    if(key==='approve'){
+      if(queue.restoring||loading||!j||queue.isWorking(p,j))return;
+      if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
+      await queue.approve(p,j);toast('已通过审查并输出到 C/'+(job()?.output||''));view='result';render();return;
+    }
+    if(key==='open'&&j?.resultId&&p?.store){
+      if(queue.restoring||loading||queue.isWorking(p,j))return;
+      const dir=await (await p.store.getDirectoryHandle('工程')).getDirectoryHandle(j.resultId);
+      const link={batchId:p.data.id,store:p.store.name,resultId:j.resultId,jobKey:j.key,jobName:j.name};
+      if(await workspace.switchWorkspace('edit'))return openProjectDirectory(dir,{outfit:link});
+      return;
+    }
+    if(key==='single'){
+      if(queue.restoring||loading||!p||!j||!api.ready(p)||queue.isWorking(p,j))return;
+      await ensureProjectRoot();
+      if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
+      notice='';
+      await queue.run([p],{only:j,redo:!!(j.output||j.result||j.resultId)});
+      view=job()?.result||job()?.output?'result':job()?.candidate?'candidate':'refs';render();return;
+    }
+    if(['learn','run'].includes(key)){
+      if(queue.busy||queue.restoring||loading)return;
+      await ensureProjectRoot();
+      if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
+      notice='';
+      await queue.run(key==='run'?projects:[p],{only:null,analysisOnly:key==='learn',redo:false});
+      view=job()?.result||job()?.output?'result':job()?.candidate?'candidate':'refs';render();
+    }else{view=key;preview()}
+  }
+  function fail(e){if(e.name!=='AbortError'){notice=e.message;render()}}
+  function mount(){
+    host=$('#outfitWorkspace');
+    workspace.mount(host,{id:'outfitPanel',leftTitle:'作业区',rightTitle:'换装任务',
+      actions:button('choose','选择作业文件夹')+button('save','保存工程')+button('load','加载工程'),
+      leftTools:'<span class="batch-col-meta" id="outfitCount"></span>',
+      rightTools:'<span class="batch-col-meta" id="outfitProgress"></span>'});
+    const stage=host.querySelector('.batch-compare');
+    stage.innerHTML=workspace.pairHtml('outfit');
+    const views=host.querySelector('.workspace-actions');
+    views.classList.add('outfit-views');
+    views.setAttribute('role','group');
+    views.setAttribute('aria-label','选择对比对象');
+    viewer=workspace.createPair(stage.firstElementChild);
+    document.addEventListener('keydown',event=>{
+      if(generationWorkspace()!=='outfit'||$('#modalBackdrop').classList.contains('open'))return;
+      if(event.key==='Escape'&&viewer.compare.stack.w){event.stopImmediatePropagation();viewer.closeSampleStack()}
+    },true);
+    host.addEventListener('click',e=>{
+      const b=e.target.closest('button');
+      if(!b||b.disabled)return;
+      const d=b.dataset;
+      if(d.action)return action(d.action).catch(fail);
+      if(d.project!=null){
+        if(pi===+d.project)collapsed=!collapsed;
+        else{pi=+d.project;ji=ri=0;view='refs';collapsed=false}
+      }
+      else if(d.job!=null){ji=+d.job;view=job()?.output||job()?.result?'result':job()?.candidate?'candidate':'refs'}
+      else if(d.ref!=null){ri=+d.ref;view='refs'}
+      else return;
+      render();
+    });
+    host.addEventListener('input',e=>{
+      const {use,text}=e.target.dataset,p=current();
+      if(use!=null){
+        const ref=p.data.refs[+use],value=e.target.value;
+        ref.manual=!p.data.groupUse||!!value.trim();
+        ref.use=ref.manual?value:p.data.groupUse;
+        api.invalidate(p);
+        const field=host.querySelector('[data-text="analysis"]');field.value='';field.disabled=true;
+      }else if(text){p.data[text]=e.target.value;api.invalidate(p,false)}
+      else return;
+      if(job()?.status!=='done'){
+        host.querySelector('[data-action="restore-shadow"]')?.remove();
+        host.querySelector('[data-action="open"]')?.remove();
+        host.querySelector('[data-action="approve"]')?.remove();
+        host.querySelector('[data-action="single"]').textContent='仅生成此图';
+      }
+      host.querySelector('[data-action="learn"]').textContent=p.data.analysis?'重新分析参考组':'分析参考组';
+      host.querySelectorAll('[data-job]').forEach(b=>{
+        const j=p.data.jobs[+b.dataset.job];
+        b.dataset.status=j.status;b.querySelector('.batch-thumb-status').textContent=jobLabel(j);
+      });
+      sync();
+    });
+    host.addEventListener('change',e=>{
+      if(!e.target.matches('[data-use],[data-text]'))return;
+      const index=e.target.dataset.use;
+      if(index!=null)e.target.value=current().data.refs[index].use;
+      sync();preview();
+    });
+    host.ondragover=e=>{e.preventDefault();host.querySelector('.batch-drop').classList.add('drag-over')};
+    host.ondragleave=e=>{if(!host.contains(e.relatedTarget))host.querySelector('.batch-drop').classList.remove('drag-over')};
+    host.ondrop=async e=>{
+      e.preventDefault();e.stopPropagation();host.querySelector('.batch-drop').classList.remove('drag-over');
+      if(loading||queue.busy)return;
+      try{
+        const item=e.dataTransfer.items[0];
+        if(!item?.getAsFileSystemHandle)throw Error('当前环境不支持目录拖放，请点击选择文件夹');
+        await load(await item.getAsFileSystemHandle());
+      }catch(error){fail(error)}
+    };
+    render();
+  }
+  async function reopen(record){
+    let handle=record.workHandle||null;
+    if(!handle&&record.workPath&&window.AIPhotoDesktop)handle=window.AIPhotoDesktop.dirHandle(record.workPath);
+    if(!handle)throw Error('找不到上次作业文件夹，请重新选择作业文件夹并加载工程');
+    await ensureProjectRoot();
+    if(handle.requestPermission&&await handle.requestPermission({mode:'readwrite'})!=='granted')
+      throw Error('需要作业文件夹读写权限');
+    await load(handle,{projectId:record.projectId,jobKey:record.jobKey,jobName:record.jobName});
+    if(record.projectId&&!projects.some(x=>x.data.id===record.projectId))
+      throw Error('上次的换装工程不在所选作业文件夹中');
+    await workspace.switchWorkspace('outfit');
+    viewer.refitCompare();
+  }
+  async function open(){
+    if(!host)mount();
+    await workspace.switchWorkspace('outfit');
+    viewer.refitCompare();
+  }
+  const resumableBackground=item=>item?.status!=='review'&&item?.status!=='done'&&
+    (item?.autoResume===true||(item?.remote?.background===true&&!!item.remote.id));
+  async function allowHandle(handle,mode='readwrite'){
+    if(!handle)return false;
+    try{
+      if(!handle.queryPermission&&!handle.requestPermission)return true;
+      let permission=handle.queryPermission?await handle.queryPermission({mode}):'prompt';
+      if(permission!=='granted'&&handle.requestPermission){
+        try{permission=await handle.requestPermission({mode})}catch(error){return false}
+      }
+      return permission==='granted';
+    }catch(error){return false}
+  }
+  // 刷新后由常驻本机服务继续生成；页面重开时只接续已交给后台且尚在流程中的任务。
+  async function resumePending(record){
+    if(!record?.projectId||typeof folderRoot==='undefined'||!folderRoot)return false;
+    let handle=record.workHandle||null;
+    if(!handle&&record.workPath&&window.AIPhotoDesktop)handle=window.AIPhotoDesktop.dirHandle(record.workPath);
+    if(!handle||!await allowHandle(folderRoot)||!await allowHandle(handle))return false;
+    let found;
+    try{found=await api.scan(handle,{storeRoot:folderRoot})}catch(error){return false}
+    const pending=found.flatMap(p=>p.data.jobs.filter(resumableBackground).map(j=>({p,j})));
+    if(!pending.length)return false;
+    const target=pending.find(item=>item.p.data.id===record.projectId&&item.j.key===record.jobKey)||
+      pending.find(item=>item.p.data.id===record.projectId)||pending[0];
+    await load(handle,{projectId:target.p.data.id,jobKey:target.j.key,jobName:target.j.name});
+    if(!host)mount();
+    await workspace.switchWorkspace('outfit');
+    viewer.refitCompare();
+    const tasks=projects.flatMap(p=>p.data.jobs.filter(resumableBackground).map(j=>({p,j})));
+    if(!tasks.length)return false;
+    toast('正在接续后台生图任务…');
+    tasks.forEach(({p,j})=>{queue.run([p],{only:j}).catch(()=>{})});
+    return true;
+  }
+  function reviewRefreshed(info){
+    if(!info)return;
+    const p=projects.find(x=>x.data.id===info.batchId&&(!info.storeName||x.store?.name===info.storeName));
+    if(!p)return;
+    const j=p.data.jobs.find(x=>x.resultId===info.resultId||x.key===info.jobKey);
+    if(!j)return;
+    const oldOutput=j.output;
+    Object.assign(j,{status:info.status,output:null,approved:false,error:'',warnings:info.warnings||[],result:info.result,resultId:info.resultId});
+    if(Number.isFinite(info.revision))p.data.revision=info.revision;
+    cache.clear();large.clear();savedViews.clear();activePair='';
+    if(oldOutput&&p.c?.removeEntry)p.c.removeEntry(oldOutput).catch(()=>{});
+    if(host)render();
+  }
+  function offerRestore(record){
+    if(!record||!record.projectId||$('#modalBackdrop').classList.contains('open'))return;
+    if(!record.workHandle&&!(record.workPath&&window.AIPhotoDesktop))return;
+    const label=record.label||record.project||'换装工程';
+    const saved=record.savedAt&&typeof projectSavedTime==='function'?projectSavedTime(record.savedAt):'';
+    openModal(`<h2>恢复上次换装工程</h2><p>${esc(label)}</p>`+(saved?`<p class="small">${esc(saved)}</p>`:'')+
+      `<div class="modal-actions"><button class="btn" data-close>暂不恢复</button><button class="btn primary" id="restoreOutfit">恢复换装工程</button></div>`);
+    $('#restoreOutfit').onclick=async()=>{
+      const button=$('#restoreOutfit');button.disabled=true;
+      try{
+        closeModal();
+        if(!host)mount();
+        await reopen(record);
+        toast('已恢复上次换装工程');
+      }catch(error){toast('恢复失败：'+error.message)}
+    };
+  }
+  globalThis.AIPhotoOutfitPanel={open,load,offerRestore,resumePending,reviewRefreshed};
+}());

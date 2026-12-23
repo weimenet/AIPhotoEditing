@@ -31,9 +31,9 @@
   // 前一步结果写回批次后再进入下一步，避免单次长任务超时导致整批丢失。
   async function analyzeVision({images,prompt,schema,name}) {
     const config=loadConfig(), model=config.analysisModel||'';
-    const locate=name==='retouch_regions';
+    const locate=name==='retouch_regions'||name==='outfit_target'||name==='outfit_review';
     const stage=locate?'locate':'sample';
-    const label=locate?'待修图分析':'样图分析';
+    const label=({outfit_target:'底图分析',outfit_review:'换装审查',outfit_references:'参考组分析'})[name]||(locate?'待修图分析':'样图分析');
     try{
       if(config.analysisMode==='local'||!config.analysisMode){
         const signal=AbortSignal.timeout(locate?240000:400000);
@@ -81,7 +81,7 @@
     return withGenerationTask(label,async task=>{
       const [result]=await generateImagesWithTask(config,payload,task,label,1,{onTask,resumeTaskId});
       return {...result,prompt}
-    },{owner:'batch',origin});
+    },{owner:edit.outfit?'outfit':'batch',origin});
   }
 
   // 第一个版本沿用旧批次路径，后续每次独立生成都使用新的工程和 PNG。
@@ -439,18 +439,18 @@
       const pendingEdit=job.remoteTasks?.[group.key+'-edit'];
       const pair=pendingEdit?[]:await generationReferences();
       job.subjectAssets??=[];
-      let cache=job.subjectAssets.find(entry=>entry.subject===group.subject&&
+      let cache=job.subjectAssets.find(entry=>(entry.policy===2||pendingEdit)&&entry.subject===group.subject&&
         ((!entry.box&&!group.box)||(group.box&&entry.box?.length===4&&entry.box.every((v,i)=>Math.abs(v-group.box[i])<=30))));
       if(!cache){
-        cache={subject:group.subject,box:group.box};
+        cache={policy:2,subject:group.subject,box:group.box};
         job.subjectAssets.push(cache);
       }
       const labels={foreground:'分离主体及阴影',background:'补全背景',edit:'一次修改主体'};
       async function request(step,source){
         const key=group.key+'-'+step,label=group.subject+' · '+labels[step];
         job.activeRegion=label;notify();
-        const references=step==='edit'?pair:[];
-        const taskPrompt=job.remoteTasks?.[key]?.taskPrompt||subjects.promptFor(group,step,references.length===2);
+        const references=step==='edit'&&!pendingEdit?[background.src,...pair]:[];
+        const taskPrompt=job.remoteTasks?.[key]?.taskPrompt||subjects.promptFor(group,step,pair.length===2);
         const edit={...group,key,label,step,taskPrompt};
         try{
           const result=await generate({edit,source,width:w,height:h,references},job.name+' · '+label,async taskId=>{
@@ -463,7 +463,7 @@
           throw error;
         }
       }
-      let splitSource;
+      let splitSource,background;
       async function split(step,foreground){
         const asset=cache[step];
         if(asset){
@@ -498,7 +498,7 @@
         const foreground=await split('foreground');
         if(pause)return;
         const base=subjects.prepareSubject(foreground.image,canvas,w,h);
-        const background=await split('background',foreground.image);
+        background=await split('background',foreground.image);
         if(pause)return;
         const result=await request('edit',base.toDataURL());
         const layers=subjects.compose(group,base,background,result,w,h,canvas);
@@ -663,5 +663,5 @@
     };
   }
 
-  globalThis.AIPhotoBatchWorkbench = {createController,analyzeVision,generateEdit};
+  globalThis.AIPhotoBatchWorkbench = {createController,analyzeVision,generateEdit,projectCheckpoint,loadAsset,exists};
 }());

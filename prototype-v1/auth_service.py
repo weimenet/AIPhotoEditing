@@ -45,6 +45,7 @@ ALLOWED_ORIGINS = {
     "tauri://localhost",
 }
 MAX_BODY = 24 * 1024 * 1024
+GENERATION_MAX_BODY = 320 * 1024 * 1024
 BATCH_SAMPLE_TIMEOUT = 360
 BATCH_LOCATE_TIMEOUT = 200
 SINGLE_ANALYSIS_TIMEOUT = 240
@@ -155,7 +156,8 @@ The bbox must cover the largest plausible complete area occupied by the element,
 including portions hidden behind other elements. Clip boxes to image boundaries.
 For each element, occluded_by lists actual independent objects in front that physically cover part of it. occludes lists the elements behind that it covers. Keep these relations reciprocal. Nested editing targets, such as a person and their face, are not occluders solely because their boxes overlap.
 Prioritize each main person as a whole, their entire head (including hair), entire face (excluding hair), hairstyle, clothing, meaningful accessories, and foreground objects that actually block the subject. These overlapping editing targets are intentional. Keep a garment or accessory as one unit; for example, a handbag includes its attached strap and chain. Do not enumerate individual facial features, garment trim, fragments or small decorative objects.
-Combine the environment, furnishings, and other background details into one background element (type "background"), covering the full image. Do not split the background into separate objects unless the custom request explicitly names one as a target.
+For mutual occlusion (e.g. hand above a desk that hides legs), always identify the whole interacting object separately and list BOTH directions in occluded_by and occludes. Include associated cast/contact shadows in bounds. Exclude interacting objects from background.
+Combine the environment, other furnishings, and other background details into one background element (type "background"), covering the full image. Do not split the background into separate objects unless the custom request explicitly names one as a target.
 Do not generate or edit the image. Do not return masks, polygons, or pixel coordinates."""
 
 
@@ -167,12 +169,10 @@ def analysis_prompt(instructions: str) -> str:
 
 def command_env() -> dict[str, str]:
     env = os.environ.copy()
-    proxy = windows_system_proxy()
-    if proxy:
-        env["HTTP_PROXY"] = proxy
-        env["HTTPS_PROXY"] = proxy
-        env["http_proxy"] = proxy
-        env["https_proxy"] = proxy
+    if os.name == "nt":
+        for scheme, url in windows_proxy_routes().items():
+            env[scheme.upper() + "_PROXY"] = url
+            env[scheme + "_proxy"] = url
     return env
 
 
@@ -397,9 +397,7 @@ def remote_models(url: str, api_key: str, force: bool = False) -> dict:
         headers["Authorization"] = "Bearer " + api_key
     request = urllib.request.Request(target, headers=headers, method="GET")
     try:
-        proxy = windows_system_proxy()
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
-            {"http": proxy, "https": proxy})) if proxy else urllib.request.build_opener()
+        opener = service_opener()
         with opener.open(request, timeout=45) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
@@ -429,6 +427,317 @@ def remote_models(url: str, api_key: str, force: bool = False) -> dict:
     with REMOTE_MODEL_CACHE_LOCK:
         REMOTE_MODEL_CACHE[target] = result
     return result
+
+
+def generation_state_dir() -> Path:
+    override = os.environ.get("AIPHOTO_GENERATION_STATE_DIR", "").strip()
+    if override:
+        return Path(override)
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        return Path(local) / "com.aiphoto.workbench" / "generation-tasks"
+    return Path.home() / ".aiphoto-workbench" / "generation-tasks"
+
+
+class GenerationTaskError(RuntimeError):
+    pass
+
+
+class TransientGenerationError(RuntimeError):
+    pass
+
+
+class GenerationTaskManager:
+    """本机常驻的 Grsai 异步生图队列。
+
+    页面刷新后后台线程继续查询并保存结果；磁盘只保存任务元数据和结果文件，不保存 API Key。
+    """
+
+    TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,79}\Z")
+    GENERATE_URL = re.compile(r"https?://(?:grsai\.dakka\.com\.cn|grsaiapi\.com)/v1/api/generate/?\Z", re.I)
+    FAILED_STATUS = re.compile(r"failed|failure|error|violation|rejected|cancelled|canceled|timeout|timed_out|blocked", re.I)
+
+    def __init__(self, state_dir: Path | None = None, *, max_workers: int = 4,
+                 poll_interval: float | None = None, poll_timeout: float | None = None):
+        self.directory = Path(state_dir) if state_dir else generation_state_dir()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.poll_interval = max(0.05, float(poll_interval if poll_interval is not None else
+                                             os.environ.get("AIPHOTO_GENERATION_POLL_INTERVAL", "2")))
+        self.poll_timeout = max(self.poll_interval, float(poll_timeout if poll_timeout is not None else
+                                                           os.environ.get("AIPHOTO_GENERATION_POLL_TIMEOUT", "7200")))
+        self.lock = threading.RLock()
+        self.tasks: dict[str, dict] = {}
+        self.executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="aiphoto-generation")
+        self._load()
+
+    def _task_path(self, task_id: str) -> Path:
+        return self.directory / ("task-" + task_id + ".json")
+
+    def _save(self, task: dict) -> None:
+        tmp = self.directory / ("task-" + task["id"] + "." + threading.get_ident().__str__() + ".tmp")
+        tmp.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self._task_path(task["id"]))
+
+    def _load(self) -> None:
+        for path in sorted(self.directory.glob("task-*.json")):
+            try:
+                task = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            task_id = str(task.get("id") or "")
+            if not self.TASK_ID.fullmatch(task_id) or path.name != self._task_path(task_id).name:
+                continue
+            if task.get("status") in {"queued", "submitted", "running"}:
+                task["status"] = "interrupted"
+                task["error"] = "后台服务曾重启，原任务需要重新确认；任务 ID 已保留。"
+                task["updatedAt"] = time.time()
+                self._save(task)
+            self.tasks[task_id] = task
+
+    def _update(self, task_id: str, **changes) -> None:
+        with self.lock:
+            task = self.tasks[task_id]
+            task.update(changes)
+            task["updatedAt"] = time.time()
+            self._save(task)
+
+    @staticmethod
+    def _image_value(value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, dict):
+            return value.get("url") or value.get("b64_json")
+        return None
+
+    @classmethod
+    def _result_values(cls, data: dict) -> list:
+        if not isinstance(data, dict):
+            return []
+        for candidate in (data.get("data"), data.get("results"), (data.get("data") or {}).get("results")
+                          if isinstance(data.get("data"), dict) else None, data.get("output")):
+            if isinstance(candidate, list):
+                values = [value for value in (cls._image_value(item) for item in candidate) if value]
+                if values:
+                    return values
+        direct = cls._image_value(data.get("image")) or cls._image_value(data.get("url"))
+        return [direct] if direct else []
+
+    @classmethod
+    def _failed(cls, data: dict) -> bool:
+        if not isinstance(data, dict):
+            return False
+        status = str(data.get("status") or "").strip()
+        return data.get("success") is False or bool(cls.FAILED_STATUS.fullmatch(status))
+
+    @staticmethod
+    def _failure_details(data, fallback: str = "generate failed") -> str:
+        if not isinstance(data, dict):
+            return str(data or fallback)[:1200]
+        values = []
+        for key in ("error", "message", "msg", "failure_reason", "reason"):
+            value = data.get(key)
+            if isinstance(value, dict):
+                value = value.get("message") or json.dumps(value, ensure_ascii=False)
+            if isinstance(value, str) and value.strip():
+                values.append(value.strip())
+        return "\n".join(dict.fromkeys(values))[:1600] or fallback
+
+    def _request_json(self, request: urllib.request.Request, timeout: float) -> tuple[int, dict]:
+        try:
+            with service_opener().open(request, timeout=timeout) as response:
+                status = int(getattr(response, "status", response.getcode()) or 200)
+                body = response.read().decode("utf-8", errors="replace")
+                try:
+                    return status, json.loads(body) or {}
+                except ValueError:
+                    return status, {"message": body[:4000]}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            try:
+                data = json.loads(body) or {}
+            except ValueError:
+                data = {"message": body[:4000]}
+            return int(exc.code), data
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise TransientGenerationError(str(getattr(exc, "reason", exc))) from exc
+
+    def _submit_upstream(self, payload: dict) -> dict:
+        body = {"model": payload["model"], "prompt": payload.get("prompt") or "",
+                "images": payload["images"], "aspectRatio": payload.get("aspectRatio") or "auto",
+                "imageSize": payload.get("imageSize") or "1K", "replyType": "async"}
+        request = urllib.request.Request(
+            payload["imageUrl"], data=json.dumps(body).encode("utf-8"), method="POST",
+            headers={"Authorization": "Bearer " + payload["imageKey"], "Content-Type": "application/json",
+                     "User-Agent": "AIPhotoEditing-Background/1.0", "Accept": "application/json"})
+        status, data = self._request_json(request, 240)
+        if status < 200 or status >= 300:
+            raise GenerationTaskError("生图接口返回 HTTP %s：%s" % (status, self._failure_details(data, "请求失败")))
+        return data
+
+    def _poll_upstream(self, payload: dict, provider_id: str) -> dict:
+        result_url = payload["origin"] + "/v1/api/result?id=" + urllib.parse.quote(str(provider_id), safe="")
+        request = urllib.request.Request(result_url, method="GET",
+                                         headers={"Authorization": "Bearer " + payload["imageKey"],
+                                                  "User-Agent": "AIPhotoEditing-Background/1.0", "Accept": "application/json"})
+        status, data = self._request_json(request, 60)
+        if status in {404, 410, 400, 401, 403}:
+            raise GenerationTaskError("生图任务查询失败（HTTP %s）：%s" % (status, self._failure_details(data, "请求失败")))
+        if status < 200 or status >= 300:
+            raise TransientGenerationError("生图任务查询暂时返回 HTTP %s" % status)
+        if self._failed(data):
+            raise GenerationTaskError(self._failure_details(data))
+        return data
+
+    @staticmethod
+    def _mime_ext(mime: str, raw: bytes) -> tuple[str, str]:
+        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png", ".png"
+        if raw.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg", ".jpg"
+        if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            return "image/webp", ".webp"
+        mime = (mime or "image/png").split(";", 1)[0].strip().lower()
+        return mime, {"image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime, ".png")
+
+    def _download_result(self, value: str) -> tuple[bytes, str, str]:
+        if value.startswith("data:"):
+            header, encoded = value.split(",", 1)
+            raw = base64.b64decode(encoded)
+            mime, ext = self._mime_ext(header[5:].split(";", 1)[0], raw)
+            return raw, mime, ext
+        if re.match(r"https?://", value, re.I):
+            last_error: Exception | None = None
+            for attempt in range(3):
+                try:
+                    request = urllib.request.Request(value, headers={"User-Agent": "AIPhotoEditing-Background/1.0"})
+                    with service_opener().open(request, timeout=180) as response:
+                        raw = response.read()
+                        mime, ext = self._mime_ext(response.headers.get("Content-Type", ""), raw)
+                        if not raw:
+                            raise TransientGenerationError("生成结果下载为空")
+                        return raw, mime, ext
+                except (urllib.error.URLError, TimeoutError, OSError, TransientGenerationError) as exc:
+                    last_error = exc
+                    if attempt < 2:
+                        time.sleep(1)
+            raise TransientGenerationError("生成图片下载失败：%s" % last_error)
+        try:
+            raw = base64.b64decode(value)
+        except Exception as exc:
+            raise GenerationTaskError("无法解析生图接口返回的图片") from exc
+        if not raw:
+            raise GenerationTaskError("生图接口未返回图片")
+        mime, ext = self._mime_ext("", raw)
+        return raw, mime, ext
+
+    def _store_results(self, task_id: str, values: list) -> None:
+        files = []
+        for index, value in enumerate(values):
+            raw, mime, ext = self._download_result(value)
+            filename = "result-%d%s" % (index, ext)
+            tmp = self.directory / (filename + ".tmp")
+            tmp.write_bytes(raw)
+            os.replace(tmp, self.directory / filename)
+            files.append({"filename": filename, "mime": mime})
+        self._update(task_id, status="succeeded", resultFiles=files, error="", providerStatus="succeeded")
+
+    def _run_task(self, task_id: str, payload: dict) -> None:
+        try:
+            self._update(task_id, status="running")
+            submitted = self._submit_upstream(payload)
+            provider_id = submitted.get("id") or submitted.get("taskId") or submitted.get("task_id")
+            if not provider_id and isinstance(submitted.get("data"), dict):
+                provider_id = submitted["data"].get("id") or submitted["data"].get("taskId") or submitted["data"].get("task_id")
+            values = self._result_values(submitted)
+            if values:
+                self._update(task_id, providerTaskId=str(provider_id) if provider_id is not None else "")
+                self._store_results(task_id, values)
+                return
+            if self._failed(submitted):
+                raise GenerationTaskError(self._failure_details(submitted))
+            if provider_id is None:
+                raise GenerationTaskError("生图接口未返回任务 ID")
+            self._update(task_id, providerTaskId=str(provider_id),
+                         providerStatus=str(submitted.get("status") or "running"))
+            deadline = time.monotonic() + self.poll_timeout
+            last_transient = ""
+            while time.monotonic() < deadline:
+                time.sleep(self.poll_interval)
+                try:
+                    polled = self._poll_upstream(payload, str(provider_id))
+                except TransientGenerationError as exc:
+                    last_transient = str(exc)
+                    continue
+                values = self._result_values(polled)
+                if values or str(polled.get("status") or "").lower() in {"succeeded", "success", "completed", "done"}:
+                    if not values:
+                        raise GenerationTaskError("生图接口未返回图片")
+                    self._store_results(task_id, values)
+                    return
+            self._update(task_id, status="unconfirmed",
+                         error=last_transient or "等待生图结果超时，可在页面点击继续查询。")
+        except GenerationTaskError as exc:
+            self._update(task_id, status="failed", error=str(exc) or "generate failed")
+        except Exception as exc:
+            self._update(task_id, status="failed", error=str(exc) or "后台生图任务失败")
+
+    def snapshot(self, task_id: str) -> dict:
+        with self.lock:
+            task = self.tasks.get(task_id)
+            if not task:
+                raise KeyError(task_id)
+            result = {key: task.get(key) for key in
+                      ("id", "status", "error", "providerTaskId", "providerStatus", "model", "origin", "createdAt", "updatedAt")}
+            result["resultFiles"] = list(task.get("resultFiles") or [])
+        if result["status"] == "succeeded":
+            values = []
+            for entry in result["resultFiles"]:
+                raw = (self.directory / entry["filename"]).read_bytes()
+                values.append({"url": "data:" + entry.get("mime", "image/png") + ";base64," + base64.b64encode(raw).decode("ascii")})
+            result["results"] = values
+        return result
+
+    def submit(self, payload: dict) -> dict:
+        task_id = str(payload.get("id") or "")
+        if not self.TASK_ID.fullmatch(task_id):
+            raise ValueError("后台生图任务 ID 无效。")
+        with self.lock:
+            if task_id in self.tasks:
+                return self.snapshot(task_id)
+        image_url = str(payload.get("imageUrl") or "")
+        if not self.GENERATE_URL.fullmatch(image_url):
+            raise ValueError("后台生图仅支持已配置的 Grsai Banana 接口。")
+        api_key = str(payload.get("imageKey") or "").strip()
+        images = payload.get("images")
+        if not api_key or not isinstance(images, list) or not images or not all(isinstance(item, str) and item for item in images):
+            raise ValueError("后台生图请求缺少 API Key 或参考图。")
+        parsed = urllib.parse.urlsplit(image_url)
+        origin = parsed.scheme + "://" + parsed.netloc
+        model = str(payload.get("model") or "nano-banana-3")
+        now = time.time()
+        task = {"id": task_id, "status": "submitted", "error": "", "providerTaskId": None,
+                "providerStatus": "", "model": model, "origin": origin, "createdAt": now, "updatedAt": now,
+                "resultFiles": []}
+        with self.lock:
+            self.tasks[task_id] = task
+            self._save(task)
+        envelope = {"taskId": task_id, "imageUrl": image_url, "imageKey": api_key, "origin": origin,
+                    "model": model, "prompt": str(payload.get("prompt") or ""), "images": images,
+                    "aspectRatio": str(payload.get("aspectRatio") or "auto"), "imageSize": str(payload.get("imageSize") or "1K")}
+        try:
+            self.executor.submit(self._run_task, task_id, envelope)
+        except RuntimeError as exc:
+            self._update(task_id, status="failed", error="后台生图线程启动失败：" + str(exc))
+        return self.snapshot(task_id)
+
+    def status(self, task_id: str) -> dict:
+        return self.snapshot(str(task_id or ""))
+
+    def shutdown(self) -> None:
+        self.executor.shutdown(wait=False, cancel_futures=True)
+
+
+GENERATION_TASKS = GenerationTaskManager()
 
 
 def parse_json_text(text: str) -> dict:
@@ -471,24 +780,62 @@ def normalize_elements(data: dict) -> list[dict]:
     return result
 
 
-def windows_system_proxy() -> str | None:
-    if os.name != "nt":
-        return None
+def proxy_routes(env: dict[str, str], server: str) -> dict[str, str]:
+    """Same precedence as the desktop launcher. Never replace explicit process settings."""
+    system = {}
+    for entry in server.split(";"):
+        key, sep, value = entry.strip().partition("=")
+        if sep:
+            system[key.lower().strip()] = value.strip()
+        elif key:
+            system["default"] = key
+    selected = system.get("https") or system.get("default") or system.get("http")
+    http = env.get("HTTP_PROXY") or env.get("http_proxy")
+    https = env.get("HTTPS_PROXY") or env.get("https_proxy")
+    common = env.get("ALL_PROXY") or env.get("all_proxy")
+    routes = {}
+    for scheme, raw in (
+        ("https", https or common or http or selected),
+        ("http", http or common or https or system.get("http") or selected),
+    ):
+        if not raw:
+            continue
+        value = raw.strip()
+        if "://" not in value:
+            value = "http://" + value
+        try:
+            parsed = urllib.parse.urlsplit(value)
+            if (parsed.scheme not in {"http", "https", "socks5", "socks5h"} or
+                    not parsed.hostname or parsed.port == 0 or parsed.path not in {"", "/"} or
+                    parsed.query or parsed.fragment or any(c.isspace() for c in value)):
+                continue
+            if parsed.scheme.startswith("socks") and not parsed.port:
+                continue
+        except ValueError:
+            continue
+        routes[scheme] = value
+    return routes
+
+
+def windows_proxy_routes() -> dict[str, str]:
+    server = ""
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as key:
-            enabled, _ = winreg.QueryValueEx(key, "ProxyEnable")
-            value, _ = winreg.QueryValueEx(key, "ProxyServer")
-        if not enabled or not value:
-            return None
-        for part in str(value).split(";"):
-            if part.lower().startswith("https=") or part.lower().startswith("http="):
-                value = part.split("=", 1)[1]
-                break
-        return value if "://" in value else "http://" + value
-    except Exception:
-        return None
+            if winreg.QueryValueEx(key, "ProxyEnable")[0]:
+                server = str(winreg.QueryValueEx(key, "ProxyServer")[0])
+    except (ImportError, OSError):
+        pass
+    return proxy_routes(os.environ, server)
+
+
+def service_opener():
+    if os.name == "nt":
+        routes = windows_proxy_routes()
+        if routes:
+            return urllib.request.build_opener(urllib.request.ProxyHandler(routes))
+    return urllib.request.build_opener()
 
 
 def analyze_responses(images: list[str], model: str, prompt: str, schema: dict, name: str, *, timeout: float = 180) -> dict:
@@ -513,9 +860,7 @@ def analyze_responses(images: list[str], model: str, prompt: str, schema: dict, 
         method="POST",
     )
     try:
-        proxy = windows_system_proxy()
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
-            {"http": proxy, "https": proxy})) if proxy else urllib.request.build_opener()
+        opener = service_opener()
         with opener.open(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
@@ -989,15 +1334,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": "请求来源不受信任。"})
             return
         path = urlparse(self.path).path
-        if path not in {"/api/auth/browser", "/api/auth/relogin", "/api/auth/codex", "/api/analyze", "/api/batch-analyze", "/api/image-models"}:
+        if path not in {"/api/auth/browser", "/api/auth/relogin", "/api/auth/codex", "/api/analyze", "/api/batch-analyze", "/api/image-models",
+                        "/api/generation/capabilities", "/api/generation/submit", "/api/generation/status"}:
             self.send_json(404, {"error": "接口不存在。"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > MAX_BODY:
-                raise ValueError("请求内容为空或超过 24 MB。")
+            limit = GENERATION_MAX_BODY if path.startswith("/api/generation/") else MAX_BODY
+            if length <= 0 or length > limit:
+                raise ValueError("请求内容为空或超过上限。")
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            if path == "/api/auth/browser":
+            if path == "/api/generation/capabilities":
+                self.send_json(200, {"ok": True, "background": True, "pollTimeout": GENERATION_TASKS.poll_timeout})
+            elif path == "/api/generation/submit":
+                self.send_json(200, {"ok": True, "task": GENERATION_TASKS.submit(payload)})
+            elif path == "/api/generation/status":
+                self.send_json(200, {"ok": True, "task": GENERATION_TASKS.status(payload.get("id"))})
+            elif path == "/api/auth/browser":
                 result = self.browser_login()
                 self.send_json(200, {"ok": True, **result})
             elif path == "/api/auth/relogin":
@@ -1031,6 +1384,8 @@ class Handler(BaseHTTPRequestHandler):
                     str(payload.get("image", "")), str(payload.get("model", "")), instructions)})
         except ValueError as exc:
             self.send_json(400, {"error": str(exc)})
+        except KeyError:
+            self.send_json(404, {"error": "后台生图任务不存在或已过期。"})
         except Exception as exc:
             self.send_json(500, {"error": str(exc)})
 

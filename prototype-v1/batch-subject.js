@@ -159,12 +159,21 @@
     return [...colors.values()];
   }
 
+  // 三个工作区共用。拆分范围可以大于可修改范围。
+  const overlap='识别真实前后关系，单向遮挡、接触或框重叠不足以合并。人物与独立物体互相遮挡或交错穿插时（如手压桌面、桌面挡腿），把整个关联物体及其投影与人物作为同一主体，保持内部遮挡，不补画隐藏肢体。人物包含全部穿戴物、各类包袋（手提包、背包、单肩包、斜挎包、腰包等）、鞋履和配饰。';
+  const shadow='完整保留主体及并入物体的真实接触阴影和投影（包括衣物、肢体和并入物相互遮挡处的自然投影），落在地面或接触面上的投影保留原有渐变和半透明 Alpha，落于主体表面的阴影随主体保留；定位框包含全部阴影，不得裁掉、抠除或丢失阴影，也不得把投影并回背景。';
+  // 换装编辑沿用同一阴影保留规则；旧版素材不含该句，可据此判定拆分失效。
+  const shadowKeep='保留图1主体及全部穿戴物（服装、配饰、鞋履、包袋）的原有接触阴影和投影，随新搭配的轮廓、衣摆、袖口、鞋底和包身自然变化，不得只输出主体而丢失阴影，也不得把阴影画成不透明底色。';
+  const clean='从背景同时移除该组合及其直接投影和接触阴影，只补全露出的区域，保留独立前景遮挡物和无关环境阴影。';
+  const lighting='图1是唯一编辑底图。图2是干净背景，仅参考其光源方向、接触面和环境明暗，使接触阴影和投影贴合环境，按新轮廓自然变化。不得复制图2任何背景、地面或纹理，禁止合成场景。保持交叉遮挡物的形状、位置、材质和遮挡顺序，禁止修改。只输出原画幅的透明 PNG，主体及其自然半透明阴影以外 Alpha 必须为0，不输出底色、棋盘格或拼图。';
+
   function promptFor(group,step,hasSamplePair=false){
     const target=group.subject+(group.box?'，原图千分位范围[左,上,右,下]为'+JSON.stringify(group.box):'');
     const frame='保持图1整幅画布的尺寸、比例、位置、镜头和透视。不得裁切、居中、缩放整图或添加文字。';
     const transparent='交付独立透明 PNG，保留真实半透明发丝、衣料边缘、接触阴影及投影。主体以外完全透明，禁止棋盘格或白底。若不支持透明通道，只能使用纯洋红 #FF00FF 底色，阴影保留自然浓度。';
-    if(step==='background')return frame+'生成干净完整背景，仅移除目标「'+target+'」和它的接触阴影及投影。自然补全被遮挡部分；保留其他物体、前景遮挡、环境光与无关阴影。不得残留目标或其轮廓。';
-    if(step==='foreground')return frame+'完整抠出「'+target+'」，人物含头发、面部、衣帽、四肢、穿戴配饰。逐像素保留可见形状纹理，不修图、不补画被其他物体挡住的部分。'+transparent;
+    if(step==='background')return frame+'生成干净完整背景，目标「'+target+'」。'+overlap+clean+'不得残留目标或其轮廓。';
+    if(step==='foreground')return frame+'完整抠出「'+target+'」。'+overlap+shadow+'逐像素保留可见形状纹理，不修图、不补画被其他物体挡住的部分。'+transparent;
+    if(group.outfit)return [frame,'图1为完整主体「'+target+'」。',group.outfit,shadow,shadowKeep,lighting,transparent].join('\n');
     const tasks=new Map();
     for(const r of group.regions){
       const {left,top,right,bottom}=inspectPolygon(r.polygon);
@@ -174,15 +183,15 @@
     }
     const instructions=[...tasks].map(([text,areas])=>[...areas].join('、')+' '+text);
     const reference=hasSamplePair?
-      '图2是修前样张，图3是对应的修后样张。只比较图2到图3中与下列规则对应的局部变化，参考操作方向、相对幅度和完成效果。“跟随样张”指相对变化量。若样张与规则冲突，以确认的规则为准。禁止复制样张的人物身份、姿势、视角、构图、背景、服装或绝对轮廓，禁止迁移未列出的改动。':
+      '图3是修前样张，图4是对应的修后样张。只比较图3到图4中与下列规则对应的局部变化，参考操作方向、相对幅度和完成效果。“跟随样张”指相对变化量。若样张与规则冲突，以确认的规则为准。禁止复制样张的人物身份、姿势、视角、构图、背景、服装或绝对轮廓，禁止迁移未列出的改动。':
       '本次无样张，只依据下列规则操作。未给出明确幅度时结合当前主体保守处理。';
     return [
       '图1是唯一编辑底图，内容为已分离的完整主体「'+target+'」。'+frame,
-      reference,
+      lighting,reference,
       '只执行以下已确认规则，在同一张完整主体上一次完成。保留图1身份、表情、姿势、遮挡关系及未要求改变的纹理与光影。根据图1透视和可见范围调整，侧身不强求左右对称，抬臂不强行拉平肩线。已经达到目标的部位不重复加重，遮挡部分不补画。投影随轮廓自然变化。',
       '图1的千分位坐标（左上右下）仅用于定位，不是裁切边界。轮廓可自然越界，保持与相邻部位的衔接，投影随之调整。同一指令有多个范围时仅应用一次。',
       ...instructions.map((text,i)=>(i+1)+'. '+text),
-      '只输出图1修改后的一个完整主体，不输出对照图或拼图。'+transparent
+      '只输出图1修改后的一个完整透明主体，不输出对照图或拼图。'
     ].join('\n');
   }
 
@@ -193,6 +202,18 @@
   }
   function pixels(canvas){
     return canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+  }
+  // 纯白底不透明图不是可用透明主体：只识别并标记为可重新生成的结果，
+  // 不做白底色键，避免把白色衣料、高光或抗锯齿边缘一起吞掉。
+  function opaqueWhiteBackdrop(data,w,h){
+    let edge=0,white=0;
+    const check=(x,y)=>{
+      const p=4*(y*w+x);edge++;
+      if(Math.min(data[p],data[p+1],data[p+2])>=249)white++;
+    };
+    for(let x=0;x<w;x++){check(x,0);check(x,h-1)}
+    for(let y=1;y<h-1;y++){check(0,y);check(w-1,y)}
+    return edge>0&&white>=edge*.9;
   }
   // 只对明确返回指定洋红底的结果去色键；无法可靠分离时留作候选。
   function validateAlpha(canvas,background){
@@ -226,6 +247,8 @@
       canvas.getContext('2d').putImageData(frame,0,0);
       solid=n-key;
     }
+    if(!background&&!clear&&opaqueWhiteBackdrop(d,w,h))
+      throw Object.assign(new Error('模型返回纯白底不透明图，未获取可用的透明主体，请重新生成'),{retryWhiteBackdrop:true});
     if(clear<Math.max(1,n*.001)||solid<Math.max(1,n*.001))throw new Error('未获取可用的透明主体，已保留候选，请检查后重试');
   }
 
@@ -244,12 +267,87 @@
     if(tested&&changed<tested*.02)throw new Error('补全背景仍与原主体高度一致，已停止回贴，请检查候选');
   }
 
+  // 拒绝只在边缘留出少量透明像素的整图，及大面积复制参考背景的结果。
+  function checkBackdrop(canvas,foreground,background){
+    const sample=image=>pixels(raster(image,128,128)).data;
+    const old=sample(foreground),next=sample(canvas),bg=background&&sample(background);
+    let clear=0,covered=0,same=0;
+    for(let i=0;i<old.length;i+=4){
+      if(old[i+3]>12)continue;
+      clear++;
+      if(next[i+3]<245)continue;
+      covered++;
+      if(bg&&Math.abs(next[i]-bg[i])+Math.abs(next[i+1]-bg[i+1])+Math.abs(next[i+2]-bg[i+2])<20)same++;
+    }
+    if(clear>320&&(covered>clear*.94||same>Math.max(256,clear*.25)))
+      throw new Error('疑似合成了参考背景，已拦截，请检查候选并重试');
+  }
+
+  // 模型偶尔不按原图画幅返回（例如 3:4 输入返回 2:3）。此时按画面内容重新配准：
+  // 比对生成结果与回贴前的主体/原图，求等比缩放为主、允许少量非等比拉伸的变换，
+  // 把结果放回原画布的原位置。无法可靠配准时仍拒绝，不盲目拉伸整张图。
+  function registrationTarget(group,reference,whole){
+    if(!whole&&Array.isArray(group?.box)&&group.box.length===4){
+      const [x,y,right,bottom]=group.box.map(n=>n/1000);
+      if([x,y,right,bottom].every(Number.isFinite)&&right>x&&bottom>y)return {x,y,width:right-x,height:bottom-y};
+    }
+    if(!whole&&reference&&typeof registrationSamplesFor==='function'){
+      // 用回贴前主体在原画面里的轮廓作为目标范围，而不是用候选自身的外框。
+      const bounds=registrationSamplesFor(reference)?.bounds;
+      if(bounds)return bounds;
+    }
+    return {x:0,y:0,width:1,height:1};
+  }
+
+  // 画幅不符时的对齐结果需要更宽的缩放范围，但仍限制在合理的人像/主体倍率，
+  // 避免低置信配准把候选缩到看不清或放到画布以外。
+  function alignedRect(fit,w,h,cover=false){
+    if(!fit)return null;
+    const sx=fit.scale,sy=fit.scale*fit.scaleY;
+    if(!(sx>.2&&sx<3&&sy>.2&&sy<3))return null;
+    if(!(fit.scaleY>.78&&fit.scaleY<1.28))return null;
+    const width=w*sx,height=h*sy,x=fit.x+(w-width)/2,y=fit.y+(h-height)/2;
+    if(![x,y,width,height].every(Number.isFinite))return null;
+    if(x>w*.3||y>h*.3||x+width<w*.7||y+height<h*.7)return null;
+    // 背景补偿必须是整幅不透明底图，缩放后没有覆盖到的边缘不能用原图冒充补全。
+    if(cover&&(x>.5||y>.5||x+width<w-.5||y+height<h-.5))return null;
+    return {x,y,width,height};
+  }
+
+  // 换装会改变轮廓宽窄，但人物在画面中的中心和整体高度不应改变。
+  // 用配准结果把候选轮廓放回画布，与回贴前主体轮廓对比，挡住局部误差解。
+  function registeredToSubject(rect,image,reference,w,h){
+    if(typeof registrationSamplesFor!=='function')return true;
+    const box=registrationSamplesFor(image)?.bounds,expected=registrationSamplesFor(reference)?.bounds;
+    if(!box||!expected)return true;
+    const cx=rect.x+(box.x+box.width/2)*rect.width,cy=rect.y+(box.y+box.height/2)*rect.height;
+    const ex=(expected.x+expected.width/2)*w,ey=(expected.y+expected.height/2)*h;
+    if(Math.abs(cx-ex)>w*.06||Math.abs(cy-ey)>h*.06)return false;
+    const height=box.height*rect.height,expectedHeight=expected.height*h;
+    return height>expectedHeight*.75&&height<expectedHeight*1.3;
+  }
+
   function normalize(result,step,group,reference,w,h,foreground){
     const image=result.image;
     try{
-      if(Math.abs(Math.log((image.naturalWidth/image.naturalHeight)/(w/h)))>.08)throw new Error('生成画幅与原图不符');
+      const mismatch=Math.abs(Math.log((image.naturalWidth/image.naturalHeight)/(w/h)));
+      let aligned=null;
+      if(mismatch>.08){
+        const alignReference=step==='edit'?foreground:reference||foreground;
+        if(alignReference&&typeof solveLayerRegistration==='function'){
+          const fit=solveLayerRegistration(image,alignReference,registrationTarget(group,alignReference,step==='background'),w,h);
+          const rect=alignedRect(fit,w,h,step==='background');
+          if(rect&&(step!=='edit'||registeredToSubject(rect,image,alignReference,w,h)))aligned=rect;
+        }
+        if(!aligned)throw new Error('生成画幅与原图不符');
+      }
       const canvas=raster(image,w,h);
-      if(step==='foreground'&&group.box&&typeof solveLayerRegistration==='function'){
+      if(aligned){
+        const ctx=canvas.getContext('2d');
+        ctx.clearRect(0,0,w,h);
+        ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+        ctx.drawImage(image,aligned.x,aligned.y,aligned.width,aligned.height);
+      }else if(step==='foreground'&&group.box&&typeof solveLayerRegistration==='function'){
         const [x,y,right,bottom]=group.box.map(n=>n/1000);
         const fit=solveLayerRegistration(image,reference,{x,y,width:right-x,height:bottom-y},w,h);
         if(fit&&Math.abs(fit.scale-1)<.1&&Math.abs(fit.scaleY-1)<.06&&Math.abs(fit.x)<w*.08&&Math.abs(fit.y)<h*.08){
@@ -260,6 +358,7 @@
         }
       }
       validateAlpha(canvas,step==='background');
+      if(step==='edit'&&foreground)checkBackdrop(canvas,foreground,reference);
       if(step==='background'&&foreground)checkRemoval(canvas,reference,foreground);
       return canvas;
     }catch(error){throw Object.assign(error,{candidate:result})}
@@ -274,6 +373,135 @@
     }
     layer.getContext('2d').putImageData(src,0,0);
     return layer;
+  }
+
+  // 归一化模糊的分子和权重分别求和。旧鞋底和深色格栅等无效样本不参与平均。
+  function boxSum(values,w,h,r){
+    const row=new Float32Array(w*h);
+    for(let y=0;y<h;y++){
+      let sum=0;
+      for(let x=-r;x<w;x++){
+        if(x+r<w)sum+=values[y*w+x+r];
+        if(x>r)sum-=values[y*w+x-r-1];
+        if(x>=0)row[y*w+x]=sum;
+      }
+    }
+    for(let x=0;x<w;x++){
+      let sum=0;
+      for(let y=-r;y<h;y++){
+        if(y+r<h)sum+=row[(y+r)*w+x];
+        if(y>r)sum-=row[(y-r-1)*w+x];
+        if(y>=0)values[y*w+x]=sum;
+      }
+    }
+  }
+  // 由不透明主体确定落脚区域，不用定位框底边（框中可能已经包含投影）。
+  function solidBounds(canvas){
+    const scale=Math.min(1,900/Math.max(canvas.width,canvas.height));
+    const w=Math.max(1,Math.round(canvas.width*scale)),h=Math.max(1,Math.round(canvas.height*scale));
+    const d=pixels(raster(canvas,w,h)).data;
+    let top=h,bottom=-1,left=w,right=-1;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(d[(y*w+x)*4+3]>=215){
+      top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);right=Math.max(right,x);
+    }
+    if(bottom<top)return null;
+    return {bottom:(bottom+1)*canvas.height/h,height:(bottom-top+1)*canvas.height/h,
+      left:left*canvas.width/w,right:(right+1)*canvas.width/w};
+  }
+  // 只处理换装的地面接触区。edited 是本次交付使用的画布，缓存的模型原始输出不变。
+  function groundShadow(scene,base,bg,edited,pose='',{supplementOnly=false}={}){
+    const {width:W,height:H}=scene,layer=createCanvas(W,H);
+    const old=solidBounds(base),now=solidBounds(edited);
+    const finish=(status,warning='',stats={})=>({layer,report:{status,warning,...stats}});
+    if(!old||!now)return finish('uncertain','未定位到主体，无法检查脚下阴影，请人工复核');
+    const size=old.height;
+    if(Math.max(old.bottom,now.bottom)>=H-Math.max(1,size*.002)||
+       /半身构图|脚(?:部|尖)?(?:未入镜|不可见|在画外|被裁切)|双脚完全遮挡/.test(pose))return finish('cropped');
+    if(Math.abs(old.bottom-now.bottom)>size*.12)
+      return finish('uncertain','换装前后主体底部位置变化过大，无法可靠匹配地面阴影，请人工复核');
+    const x0=Math.max(0,Math.floor(Math.min(old.left,now.left)-size*.16));
+    const y0=Math.max(0,Math.floor(Math.min(old.bottom,now.bottom)-size*.15));
+    const w=Math.min(W,Math.ceil(Math.max(old.right,now.right)+size*.16))-x0;
+    const h=Math.min(H,Math.ceil(Math.max(old.bottom,now.bottom)+size*.14))-y0;
+    const read=c=>c.getContext('2d').getImageData(x0,y0,w,h);
+    const a=read(base).data,frame=read(edited),b=frame.data,src=read(scene).data,plate=read(bg).data;
+    const ctx=layer.getContext('2d'),out=ctx.createImageData(w,h),d=out.data,n=w*h;
+    const mask=new Uint8Array(n);
+    function distances(data){
+      for(let i=0;i<n;i++)mask[i]=+(data[4*i+3]>=215);
+      return distance(mask,w,1);
+    }
+    const before=distances(a),after=distances(b);
+    const r=Math.max(2,Math.round(size*.006)),reach=Math.max(12,size*.065);
+    const delta=new Float32Array(n),weight=new Float32Array(n);
+    const dark=(data,p)=>data[p+3]>0&&data[p+3]<215&&Math.max(data[p],data[p+1],data[p+2])<85&&
+      Math.max(data[p],data[p+1],data[p+2])-Math.min(data[p],data[p+1],data[p+2])<28;
+    const luma=(data,p)=>(data[p]*.299+data[p+1]*.587+data[p+2]*.114);
+    let generated=0,reference=0,samples=0,ambient=0,outside=0;
+    for(let i=0;i<n;i++){
+      const p=4*i,y=y0+Math.floor(i/w);
+      if(y>=now.bottom-size*.105&&after[i]>3&&after[i]<reach*4&&dark(b,p))generated+=b[p+3]/255;
+      if(before[i]<Math.max(3,r)||before[i]>reach*4||y<old.bottom-size*.14)continue;
+      if(a[p+3]>32&&!dark(a,p))continue;
+      const light=luma(plate,p);
+      if(light<32)continue;
+      // 亮度比对应黑色图层的 Alpha。亮度增加也计入平均，以抵消地砖、格栅错位。
+      const loss=clamp(1-luma(src,p)/light,-.65,.8);
+      weight[i]=1;delta[i]=loss;
+      if(before[i]<reach*1.5&&y>old.bottom-size*.095){reference+=loss;samples++}
+      if(before[i]>reach*3){ambient+=loss;outside++}
+    }
+    const minMass=Math.max(3,size*size*.00015);
+    // 减去补全背景引入的整体曝光差，避免误把整片地面的色差识别为投影。
+    const bias=outside?Math.max(0,ambient/outside):0;
+    reference-=samples*(bias+.05);
+    const present=generated>=minMass,detected=reference>=minMass;
+    const aligned=Math.abs(old.bottom-now.bottom)<size*.045&&
+      Math.abs(old.left+old.right-now.left-now.right)<size*.18;
+    const recover=detected&&aligned&&(!present||generated<reference*.35);
+    const stats={sourceDetected:detected,generatedDetected:present};
+    if(supplementOnly&&present&&!recover)return finish('present','',stats);
+    if(!present&&!recover){
+      if(detected||/站立|站姿|鞋底|脚下|双脚|全身站/.test(pose))
+        return finish('missing','未检测到可靠的脚下阴影，无法安全恢复，请人工复核',stats);
+      return finish('unconfirmed','',stats);
+    }
+    let wideDelta,wideWeight;
+    if(recover){
+      boxSum(delta,w,h,r);boxSum(weight,w,h,r);
+      wideDelta=delta.slice();wideWeight=weight.slice();
+      boxSum(wideDelta,w,h,r*2);boxSum(wideWeight,w,h,r*2);
+    }
+    let restored=0;
+    for(let i=0;i<n;i++){
+      const p=4*i,y=y0+Math.floor(i/w),dist=after[i]/3;
+      // 分离已有的中性半透明投影，保留不透明鞋子及透明衣料。不要给原投影再叠一层黑。
+      if(!supplementOnly&&present&&y>=now.bottom-size*.105&&dist>0&&dist<reach*1.4&&dark(b,p)){
+        d.set(b.subarray(p,p+4),p);b[p+3]=0;
+      }
+      if(!recover||!dist||dist>=reach)continue;
+      const floor=clamp((y-now.bottom+size*.14)/(size*.055),0,1);
+      const fade=floor*clamp(2-2*dist/reach,0,1);
+      if(!fade)continue;
+      // 旧鞋遮住的窄缝没有直接观测值，连续过渡到周围较大范围的估计。
+      const coverage=clamp(weight[i]/(r*r*1.5),0,1);
+      const near=delta[i]/Math.max(1,weight[i]);
+      const wide=wideDelta[i]/Math.max(r**4,wideWeight[i]);
+      const loss=clamp(near*coverage+wide*(1-coverage)-bias-.035,0,.68);
+      // 新鞋比旧鞋窄时原鞋内部没有可采样地面，接触带按新轮廓距离衰减。
+      const contact=clamp((y-now.bottom+size*.075)/(size*.05),0,1)*
+        (.36*Math.exp(-dist/(r*.72))+.16*Math.exp(-dist/(r*2.4)));
+      let opacity=Math.round(255*fade*(loss+(1-loss)*contact));
+      // 旧工程保留人物像素和手工修改，只补足原图层叠加后仍缺少的暗度。
+      if(supplementOnly&&dark(b,p))opacity=Math.round(255*(opacity-b[p+3])/(255-b[p+3]));
+      if(opacity>d[p+3]){restored+=(opacity-d[p+3])/255;d[p+3]=opacity}
+    }
+    if(present&&!supplementOnly)edited.getContext('2d').putImageData(frame,x0,y0);
+    ctx.putImageData(out,x0,y0);
+    if(recover&&restored>=minMass)
+      return finish('recovered','换装结果脚下阴影缺失或偏弱，已按底图恢复，请复核鞋底接触和投影',stats);
+    if(!present||supplementOnly)return finish('missing','脚下阴影恢复不足，请人工复核',stats);
+    return finish('separated','',stats);
   }
 
   // 抠图可能漏掉帽沿、发丝、镜腿等细线。沿实际修改附近的旧轮廓向外找，
@@ -403,7 +631,7 @@
   }
 
   function compose(group,original,background,result,w,h,scene){
-    const edited=normalize(result,'edit',group,null,w,h);
+    const edited=normalize(result,'edit',group,background.canvas,w,h,original);
     let diff;
     try{diff=difference(original,edited,group.regions,w,h,{scene,clean:background.canvas})}
     catch(error){throw Object.assign(error,{candidate:result})}
@@ -417,6 +645,7 @@
       {src,label:'修后完整主体',time,generationPrompt:result.prompt,generationInfo:result.info}
     ];
     const layer=layerFor(group,'subject',src,maskCanvas(diff.alpha,w,h).toDataURL(),w,h,versions,result.info,result.prompt);
+    layer.splitBackgroundId=layers[0].id;
     layer.batchRegion.extendedPixels=diff.extended;
     layer.batchRegion.recoveredPixels=diff.recovered;
     layer.batchWarning=diff.warning;
@@ -424,5 +653,5 @@
     return layers;
   }
 
-  globalThis.AIPhotoBatchSubject={groupEdits,colorEdits,promptFor,normalize,prepareSubject,compose,roundedMask,maskCanvas,difference};
+  globalThis.AIPhotoBatchSubject={overlap,shadow,shadowKeep,clean,lighting,groupEdits,colorEdits,promptFor,normalize,prepareSubject,groundShadow,compose,roundedMask,maskCanvas,difference};
 }());
