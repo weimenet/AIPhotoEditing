@@ -163,7 +163,7 @@
   // 未变化区域保持原图，避免整图被重绘发灰，同时允许大幅修改超出旧轮廓。
   // 旧工程续跑仍按单个选区生成，边缘也使用相同的外侧羽化。
   function changeMask(base,generated,edit,width,height){
-    const {alpha,warning}=AIPhotoBatchSubject.difference(base,generated,[edit],width,height,{flat:true});
+    const {alpha,warning}=AIPhotoBatchSubject.subjectDifference(base,generated,[edit],width,height);
     let left=width,top=height,right=0,bottom=0;
     for(let i=0;i<alpha.length;i++)if(alpha[i]){
       const x=i%width,y=Math.floor(i/width);
@@ -178,27 +178,21 @@
     if (edit.method==='generate') {
       // 生成阶段发送完整原图（不裁切、不按紧轮廓限制），由模型按语义部位和动机自由修改。
       const source = base.toDataURL('image/jpeg',.94);
-      const result = await generate({edit, source, width, height, outline: edit.polygon, references});
-      const {image} = result;
-      const size = sizeOf(image);
-      const info = result.info, prompt = result.prompt, raw = result.src, rawSize = size;
-      const aspectError = Math.abs(Math.log((size.width/size.height)/(width/height)));
-      if (!Number.isFinite(aspectError) || aspectError>.16) {
-        throw Object.assign(new Error('生成图构图比例变化过大，已保留候选图供查看'), {candidate:result});
-      }
-      const generated = createCanvas(width,height);
-      generated.getContext('2d').drawImage(image,0,0,width,height);
+      const result = await generate({edit, source, width, height, outline: edit.outline||edit.polygon, references});
+      const info = result.info, prompt = result.prompt||edit.taskPrompt||edit.prompt, raw = result.src, rawSize = sizeOf(result.image);
+      // 直接使用完整成片生成一个结果图层，不再拆分或拼合主体、背景层。
+      const generated = AIPhotoBatchSubject.normalizeDirect(result, base, width, height);
       let diff;
       try{diff=changeMask(base, generated, edit, width, height)}
       catch(error){throw Object.assign(error,{candidate:result})}
-      const crop = diff.bbox;
-      const input = createCanvas(crop.width,crop.height), ictx = input.getContext('2d');
-      ictx.drawImage(base,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
-      const output = createCanvas(crop.width,crop.height), octx = output.getContext('2d');
-      octx.drawImage(generated,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
-      const mask = createCanvas(crop.width,crop.height), mctx = mask.getContext('2d');
-      const k = diff.mask.width/width;
-      mctx.drawImage(diff.mask,crop.x*k,crop.y*k,crop.width*k,crop.height*k,0,0,crop.width,crop.height);
+      // 保留完整的模型成片作为上层新生成图片，由完整画布尺寸的局部差异蒙版只显示新生成内容。
+      // 蒙版完全在本地由像素差异生成，不再调用生图。
+      const crop = {x:0,y:0,width,height};
+      const input = createCanvas(width,height), ictx = input.getContext('2d');
+      ictx.drawImage(base,0,0,width,height);
+      const output = createCanvas(width,height), octx = output.getContext('2d');
+      octx.drawImage(generated,0,0,width,height);
+      const mask = diff.mask;
       const warning = diff.warning;
       return {crop, input, output, mask, raw, rawSize, info, prompt, warning};
     }
@@ -220,7 +214,7 @@
     const {crop, input, output, mask, info, prompt, raw, rawSize} = patch;
     const original = input.toDataURL('image/png'), result = output.toDataURL('image/png');
     const time = Date.now(), scale = crop.width/width;
-    const versions = [{src:original,label:'处理前裁片',time,batchBase:true,naturalWidth:crop.width,naturalHeight:crop.height}];
+    const versions = [{src:original,label:edit.step==='direct'?'处理前底图':'处理前裁片',time,batchBase:true,naturalWidth:crop.width,naturalHeight:crop.height}];
     if (raw && raw!==result) versions.push({
       src:raw,label:'AI 原始返回',time,auditOnly:true,generationPrompt:prompt,generationInfo:info,
       naturalWidth:rawSize.width,naturalHeight:rawSize.height

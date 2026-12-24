@@ -110,44 +110,6 @@ function exerciseAdaptiveMask(){
   return {expanded,distantOnly,tracked,compensated,feathered,fade};
 }
 
-async function exerciseEdgeRecovery(){
-  const w=160,h=120,subject=AIPhotoBatchSubject,edit=AIPhotoBatchEdit;
-  const before=mk(w,h),after=mk(w,h),clean=mk(w,h),scene=mk(w,h);
-  const draw=(c,color,x,y,width,height)=>{
-    const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(x,y,width,height);
-  };
-  const rgb=(x,y)=>Array.from(scene.getContext('2d').getImageData(x,y,1,1).data).slice(0,3);
-  const dark='#202020',wall='#dedede';
-  draw(clean,wall,0,0,w,h);
-  draw(before,dark,40,16,80,90);
-  draw(before,'rgba(0,0,0,.5)',39,78,1,12);
-  const ctx=scene.getContext('2d');
-  ctx.drawImage(clean,0,0);ctx.drawImage(before,0,0);
-  // 抠出的旧主体漏了左右两处细边，旁边另有一条与主体同色、隔开的小物件。
-  draw(scene,dark,37,30,3,12);draw(scene,dark,120,50,4,3);
-  draw(scene,dark,125,50,2,3);
-  draw(scene,'#e00000',36,58,4,8);
-  draw(scene,dark,31,46,9,4);
-  const hair=rgb(39,82)[0];
-  const out=after.getContext('2d');out.drawImage(before,0,0);
-  out.clearRect(40,24,8,44);out.clearRect(112,45,8,14);
-  draw(after,'#946754',40,78,10,12);
-  const group={key:'head',subject:'人物',regions:[{label:'帽沿和眼镜',
-    polygon:[{x:.2,y:.1},{x:.8,y:.1},{x:.8,y:.85},{x:.2,y:.85}]}]};
-  const wide=subject.difference(before,after,group.regions,w,h,{scene,clean,feather:8,join:4});
-  const guarded=wide.background[61*w+37]===0&&wide.background[51*w+125]===0&&
-    wide.background[48*w+35]===0&&wide.warning.includes('补偿边界');
-  const src=after.toDataURL(),result={src,image:await edit.loadImage(src)};
-  const layers=subject.compose(group,before,{src:clean.toDataURL(),canvas:clean},result,w,h,scene);
-  for(const layer of layers)await edit.applyPatch(scene,layer);
-  const recovered=layers[1].batchRegion.recoveredPixels;
-  const cleared=rgb(37,35)[0]===222&&rgb(123,51)[0]===222&&rgb(47,35)[0]===222;
-  const protectedDetail=rgb(125,51)[0]===32&&rgb(39,61)[1]===0;
-  const singleAlpha=Math.abs(hair-rgb(39,82)[0])<=1;
-  return {recovered,cleared,protectedDetail,guarded,singleAlpha,hairBefore:hair,hairAfter:rgb(39,82)[0],
-    object:rgb(125,51),occlusion:rgb(39,61)};
-}
-
 async function exerciseSubjectMasks(){
   const subject=AIPhotoBatchSubject,retouch=AIPhotoBatchRetouch;
   const w=160,h=100,at=(x,y)=>y*w+x;
@@ -207,13 +169,15 @@ async function exerciseSubjectMasks(){
     ]}],absent:[6,8],uncertain:[]};
   });
   const groups=subject.groupEdits(plan.regions);
-  const editPrompt=subject.promptFor(groups[0],'edit',true);
+  const editPrompt=subject.promptFor(groups[0],'direct',true);
   const rulesApplied=outputFields&&poseAware&&[shoulder.label,shoulder.intent,shoulder.target,shoulder.change,
     shoulder.magnitude,shoulder.expected,shoulder.protect].every(s=>editPrompt.includes(s))&&
-    editPrompt.includes('以确认的规则为准')&&editPrompt.includes('禁止复制样张')&&editPrompt.includes('姿势、视角、构图');
+    editPrompt.includes('以确认的规则为准')&&editPrompt.includes('禁止复制样张')&&editPrompt.includes('姿势、视角、构图')&&
+    editPrompt.includes('完整原始照片')&&editPrompt.includes('不要分离主体')&&
+    editPrompt.includes('图2是修前样张，图3是对应的修后样张')&&!editPrompt.includes('已分离的完整主体');
   const compact=lengths[0]<1000&&lengths[1]<1500&&edge===1024&&plan.absent.length===2&&
     !plan.issues.length&&groups.length===1&&groups[0].regions.length===6&&
-    subject.promptFor(groups[0],'edit').includes('本次无样张')&&editPrompt.includes('压低帽顶');
+    subject.promptFor(groups[0],'direct').includes('本次无样张')&&editPrompt.includes('压低帽顶');
   const updated=structuredClone(skill);updated.rules[0].protect='保持帽檐';
   const reuse=retouch.reusePlan(plan,skill,updated);
   updated.rules[0].target='换到另一位模特';
@@ -292,83 +256,6 @@ async function exerciseAspectRegistration(){
     baseBounds,boxed:bounds(boxed||base)};
 }
 
-async function exerciseOpaqueWhiteRegeneration(){
-  const api=AIPhotoOutfit,core=AIPhotoBatchEdit;
-  const base=mk(100,120),baseCtx=base.getContext('2d');
-  baseCtx.fillStyle='#377';baseCtx.fillRect(0,0,100,120);baseCtx.fillStyle='#a43';baseCtx.fillRect(20,10,60,85);
-  const basePng=await core.canvasBlob(base);
-  async function fixture(name){
-    const root=await folderRoot.getDirectoryHandle(name,{create:true});
-    const a=await root.getDirectoryHandle('A',{create:true}),b=await root.getDirectoryHandle('B',{create:true});
-    await putProjectFile(a,'参考上衣-'+name+'.png',basePng);await putProjectFile(a,'全身搭配.txt','');await putProjectFile(b,'试拍-'+name+'.png',basePng);
-    const [p]=await api.scan(root);p.data.analysis='灰色套装';return p;
-  }
-  async function imageOf(paint){
-    const canvas=mk(100,120);paint(canvas.getContext('2d'));
-    const src=canvas.toDataURL();return {src,image:await core.loadImage(src),info:{model:'模拟'}};
-  }
-  const foreground=()=>imageOf(ctx=>{ctx.fillStyle='#a43';ctx.fillRect(20,10,60,85);ctx.fillStyle='rgba(0,0,0,.4)';ctx.fillRect(14,95,72,13)});
-  const background=()=>imageOf(ctx=>{ctx.fillStyle='#eef';ctx.fillRect(0,0,100,120)});
-  const edited=()=>imageOf(ctx=>{ctx.fillStyle='#347';ctx.fillRect(26,16,42,54)});
-  // 模型忽略透明通道：返回边界纯白、Alpha 全不透明的换装结果，不能当透明主体使用。
-  const white=()=>imageOf(ctx=>{ctx.fillStyle='#fff';ctx.fillRect(0,0,100,120);ctx.fillStyle='#788';ctx.beginPath();ctx.ellipse(50,55,24,38,0,0,7);ctx.fill()});
-  function controller(state){
-    return api.controller({
-      analyze:async r=>{
-        if(r.name==='outfit_target')return {subject:'人物',box:[100,0,900,1000],pose:'正面人物',uncertain:false};
-        if(r.name==='outfit_review')return {warning:''};
-        return {description:'灰色套装',proportions:'正常比例',insufficient:false};
-      },
-      generate:async r=>{
-        const step=r.edit.step;state.calls.push(step);
-        if(step!=='background'&&(!r.edit.taskPrompt.includes('真实 Alpha')||/洋红|#ff00ff/i.test(r.edit.taskPrompt)))
-          throw Error('透明要求不正确');
-        if(state.mode==='strict'&&step==='foreground'&&state.calls.length===1){
-          return imageOf(ctx=>{ctx.fillStyle='#ff00ff';ctx.fillRect(0,0,100,120);ctx.fillStyle='#a43';ctx.fillRect(20,10,60,85)});
-        }
-        if(step==='foreground')return foreground();
-        if(step==='background')return background();
-        state.editCalls++;
-        if(state.mode==='strict'&&state.editCalls===1)return imageOf(()=>{});
-        return state.mode==='alwaysWhite'||(state.mode==='retryOnce'&&state.editCalls===1)?white():edited();
-      }
-    });
-  }
-  const autoFixture=await fixture('白底自动重新生成'),autoState={mode:'retryOnce',editCalls:0,calls:[]},autoJob=autoFixture.data.jobs[0];
-  await controller(autoState).run([autoFixture],{only:autoJob});
-  const auto={editCalls:autoState.editCalls,calls:autoState.calls.join(','),status:autoJob.status,error:autoJob.error,
-    edit:!!autoJob.edit,candidate:!!autoJob.candidate};
-  const rejectFixture=await fixture('白底拒绝旧候选'),rejectState={mode:'alwaysWhite',editCalls:0,calls:[]},rejectJob=rejectFixture.data.jobs[0];
-  const rejectQueue=controller(rejectState);
-  await rejectQueue.run([rejectFixture],{only:rejectJob});
-  const rejected={editCalls:rejectState.editCalls,status:rejectJob.status,error:rejectJob.error,
-    candidateStep:rejectJob.candidate?.step,edit:!!rejectJob.edit};
-  rejectState.mode='recover';const before=rejectState.editCalls;
-  await rejectQueue.run([rejectFixture],{only:rejectJob});
-  const manual={extraEditCalls:rejectState.editCalls-before,status:rejectJob.status,error:rejectJob.error,
-    edit:!!rejectJob.edit,candidate:!!rejectJob.candidate};
-  const strictFixture=await fixture('真透明双步骤'),strictState={mode:'strict',editCalls:0,calls:[]},strictJob=strictFixture.data.jobs[0];
-  await controller(strictState).run([strictFixture],{only:strictJob});
-  const strict=strictState.calls.join()==='foreground,foreground,background,edit,edit'&&!!strictJob.result&&!strictJob.candidate;
-  const subject=AIPhotoBatchSubject;
-  const invalid=[await imageOf(ctx=>{ctx.fillStyle='#333';ctx.fillRect(0,0,100,120)}),
-    await imageOf(ctx=>{ctx.fillStyle='#333';ctx.fillRect(0,0,100,120);ctx.clearRect(0,0,1,1)})];
-  const cut=mk(100,120);cut.getContext('2d').drawImage((await foreground()).image,0,0);
-  const webp=cut.toDataURL('image/webp').replace('image/webp','image/png');
-  invalid.push({src:webp,image:await core.loadImage(webp)});
-  const blocked=invalid.every(result=>{
-    try{subject.normalize(result,'foreground',{},null,100,120);return false}
-    catch(error){return error.retryAlpha&&error.candidate===result}
-  });
-  const vivid=await imageOf(ctx=>{ctx.fillStyle='#ff00ff';ctx.fillRect(20,10,60,85);ctx.fillStyle='rgba(255,0,255,.5)';ctx.fillRect(19,10,1,85)});
-  const rgba=subject.normalize(vivid,'foreground',{},null,100,120).getContext('2d').getImageData(19,20,2,1).data;
-  const preserved=rgba[0]===255&&rgba[2]===255&&Math.abs(rgba[3]-128)<=1&&rgba[7]===255;
-  return {auto,rejected,manual,strict,blocked,preserved,
-    ok:auto.editCalls===2&&auto.calls==='foreground,background,edit,edit'&&!auto.error&&['done','review'].includes(auto.status)&&auto.edit&&!auto.candidate&&
-      rejected.editCalls===2&&rejected.status==='error'&&rejected.error.includes('纯白底')&&rejected.error.includes('重新生成')&&
-      rejected.candidateStep==='edit'&&!rejected.edit&&manual.extraEditCalls===1&&!manual.error&&['done','review'].includes(manual.status)&&manual.edit&&!manual.candidate};
-}
-
 async function exerciseOutfit(){
   const api=AIPhotoOutfit,core=AIPhotoBatchEdit,results={};
   const dir=(root,name)=>root.getDirectoryHandle(name,{create:true});
@@ -423,36 +310,13 @@ async function exerciseOutfit(){
     alreadyWithinSelection(await loadImage(cut.src),{x:.2,y:.08,width:.5,height:.42},100,120);
   const keyOf=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('');
   const pngKey=await keyOf(png),subjectApi=AIPhotoBatchSubject;
-  // 模拟底图有接触阴影、换装后鞋子略窄，校验新轮廓附近的半透明恢复及无证据时的告警。
-  const ground=mk(240,300),groundCtx=ground.getContext('2d');
-  groundCtx.fillStyle='#ccc';groundCtx.fillRect(0,0,240,300);
-  const oldFeet=mk(240,300),newFeet=mk(240,300),source=mk(240,300);
-  oldFeet.getContext('2d').fillRect(92,20,56,230);
-  newFeet.getContext('2d').fillRect(95,20,50,230);
-  const sourceCtx=source.getContext('2d');
-  sourceCtx.drawImage(ground,0,0);sourceCtx.fillStyle='rgba(0,0,0,.45)';
-  sourceCtx.fillRect(80,242,80,18);sourceCtx.drawImage(oldFeet,0,0);
-  const fixed=subjectApi.groundShadow(source,oldFeet,ground,newFeet,'人物站立');
-  const shadowAt=(canvas,x,y)=>canvas.getContext('2d').getImageData(x,y,1,1).data[3];
-  const absent=subjectApi.groundShadow(ground,oldFeet,ground,newFeet,'人物站立');
-  const cropped=subjectApi.groundShadow(source,oldFeet,ground,newFeet,'脚部未入镜');
-  const existing=mk(240,300),existingCtx=existing.getContext('2d');
-  existingCtx.fillStyle='rgba(0,0,0,.45)';existingCtx.fillRect(80,242,80,18);existingCtx.drawImage(oldFeet,0,0);
-  const originalOpacity=shadowAt(existing,120,252);
-  const separated=subjectApi.groundShadow(source,oldFeet,ground,existing,'人物站立');
-  results.groundShadow=fixed.report.status==='recovered'&&!!fixed.report.warning&&
-    separated.report.status==='separated'&&shadowAt(separated.layer,120,252)===originalOpacity&&!shadowAt(existing,120,252)&&
-    shadowAt(fixed.layer,120,252)>60&&shadowAt(fixed.layer,120,252)<255&&shadowAt(fixed.layer,94,249)>0&&
-    shadowAt(fixed.layer,120,220)===0&&shadowAt(fixed.layer,20,260)===0&&
-    absent.report.status==='missing'&&!!absent.report.warning&&!shadowAt(absent.layer,120,252)&&
-    cropped.report.status==='cropped'&&!cropped.report.warning;
   const steps=[],chunks=[];
-  let bad=true,commands=true,shadowRule=true,scopeRule=true;
+  let commands=true,scopeRule=true,sourceIsBase=true;
   const provider={
     analyze:async r=>{
       if(r.name==='outfit_review'){
         results.review=r.images.length===4&&r.prompt.includes('图4是人脸参考')&&r.prompt.includes('脸颈色差')&&
-          r.prompt.includes('人体比例')&&r.prompt.includes('接触阴影')&&
+          r.prompt.includes('人体比例')&&r.prompt.includes('接触阴影')&&r.prompt.includes('图2生成结果')&&
           r.prompt.includes('换装范围：仅替换上衣')&&r.prompt.includes('范围外元素是否保持原样');
         return {warning:'请复核袖口'};
       }
@@ -465,39 +329,30 @@ async function exerciseOutfit(){
     generate:async r=>{
       const {step,taskPrompt}=r.edit;
       steps.push(step);
+      commands&&=step==='direct'&&r.references.length===5&&r.references.every(src=>src.startsWith('data:image/jpeg'))&&
+        taskPrompt.includes('图2（参考1）')&&taskPrompt.includes('下摆及胯')&&taskPrompt.includes('仅参考面部')&&
+        taskPrompt.includes('桌面挡住腿')&&taskPrompt.includes('不要分离主体')&&taskPrompt.includes('完整原始照片')&&
+        taskPrompt.includes(subjectApi.shadowKeep)&&!taskPrompt.includes('真实 Alpha')&&!taskPrompt.includes('透明 PNG');
+      scopeRule&&=taskPrompt.includes('【换装范围】')&&taskPrompt.includes('仅替换：上衣')&&
+        taskPrompt.includes('鞋履、包袋、配饰保持图1原样')&&taskPrompt.includes('以换装范围为准')&&
+        !taskPrompt.includes('未标注替换的衣物、配饰');
+      const sourceImg=await core.loadImage(r.source);
+      sourceIsBase&&=r.source.startsWith('data:image/jpeg')&&sourceImg.naturalWidth===100&&sourceImg.naturalHeight===120;
       const out=mk(100,120),paint=out.getContext('2d');
-      if(step==='foreground'){
-        shadowRule&&=taskPrompt.includes(subjectApi.shadow)&&taskPrompt.includes(subjectApi.overlap)&&taskPrompt.includes('各类包袋');
-        paint.fillStyle='#a43';paint.fillRect(20,10,60,85);
-        paint.fillStyle='rgba(0,0,0,.4)';paint.fillRect(14,95,72,13);
-        if(steps.length===1)queue.pause();
-      }else if(step==='background'){
-        shadowRule&&=taskPrompt.includes(subjectApi.overlap)&&taskPrompt.includes('各类包袋');
-        paint.fillStyle='#ede';paint.fillRect(0,0,100,120);
-      }else{
-        commands&&=r.references.length===6&&r.references[0].startsWith('data:image/png')&&taskPrompt.includes('图2是干净背景')&&
-          taskPrompt.includes('图3（参考1）')&&taskPrompt.includes('下摆及胯')&&taskPrompt.includes('仅参考面部')&&taskPrompt.includes('桌面挡住腿');
-        shadowRule&&=taskPrompt.includes(subjectApi.shadowKeep)&&taskPrompt.includes(subjectApi.shadow);
-        scopeRule&&=taskPrompt.includes('【换装范围】')&&taskPrompt.includes('仅替换：上衣')&&
-          taskPrompt.includes('鞋履、包袋、配饰保持图1原样')&&taskPrompt.includes('以换装范围为准')&&
-          !taskPrompt.includes('未标注替换的衣物、配饰');
-        if(bad){paint.drawImage(await core.loadImage(r.references[0]),0,0);paint.clearRect(0,0,10,120)}
-        paint.drawImage(await core.loadImage(r.source),0,0);
-        paint.fillStyle='#347';paint.fillRect(27,18,40,45);
-      }
+      paint.drawImage(canvas,0,0);
+      paint.fillStyle='#347';paint.fillRect(27,18,40,45);
+      if(steps.length===1)queue.pause();
       const src=out.toDataURL();
       return {src,image:await core.loadImage(src),info:{model:'模拟'}};
     }
   };
   const queue=api.controller(provider);
   await queue.run(projects);
-  results.pause=steps.join()==='foreground'&&chunks.join()==='4,2'&&!!p.data.jobs[0].assets.foreground&&!q.c;
+  results.pause=steps.join()==='direct'&&queue.paused&&!!p.data.jobs[0].resultId&&!q.c;
   const [resumed]=await api.scan(one),j=resumed.data.jobs[0];
   await queue.run([resumed]);
-  results.block=j.status==='error'&&!!j.candidate&&!j.output&&/参考背景/.test(j.error);
-  bad=false;await queue.run([resumed]);
-  results.order=commands&&shadowRule&&scopeRule&&steps.join()==='foreground,background,edit,edit,edit'&&chunks.length===2;
-  if(j.status!=='review'||!j.resultId)throw Error('换装审查保存失败 '+JSON.stringify({error:j.error,project:resumed.error,steps,results}));
+  results.order=commands&&scopeRule&&sourceIsBase&&steps.join()==='direct'&&chunks.length===2;
+  if(j.status!=='done'||!j.resultId||!j.output)throw Error('换装自动输出失败 '+JSON.stringify({error:j.error,project:resumed.error,steps,results,status:j.status,resultId:j.resultId,output:j.output}));
   const output=await (await resumed.store.getDirectoryHandle('工程')).getDirectoryHandle(j.resultId);
   const snap=await readProjectFolder(output),layers=snap.project.layers;
   const jpg=await (await projectFileHandle(resumed.store,j.result)).getFile();
@@ -505,28 +360,43 @@ async function exerciseOutfit(){
     const temp=mk(100,120).getContext('2d');temp.drawImage(await core.loadImage(src),0,0);
     return temp.getImageData(x,y,1,1).data;
   };
-  const shadow=await rgba(layers[1].src,40,100);
-  const maskAt=async(x,y)=>(await rgba(layers[3].mask,x,y))[3];
-  const coverCore=(await maskAt(40,30))===255&&(await maskAt(40,100))===255;
-  const featherOut=(await maskAt(15,30))>0&&(await maskAt(15,30))<255&&(await maskAt(10,30))===0&&
-    (await maskAt(5,100))>0&&(await maskAt(5,100))<255&&(await maskAt(4,100))===0;
-  const jpgCorner=(await rgba(await readFile(jpg),1,1))[0];
-  results.files=j.warnings.includes('请复核袖口')&&layers.length===5&&layers.map(x=>+x.visible).join()==='1,1,0,1,1'&&layers[0].splitBackgroundId===layers[3].id&&
-    layers[1].name==='地面阴影'&&layers[1].shadowReport.status==='separated'&&(await rgba(layers[0].src,40,100))[3]===0&&
-    shadow[3]>80&&shadow[3]<125&&(await rgba(layers[0].src,1,1))[3]===0&&
-    layers[3].mask?.startsWith('data:image/png;base64,')&&coverCore&&featherOut&&jpgCorner<90;
+  const jpgCorner=await rgba(await readFile(jpg),1,1),jpgChanged=await rgba(await readFile(jpg),40,30);
+  const resultLayer=layers[0],originalLayer=layers[1];
+  const directPrompt=resultLayer.generationPrompt||'';
+  let fullMaskW=0,fullMaskH=0,fullMaskAt=()=>-1,fullPartial=0;
+  if(resultLayer.mask){
+    const maskImage=await core.loadImage(resultLayer.mask);
+    fullMaskW=maskImage.naturalWidth;fullMaskH=maskImage.naturalHeight;
+    const maskCanvas=mk(fullMaskW,fullMaskH),maskCtx=maskCanvas.getContext('2d');maskCtx.drawImage(maskImage,0,0);
+    const maskData=maskCtx.getImageData(0,0,fullMaskW,fullMaskH).data;
+    fullMaskAt=(x,y)=>maskData[(y*fullMaskW+x)*4+3];
+    for(let i=3;i<maskData.length;i+=4)if(maskData[i]>0&&maskData[i]<255)fullPartial++;
+  }
+  results.fullMask=fullMaskW===100&&fullMaskH===120&&fullMaskAt(40,30)===255&&fullMaskAt(30,20)===255&&
+    fullMaskAt(1,1)===0&&fullPartial>0&&resultLayer.naturalWidth===100&&resultLayer.naturalHeight===120&&
+    resultLayer.x===0&&resultLayer.y===0&&resultLayer.scale===1&&originalLayer===layers[1];
+  results.files=j.warnings.includes('请复核袖口')&&layers.length===2&&
+    resultLayer.batchRole==='result'&&resultLayer.name==='换装结果'&&resultLayer.visible&&
+    resultLayer.mask?.startsWith('data:image/png;base64,')&&
+    originalLayer.name==='原图'&&originalLayer.sourceImage===true&&originalLayer.visible===true&&
+    layers.every(layer=>!layer.splitBackgroundId)&&!layers.some(layer=>/地面阴影|背景补偿|换装后人物/.test(layer.name))&&
+    directPrompt.includes('完整原始照片')&&directPrompt.includes('不要分离主体')&&directPrompt.includes('仅替换：上衣')&&
+    directPrompt.includes('【换装范围】')&&!directPrompt.includes('真实 Alpha')&&
+    !j.candidate&&!j.edit&&Object.keys(j.assets||{}).length===0&&
+    Math.abs(jpgCorner[1]-0x77)<20&&Math.abs(jpgCorner[2]-0x77)<20&&
+    jpgChanged[2]>90&&Math.abs(jpgChanged[0]-0x33)<28&&jpgChanged[2]-jpgChanged[1]>25&&results.fullMask;
+  const noRestore=typeof api.controller({}).restoreShadow==='undefined'&&!('restoring' in api.controller({}));
   const manifestOf=async dir=>JSON.parse(await (await projectFileHandle(dir,'批次.json')).getFile().then(file=>file.text()));
   const rootNames=async root=>{const names=[];for await(const h of root.values())names.push(h.name);return names.sort()};
-  const cleanRoot=(await rootNames(resumed.root)).join()==='A,B';
-  results.reviewGate=j.status==='review'&&!j.output&&!resumed.c&&cleanRoot&&
+  const cleanRoot=(await rootNames(resumed.root)).join()==='A,B,C';
+  results.reviewGate=j.status==='done'&&!!j.output&&cleanRoot&&
     resumed.store.name.startsWith('换装-01-')&&!!(await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(resumed.store,'批次.json')));
-  await queue.approve(resumed,j);
   const exported=await (await projectFileHandle(resumed.c,j.output)).getFile();
   const exportedBytes=new Uint8Array(await exported.arrayBuffer());
   const reviewedBytes=new Uint8Array(await jpg.arrayBuffer());
   const exportedJpeg=exportedBytes[0]===0xff&&exportedBytes[1]===0xd8&&
     exportedBytes.length===reviewedBytes.length&&exportedBytes.every((value,index)=>value===reviewedBytes[index]);
-  results.approve=j.status==='done'&&j.output==='AI-试拍.jpg'&&j.approved&&(await readFile(exported)).length>0&&
+  results.autoOutput=j.status==='done'&&j.output==='AI-试拍.jpg'&&j.approved&&j.version===1&&(j.history||[]).length===0&&(await readFile(exported)).length>0&&
     exportedJpeg&&
     !!(await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(resumed.c,'AI-试拍.jpg')))&&
     (await rootNames(resumed.root)).join()==='A,B,C';
@@ -553,31 +423,37 @@ async function exerciseOutfit(){
   try{
     state.layers=layers;
     generateImageWithTask=async(_,payload)=>{
-      results.single=payload.image[0]===layers[0].src&&payload.image[1]===layers[3].src&&payload.image[2]==='示例'&&payload.prompt.includes('禁止合成场景');
+      results.single=payload.image[0]===layers[0].src&&payload.image[1]==='示例'&&payload.image.length===2&&
+        payload.prompt==='调整上衣';
       return {src:layers[0].src,image:await core.loadImage(layers[0].src)};
     };
     await requestRegenerate(layers[0],'调整上衣',['示例'],{});
   }finally{state.layers=previous;generateImageWithTask=generate}
   await queue.run([resumed],{only:j,redo:true});
-  await queue.run([p]);
-  results.stale=p.error?.includes('清单已变更');
-  results.version=j.resultId==='试拍--v2'&&j.status==='review'&&!j.output&&
-    steps.join()==='foreground,background,edit,edit,edit,foreground,background,edit';
+  try{await queue.save(p);results.stale=false}
+  catch(error){results.stale=error.message.includes('清单已变更')}
+  results.version=j.resultId==='试拍--v2'&&j.status==='done'&&j.output==='AI-试拍--v2.jpg'&&j.approved&&j.version===2&&
+    j.history?.length===1&&j.history[0].resultId==='试拍'&&j.history[0].output==='AI-试拍.jpg'&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(resumed.c,'AI-试拍.jpg'))&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(resumed.c,'AI-试拍--v2.jpg'))&&steps.join()==='direct,direct';
   const [staleResumed]=await api.scan(one),sj=staleResumed.data.jobs[0];
-  sj.status='pending';sj.assets.foreground.prompt='旧版拆分提示词';
+  // 旧版按主体拆分的检查点不再复用，待完成图片直接按底图重新生成。
+  sj.status='pending';sj.pipeline='subjects';sj.assets={};sj.edit=null;
   const beforeStale=steps.length;
   await queue.run([staleResumed],{only:sj});
-  results.staleSplit=sj.status==='review'&&steps.slice(beforeStale).join()==='foreground'&&sj.resultId==='试拍--v3';
+  results.staleSplit=sj.status==='done'&&steps.slice(beforeStale).join()==='direct'&&sj.resultId==='试拍--v3'&&
+    sj.output==='AI-试拍--v3.jpg'&&sj.version===3&&sj.history?.length===2;
   const legacyRoot=await dir(folderRoot,'旧工程迁移'),la=await dir(legacyRoot,'A'),lb=await dir(legacyRoot,'B'),lc=await dir(legacyRoot,'C');
   await putProjectFile(la,'参考上衣.png',png);await putProjectFile(la,'全身搭配.txt','');await putProjectFile(lb,'旧底图.png',png);
   await putProjectFile(lc,'批次.json',JSON.stringify({format:'aiphoto-outfit-v1',id:'legacy-outfit',analysis:'旧分析',note:'',groupUse:'全身搭配',warning:'',revision:2,
     refs:[{name:'参考上衣.png',key:pngKey,manual:false,use:'全身搭配'}],
     jobs:[{name:'旧底图.png',key:pngKey,status:'done',created:1,warnings:['旧审查提示'],assets:{},edit:null,candidate:null,output:'旧底图'}]}));
-  await putProjectFile(lc,'审查 JPG/旧底图.jpg',png);
+  const legacyJpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9));
+  await putProjectFile(lc,'审查 JPG/旧底图.jpg',legacyJpeg);
   await putProjectFile(lc,'工程/旧底图/项目.aiphoto.json','{}');
   const [legacyProject]=await api.scan(legacyRoot),lj=legacyProject.data.jobs[0];
   results.migrate=legacyProject.migrated&&legacyProject.data.format==='aiphoto-outfit-v2'&&lj.resultId==='旧底图'&&
-    lj.result==='审查图/旧底图.jpg'&&lj.status==='review'&&!lj.output&&
+    lj.result==='审查图/旧底图.jpg'&&lj.status==='done'&&lj.output==='AI-旧底图.jpg'&&lj.approved&&
     legacyProject.store?.name==='换装-旧工程迁移-legac'&&legacyProject.data.work?.name==='旧工程迁移'&&
     !!(await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(legacyProject.store,'批次.json')))&&
     !!(await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(legacyProject.store,'审查图/旧底图.jpg')))&&
@@ -646,9 +522,11 @@ async function exerciseOutfit(){
   const independent=oldLeft===before.style.transform&&oldLeft!==after.style.transform;
   click('#outfitLinkBtn');
   const sync=before.style.transform===after.style.transform;
-  await select('edit');
-  results.subjectPair=find('.batch-pane strong').textContent==='原始主体'&&before.classList.contains('show-checker')&&
-    after.classList.contains('show-checker')&&before.src!==after.src;
+  await select('result');
+  await wait(()=>before.naturalWidth>0&&after.naturalWidth>0&&after.src.startsWith('data:image/jpeg')&&before.src!==after.src);
+  results.subjectPair=before.closest('.batch-pane').querySelector('strong').textContent==='B 底图'&&
+    after.closest('.batch-pane').querySelector('strong').textContent==='审查图'&&before.src!==after.src&&
+    !find('[data-action="edit"]')&&!find('[data-action="foreground"]')&&!find('[data-action="background"]');
   click('[data-cmp-side="before"][data-cmp-zoom="actual"]');
   const viewport=before.parentElement;
   for(const [type,x] of [['pointerdown',20],['pointermove',45],['pointerup',45]]){
@@ -665,10 +543,10 @@ async function exerciseOutfit(){
   const flipped=picture().src===before.src&&picture().style.transform===stackedTransform;
   await AIPhotoBatchPanel.open();await AIPhotoOutfitPanel.open();
   results.stack=starts&&flipped&&picture().src===before.src&&stackedTransform!==splitTransform;
-  await select('background');
-  const bg=picture().src;
-  await select('edit');
-  results.saved=picture().src===before.src&&picture().src!==bg&&picture().style.transform===stackedTransform;
+  await select('refs');
+  const refSrc=after.src;
+  await select('result');
+  results.saved=picture()?.src===before.src&&after.src!==refSrc&&picture()?.style.transform===stackedTransform;
   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
   results.saved&&=find('.pair-stack').hidden&&before.style.transform===splitTransform;
   await select('result');
@@ -686,7 +564,8 @@ async function exerciseOutfit(){
   document.querySelector('#restoreOutfit')?.click();
   await wait(()=>generationWorkspace()==='outfit'&&!!host.querySelector('[data-job]'));
   results.restore=storedOk&&restorePrompt&&!!host.querySelector('[data-project="0"].active')&&
-    host.querySelector('[data-project="0"] .batch-thumb-name').textContent.includes('01')&&!!host.querySelector('[data-action="approve"]');
+    host.querySelector('[data-project="0"] .batch-thumb-name').textContent.includes('01')&&!!host.querySelector('[data-action="open"]')&&
+    !host.querySelector('[data-action="approve"]');
   // 审查阶段跳到单图修改：载入生图工程，保存后自动刷新审查图并回到待审查。
   const previewImg=()=>host.querySelector('.batch-pane[data-side="after"] img');
   await wait(()=>generationWorkspace()==='outfit'&&(previewImg()?.src||'').startsWith('data:image/jpeg'));
@@ -694,34 +573,47 @@ async function exerciseOutfit(){
   const openButton=host.querySelector('[data-action="open"]');
   const openLabel=openButton?.textContent.trim()==='单图修改';
   openButton.click();
-  await wait(()=>generationWorkspace()==='edit'&&state.layers.length===5&&!!state.projectExtensions?.outfit);
+  await wait(()=>generationWorkspace()==='edit'&&state.layers.length===2&&!!state.projectExtensions?.outfit);
   const link=state.projectExtensions.outfit;
   const reviewPath='审查图/'+link.resultId+'.jpg';
   const oldReview=await (await projectFileHandle(resumed.store,reviewPath)).getFile().then(readFile);
-  const revisionBeforeEdit=(await manifestOf(resumed.store)).revision;
+  const beforeEditManifest=await manifestOf(resumed.store);
+  const beforeEditJob=beforeEditManifest.jobs.find(x=>x.resultId===link.resultId);
+  const oldCName=beforeEditJob.output;
+  const oldCBefore=await (await projectFileHandle(resumed.c,oldCName)).getFile();
+  const oldCBytes=new Uint8Array(await oldCBefore.arrayBuffer());
+  const revisionBeforeEdit=beforeEditManifest.revision;
   const visibleLayer=state.layers.find(layer=>layer.visible&&layer.type==='image');
   visibleLayer.opacity=0.5;markDirty();
   await saveProject(true);
   const editedManifest=await manifestOf(resumed.store);
   const editedJob=editedManifest.jobs.find(x=>x.resultId===link.resultId);
-  const newReview=await (await projectFileHandle(resumed.store,reviewPath)).getFile().then(readFile);
+  const newReviewFile=await (await projectFileHandle(resumed.store,reviewPath)).getFile();
+  const newReview=await readFile(newReviewFile);
+  const newReviewBytes=new Uint8Array(await newReviewFile.arrayBuffer());
+  const newCFile=await (await projectFileHandle(resumed.c,editedJob.output)).getFile();
+  const newCBytes=new Uint8Array(await newCFile.arrayBuffer());
+  const oldCAfterBytes=new Uint8Array(await (await (await projectFileHandle(resumed.c,oldCName)).getFile()).arrayBuffer());
+  const sameBytesLocal=(a,b)=>a.length===b.length&&a.every((value,index)=>value===b[index]);
   const savedDisk=JSON.parse(await (await projectFileHandle(resumed.store,'工程/'+link.resultId+'/项目.aiphoto.json')).getFile().then(f=>f.text()));
   const editedLayer=savedDisk.project.layers.find(layer=>layer.id===visibleLayer.id);
   await AIPhotoOutfitPanel.open();
   await wait(()=>generationWorkspace()==='outfit'&&(previewImg()?.src||'').startsWith('data:image/jpeg')&&previewImg().src!==oldPreview);
   results.editReview=openLabel&&link.resultId==='试拍--v3'&&link.batchId===projects[0].data.id&&
     link.store===projects[0].store.name&&state.originalName==='试拍.png'&&
-    editedManifest.revision===revisionBeforeEdit+1&&editedJob.status==='review'&&!editedJob.output&&!editedJob.approved&&
-    editedJob.warnings.length===0&&newReview!==oldReview&&
+    editedManifest.revision===revisionBeforeEdit+1&&editedJob.status==='done'&&editedJob.approved&&
+    editedJob.output==='AI-试拍--v4.jpg'&&oldCName==='AI-试拍--v3.jpg'&&editedJob.version===4&&editedJob.resultId===link.resultId&&editedJob.history.length===2&&
+    editedJob.warnings.length===0&&newReview!==oldReview&&sameBytesLocal(newCBytes,newReviewBytes);
+  results.editReview&&=sameBytesLocal(oldCAfterBytes,oldCBytes)&&
     Math.abs(editedLayer.opacity-0.5)<1e-6&&savedDisk.project.extensions?.outfit?.resultId===link.resultId&&
     previewImg().src!==oldPreview&&
-    host.querySelector('[data-job].active .batch-thumb-status')?.textContent==='待审查';
-  click('[data-action="approve"]');
-  await wait(()=>find('[data-job].active')?.dataset.status==='done');
+    host.querySelector('[data-job].active .batch-thumb-status')?.textContent==='已完成'&&
+    !find('[data-action="approve"]');
   const note=find('[data-text="note"]');
   note.value='换包包';note.dispatchEvent(new Event('input',{bubbles:true}));
   results.approvedUI=find('[data-job].active .batch-thumb-status').textContent==='已完成'&&
-    find('[data-action="single"]').textContent==='重新生成此图'&&!!find('[data-action="open"]')&&find('[data-action="run"]').disabled;
+    find('[data-action="single"]').textContent==='重新生成此图'&&!!find('[data-action="open"]')&&find('[data-action="run"]').disabled&&
+    !find('[data-action="approve"]');
   await AIPhotoBatchPanel.close();
   // 在已通过的工程里追加一张底图并重新分析，批量运行只能生成新增图片。
   await putProjectFile(resumed.b,'新增.png',png);
@@ -731,12 +623,15 @@ async function exerciseOutfit(){
   await queue.run([mixed]);
   const [reloaded]=await api.scan(one);
   const kept=reloaded.data.jobs.find(x=>x.name==='试拍.png');
-  results.skipApproved=kept.status==='done'&&kept.approved&&kept.resultId===link.resultId&&kept.output==='AI-试拍.jpg'&&
-    reloaded.data.jobs.find(x=>x.name==='新增.png')?.status==='review'&&steps.slice(beforeBatch).join()==='foreground,background,edit';
+  const added=reloaded.data.jobs.find(x=>x.name==='新增.png');
+  results.skipApproved=kept.status==='done'&&kept.approved&&kept.resultId===link.resultId&&kept.output==='AI-试拍--v4.jpg'&&
+    added?.status==='done'&&added.output==='AI-新增.jpg'&&steps.slice(beforeBatch).join()==='direct';
   const faceRule=text=>['图1底图的光线和画质','明暗过渡','自然皮肤质感','多余油光','突兀的高光点','过度锐化','不凭空添加毛孔'].every(s=>text.includes(s));
   const faceIndex=mixed.data.refs.findIndex(r=>r.use==='仅参考面部');
-  const mixedPrompt=mixed.data.jobs.find(x=>x.name==='新增.png').edit.prompt;
-  results.mixedFace=faceIndex>=0&&mixedPrompt.includes('仅依据图'+(faceIndex+3)+'还原人物身份')&&faceRule(mixedPrompt);
+  const mixedJob=mixed.data.jobs.find(x=>x.name==='新增.png');
+  const mixedLayer=(await readProjectFolder(await (await mixed.store.getDirectoryHandle('工程')).getDirectoryHandle(mixedJob.resultId))).project.layers.find(layer=>layer.batchRole==='result');
+  const mixedPrompt=mixedLayer?.generationPrompt||'';
+  results.mixedFace=faceIndex>=0&&mixedPrompt.includes('仅依据图'+(faceIndex+2)+'还原人物身份')&&faceRule(mixedPrompt);
   // 同一张 A 图依次标为人脸、穿搭和两者兼用，核对合成和审查各自的图片编号。
   let reviewRequest;
   const faceQueue=api.controller({...provider,analyze:async r=>{
@@ -745,9 +640,10 @@ async function exerciseOutfit(){
   }});
   const runUse=async use=>{
     q.data.refs[0].use=use;api.invalidate(q);reviewRequest=null;
-    await faceQueue.run([q]);
+    await faceQueue.run([q],{only:q.data.jobs[0],redo:true});
     if(reviewRequest?.images.length!==3)throw Error('单张参考审查图片数量异常 '+use);
-    return {edit:q.data.jobs[0].edit.prompt,review:reviewRequest.prompt};
+    const layer=(await readProjectFolder(await (await q.store.getDirectoryHandle('工程')).getDirectoryHandle(q.data.jobs[0].resultId))).project.layers.find(item=>item.batchRole==='result');
+    return {edit:layer?.generationPrompt||'',review:reviewRequest.prompt};
   };
   const faceTask=await runUse(api.infer('人脸参考.jpg'));
   const clothesTask=await runUse('全身搭配');
@@ -755,41 +651,49 @@ async function exerciseOutfit(){
   results.faceRules=faceRule(faceTask.edit)&&faceTask.edit.includes('不替换任何服装')&&faceTask.review.includes('图3是人脸参考')&&
     !clothesTask.edit.includes('【人脸参考】')&&!clothesTask.review.includes('是人脸参考')&&
     faceRule(combinedTask.edit)&&combinedTask.review.includes('图3是人脸参考');
-  // 旧工程没有独立阴影和生图缓存，已通过的成片仍可从审查界面本地恢复。
-  const legacyWork=await dir(folderRoot,'旧图补阴影'),legacyC=await dir(legacyWork,'C');
-  await putProjectFile(await dir(legacyWork,'A'),'参考上衣.png',png);
-  const oldBlob=await core.canvasBlob(source);
-  await putProjectFile(await dir(legacyWork,'B'),'补影.png',oldBlob);
-  const [prior]=await api.scan(legacyWork),priorJob=prior.data.jobs[0];
-  await queue.save(prior);
-  const oldDir=await dir(await dir(prior.store,'工程'),'补影');
-  const imageLayer=(name,c,props)=>Object.assign(makeImageLayer(name,c.toDataURL()),{naturalWidth:240,naturalHeight:300},props);
-  const groundLayer=imageLayer('背景',ground,{isBackground:true});
-  const oldSubject=imageLayer('原始人物及阴影',oldFeet,{visible:false,splitBackgroundId:groundLayer.id});
-  const newSubject=imageLayer('换装后人物及阴影',newFeet,{opacity:.75,splitBackgroundId:groundLayer.id});
-  const legacySnap=AIPhotoBatchWorkbench.projectCheckpoint(prior.data,{...priorJob,id:'补影'},source.toDataURL(),240,300,[groundLayer,oldSubject,newSubject]);
-  legacySnap.project.layers.at(-1).visible=false;
-  await writeProjectFolder(legacySnap,prior.store,{folder:oldDir});
-  await putProjectFile(await dir(prior.store,'审查图'),'补影.jpg',oldBlob);
-  await putProjectFile(legacyC,'AI-补影.jpg',oldBlob);
-  Object.assign(priorJob,{resultId:'补影',result:'审查图/补影.jpg',status:'done',output:'AI-补影.jpg',approved:true});
-  await queue.save(prior);
+  // 重新生成后的历史版本可在界面查看并回退：回退只复制旧工程与成片为新的当前版本，不调用生图。
+  await AIPhotoOutfitPanel.load(resumed.root);
   await AIPhotoOutfitPanel.open();
-  await host.ondrop({preventDefault(){},stopPropagation(){},dataTransfer:{items:[{getAsFileSystemHandle:async()=>legacyWork}]}});
-  const restoreBtn='[data-action="restore-shadow"]';
-  const canRestore=find(restoreBtn)?.textContent==='恢复阴影'&&!find(restoreBtn).disabled;
-  const stepCount=steps.length;
-  click(restoreBtn);
-  await wait(()=>find('[data-action="approve"]')&&!find(restoreBtn).disabled);
-  const restoredManifest=await manifestOf(prior.store),restoredJob=restoredManifest.jobs[0];
-  const renewed=await readProjectFolder(await (await prior.store.getDirectoryHandle('工程')).getDirectoryHandle(restoredJob.resultId));
-  click(restoreBtn);
-  await wait(()=>!find(restoreBtn).disabled);
-  results.restoreShadow=canRestore&&restoredJob.resultId==='补影--v2'&&restoredJob.status==='review'&&!restoredJob.approved&&
-    renewed.project.layers[1].name==='地面阴影'&&renewed.project.layers[0].opacity===.75&&renewed.project.layers[0].src===newSubject.src&&
-    renewed.project.extensions.outfit.resultId===restoredJob.resultId&&renewed.undo.entries.at(-1).before.layers.length===4&&
-    (await readProjectFolder(oldDir)).project.layers.length===4&&(await manifestOf(prior.store)).revision===restoredManifest.revision&&
-    (await keyOf(await (await projectFileHandle(legacyC,'AI-补影.jpg')).getFile()))===await keyOf(oldBlob)&&steps.length===stepCount;
+  const historyJobButton=[...host.querySelectorAll('[data-job]')].find(button=>button.querySelector('.batch-thumb-name').textContent==='试拍.png');
+  if(!historyJobButton)throw Error('历史用例找不到试拍任务');
+  historyJobButton.click();
+  await new Promise(resolve=>setTimeout(resolve,80));
+  await wait(()=>host.querySelector('[data-job].active .batch-thumb-name')?.textContent==='试拍.png'&&
+    previewImg()?.naturalWidth>0&&(previewImg().src||'').startsWith('data:image/jpeg'));
+  const beforeRollback=await manifestOf(resumed.store);
+  const beforeRollbackJob=beforeRollback.jobs.find(item=>item.name==='试拍.png');
+  const historyBefore=beforeRollbackJob.history.length;
+  const historyUi=!!host.querySelector('.batch-history')&&!!host.querySelector('[data-history-preview="0"]')&&
+    [...host.querySelectorAll('[data-action="rollback"]')].some(button=>button.dataset.history==='0')&&
+    host.textContent.includes('生成历史（'+(historyBefore+1)+'）')&&!host.querySelector('[data-action="approve"]');
+  const previewBeforeHistory=previewImg().src;
+  find('[data-history-preview="0"]').click();
+  await wait(()=>previewImg()?.src&&previewImg().src!==previewBeforeHistory&&previewImg().naturalWidth>0);
+  const historyPreview=previewImg().src!==previewBeforeHistory;
+  const stepsBeforeRollback=steps.length;
+  const oldConfirm=window.confirm;window.confirm=()=>true;
+  try{find('[data-action="rollback"][data-history="0"]').click()}
+  finally{window.confirm=oldConfirm}
+  const rollbackEnd=Date.now()+5000;
+  let rolledBack=false;
+  while(Date.now()<rollbackEnd){
+    try{const disk=await manifestOf(resumed.store);if(disk.jobs.find(item=>item.name==='试拍.png')?.version===5){rolledBack=true;break}}catch{}
+    await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  const [afterRollback]=await api.scan(one),rollbackJob=afterRollback.data.jobs.find(item=>item.name==='试拍.png');
+  const rolledReview=await (await projectFileHandle(afterRollback.store,rollbackJob.result)).getFile();
+  const rolledReviewBytes=new Uint8Array(await rolledReview.arrayBuffer());
+  const originalV1=await (await projectFileHandle(afterRollback.store,rollbackJob.history[0].result)).getFile();
+  const originalV1Bytes=new Uint8Array(await originalV1.arrayBuffer());
+  results.historyRollback=historyUi&&historyPreview&&rolledBack&&steps.length===stepsBeforeRollback&&
+    rollbackJob.status==='done'&&rollbackJob.approved&&rollbackJob.version===5&&rollbackJob.output==='AI-试拍--v5.jpg'&&
+    rollbackJob.resultId==='试拍--v4'&&rollbackJob.history.length===historyBefore+1&&
+    rollbackJob.history.at(-1).version===4&&rollbackJob.history.at(-1).resultId==='试拍--v3'&&rollbackJob.history.at(-1).output==='AI-试拍--v4.jpg'&&
+    rolledReviewBytes.length===originalV1Bytes.length&&rolledReviewBytes.every((value,index)=>value===originalV1Bytes[index])&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(afterRollback.store,'工程/'+rollbackJob.resultId+'/项目.aiphoto.json'))&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(resumed.c,'AI-试拍--v5.jpg'))&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(resumed.c,'AI-试拍--v4.jpg'));
+  results.noRestore=noRestore&&!find('[data-action="restore-shadow"]')&&!host.textContent.includes('恢复阴影');
   await AIPhotoBatchPanel.close();
   return results;
 }
@@ -819,10 +723,10 @@ async function exerciseBatchRetouch(exifBase64) {
       {ids:[2],xy:[240,620,370,620,370,720,240,720],confidence:.98,note:'适度提亮与减黄'}
     ]}],absent:[],uncertain:status==='uncertain'?[{id:1,reason}]:[]
   });
-  let located=0, learnAttachments=0, firstRegionalCalls=0, resumed=false, otherGenerated=0, fullImageSent=true;
+  let located=0, learnAttachments=0, firstGroupCalls=0, resumed=false, otherGenerated=0, fullImageSent=true;
   const analysisLog=[];
   const steps=[];
-  let orderedSamples=true,pairCount=0,importedOnly=false,splitAttempts=0,editAttempts=0;
+  let orderedSamples=true,pairCount=0,importedOnly=false,directPrompt=true;
   const expectedPair=[base,sample].map(canvas=>AIPhotoBatchEdit.preview(canvas,1536).toDataURL('image/jpeg',.92));
   const provider={
     analyze:async request=>{
@@ -851,46 +755,44 @@ async function exerciseBatchRetouch(exifBase64) {
     generate:async(request,label,onTask,resume)=>{
       const source=await AIPhotoBatchEdit.loadImage(request.source);
       if(request.crop||source.naturalWidth!==80||source.naturalHeight!==120)fullImageSent=false;
-      const {step}=request.edit;
-      if(step==='edit'&&label.startsWith('无样张')){
-        importedOnly=request.references.length===1&&request.edit.taskPrompt.includes('图2是干净背景')&&request.edit.taskPrompt.includes('本次无样张')&&
-          !request.edit.taskPrompt.includes('图2是修前样张');
-      }else if(step==='edit'&&!resume){
+      const {step,taskPrompt,regions}=request.edit;
+      const direct=step==='direct';
+      directPrompt&&=direct&&taskPrompt.includes('完整原始照片')&&taskPrompt.includes('不要分离主体')&&
+        !taskPrompt.includes('真实 Alpha')&&!taskPrompt.includes('已分离的完整主体');
+      if(label.startsWith('无样张')){
+        importedOnly=direct&&request.references.length===0&&taskPrompt.includes('本次无样张')&&
+          !taskPrompt.includes('图2是修前样张')&&!taskPrompt.includes('干净背景')&&!taskPrompt.includes('补全背景');
+      }else if(direct&&!resume){
         pairCount++;
-        orderedSamples&&=request.references.length===3&&request.edit.taskPrompt.includes('图2是干净背景')&&expectedPair.every((src,i)=>request.references[i+1]===src)&&
-          request.edit.taskPrompt.includes('图3是修前样张，图4是对应的修后样张');
-      }else orderedSamples&&=!request.references.length;
+        orderedSamples&&=request.references.length===2&&expectedPair.every((src,i)=>request.references[i]===src)&&
+          taskPrompt.includes('图2是修前样张，图3是对应的修后样张')&&taskPrompt.includes('图1是唯一编辑底图');
+      }else if(direct&&resume){
+        orderedSamples&&=!request.references.length;
+      }
       if(!label.startsWith('无样张'))steps.push((label.startsWith('样图 一')?'1':'3')+step);
-      if(label.startsWith('样图 一')&&step==='foreground')firstRegionalCalls++;
-      if(label.startsWith('样图 一')&&step==='edit'){
+      if(label.startsWith('样图 一')&&direct)firstGroupCalls++;
+      if(label.startsWith('样图 一')&&direct){
         if(!resume){
           await onTask({id:'saved-provider-task',model:'example',origin:'https://image.example'});
           throw new Error('模拟取回连接暂时失败');
         }
-        resumed=resume.id==='saved-provider-task'&&request.edit.taskPrompt===resume.taskPrompt;
+        resumed=resume.id==='saved-provider-task'&&request.edit.taskPrompt===resume.taskPrompt&&request.references.length===0;
       }
-      if(label.startsWith('样图三')&&step==='edit')otherGenerated++;
+      if(label.startsWith('样图三')&&direct)otherGenerated++;
       const generated=mk(source.naturalWidth,source.naturalHeight);
       const ctx=generated.getContext('2d');ctx.drawImage(source,0,0);
-      if(label.startsWith('无样张')&&((step==='foreground'&&++splitAttempts===1)||(step==='edit'&&++editAttempts===1))){
-        ctx.fillStyle='#ff00ff';ctx.fillRect(0,0,80,120);
-      }else if(step==='foreground'){
-        ctx.clearRect(0,0,8,120);ctx.clearRect(74,0,6,120);
-      }else if(step==='background'){
-        ctx.fillStyle='#209944';ctx.fillRect(0,0,80,120);
-      }else if(step==='edit'){
+      if(direct){
         ctx.fillStyle='#f03542';
-        for(const region of request.edit.regions){
+        for(const region of regions||[]){
           ctx.beginPath();
           region.polygon.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](p.x*generated.width,p.y*generated.height));
           ctx.closePath();ctx.fill();
         }
         ctx.fillRect(20,1,12,22);
-        ctx.clearRect(8,1,5,46);
-        ctx.fillRect(2,100,10,10);
+        ctx.fillRect(2,108,6,8);
       }
       const src=generated.toDataURL('image/png');
-      return {src,image:await AIPhotoBatchEdit.loadImage(src),prompt:request.edit.prompt,
+      return {src,image:await AIPhotoBatchEdit.loadImage(src),prompt:request.edit.taskPrompt,
         info:{model:'example',taskId:resume?.id||'example-result',time:new Date().toISOString()}};
     }
   };
@@ -925,26 +827,35 @@ async function exerciseBatchRetouch(exifBase64) {
     return Array.from(ctx.getImageData(x,y,1,1).data);
   };
   const near=(a,b,tolerance=20)=>a.slice(0,3).every((value,index)=>Math.abs(value-b[index])<=tolerance);
-  let outside=near(pixel(actual,0,0),pixel(original,0,0))&&near(pixel(actual,0,119),pixel(original,0,119));
+  let outside=near(pixel(actual,0,0),pixel(original,0,0))&&near(pixel(actual,0,119),pixel(original,0,119))&&
+    near(pixel(actual,4,112),pixel(original,4,112));
   const inside=pixel(actual,22,38);
   const bytes=await (await fetch(output)).arrayBuffer();
   const metadata=new TextDecoder().decode(bytes).includes('2024:06:07 11:22:33');
   const project=await controller.projectHandle(batch.jobs[0]);
   const completeProject=await readProjectFolder(project);
-  const backgroundLayer=completeProject.project.layers.find(layer=>layer.batchRole==='background');
-  const backgroundMask=await AIPhotoBatchEdit.loadImage(backgroundLayer.mask);
-  const maskCanvas=mk(backgroundMask.naturalWidth,backgroundMask.naturalHeight),maskCtx=maskCanvas.getContext('2d');
-  maskCtx.drawImage(backgroundMask,0,0);
-  const maskAt=(x,y)=>maskCtx.getImageData(x,y,1,1).data[3];
-  const masked=completeProject.project.layers.find(layer=>layer.sourceImage)?.visible===true&&
-    backgroundLayer.mask?.startsWith('data:image/png;base64,')&&
-    maskAt(30,60)===255&&maskAt(30,20)===255;
+  const resumedLayer=completeProject.project.layers.find(layer=>layer.batchRole==='result');
+  const originalLayer=completeProject.project.layers.find(layer=>layer.sourceImage);
+  const colorLayer=completeProject.project.layers.find(layer=>layer.batchRegion?.method==='adjust-color');
+  let maskSolid=0,maskClear=0,maskPartial=0,maskW=0,maskH=0,maskAt=()=>-1;
+  if(resumedLayer?.mask){
+    const maskImage=await AIPhotoBatchEdit.loadImage(resumedLayer.mask);
+    const mc=mk(maskImage.naturalWidth,maskImage.naturalHeight),mx=mc.getContext('2d');mx.drawImage(maskImage,0,0);
+    const md=mx.getImageData(0,0,mc.width,mc.height).data;
+    maskW=mc.width;maskH=mc.height;maskAt=(x,y)=>md[(y*mc.width+x)*4+3];
+    for(let i=3;i<md.length;i+=4){if(md[i]===255)maskSolid++;else if(md[i]===0)maskClear++;else if(md[i]>0)maskPartial++}
+  }
+  const masked=originalLayer?.visible===true&&resumedLayer?.mask?.startsWith('data:image/png;base64,')&&
+    maskSolid>0&&maskClear>0&&resumedLayer.batchCrop?.width>0&&resumedLayer.batchCrop?.height>0;
   outside&&=masked;
-  const resumedLayer=completeProject.project.layers.find(layer=>layer.batchRole==='subject');
-  const versions=resumedLayer.versions.length;
+  const directMask=resumedLayer?.batchRole==='result'&&completeProject.project.layers[0]===resumedLayer&&
+    completeProject.project.layers.at(-1)===originalLayer&&
+    resumedLayer.naturalWidth===80&&resumedLayer.naturalHeight===120&&resumedLayer.x===0&&resumedLayer.y===0&&resumedLayer.scale===1&&
+    maskW===80&&maskH===120&&maskAt(22,38)===255&&maskAt(0,0)===0&&maskPartial>0;
+  const versions=resumedLayer?.versions?.length||0;
   const undo=completeProject.undo.entries.length;
-  const historicalTask=resumedLayer.generationInfo.taskId;
-  const originalId=completeProject.project.layers.find(layer=>layer.sourceImage)?.id||'';
+  const historicalTask=resumedLayer?.generationInfo?.taskId;
+  const originalId=originalLayer?.id||'';
   const legacy=validateProject({
     width:120,height:80,originalSrc:completeProject.project.originalSrc,elements:[],selectedLayerIds:['original-001-样图 一 (1)'],
     layers:[
@@ -977,12 +888,12 @@ async function exerciseBatchRetouch(exifBase64) {
     learnAttachments,analysisLog:[...analysisLog],fullImageSent,semantic,envelopeRelaxed,
     staged:analysisLog[0]==='sample:'+learnAttachments&&analysisLog.slice(1,4).join(',')==='locate:1,locate:1,locate:1'&&analysisLog.slice(1).every(entry=>/^locate:[12]$/.test(entry)),
     initial,stillUncertain,blocked,beforeResume,partialLayers:partial.project.layers.length,
-    final,firstRegionalCalls,resumed,otherGenerated,outside,inside,metadata,versions,undo,historicalTask,nestedSave,savedRules,adjusted,
+    final,firstGroupCalls,resumed,otherGenerated,outside,inside,metadata,versions,undo,historicalTask,nestedSave,savedRules,adjusted,directMask,
     originalId,legacyRepair,
-    adaptive:resumedLayer.batchRegion.extendedPixels>0&&pixel(actual,25,2)[0]>185&&
-      near(pixel(actual,10,3),[32,153,68]),
-    merged:resumedLayer.batchRegion.regions.length===2&&completeProject.project.layers.filter(l=>l.batchRole==='subject').length===1&&
-      completeProject.project.layers.some(l=>l.batchRole==='background')&&near(pixel(actual,10,30),[32,153,68]),
+    adaptive:pixel(actual,25,2)[0]>185&&near(pixel(actual,4,112),pixel(original,4,112)),
+    merged:resumedLayer?.batchRegion?.regions?.length===2&&completeProject.project.layers.filter(layer=>layer.batchRole==='result').length===1&&
+      !completeProject.project.layers.some(layer=>layer.batchRole==='background'||layer.batchRole==='subject')&&
+      colorLayer?.batchRegion?.method==='adjust-color'&&!completeProject.project.layers.some(layer=>/背景补偿|修后完整主体/.test(layer.name)),
     files:[...window.__mock.files.keys()].filter(path=>path.startsWith(folder.path)&&path.includes('/审查 JPG/')).length,
     reviewJpeg:(()=>{
       const path=[...window.__mock.files.keys()].find(item=>item.startsWith(folder.path)&&item.includes('/审查 JPG/')&&item.endsWith('.jpg'));
@@ -1002,18 +913,25 @@ async function exerciseBatchRetouch(exifBase64) {
   await controller.approve(skill);
   await controller.locateAll({id:imported.jobs[0].id,correction:'明确右边'});
   await controller.renderAllJobs();
-  results.strictAlpha=splitAttempts===2&&editAttempts===2;
   results.importedOnly=importedOnly&&imported.jobs[0].status==='done';
   controller=AIPhotoBatchWorkbench.createController(provider);
   batch=await controller.open(folder);
   const newer=batch.jobs[2],prior=newer.history[0];
-  results.references=orderedSamples&&pairCount===3;
-  results.cached=steps.filter(s=>s==='3foreground').length===1&&steps.filter(s=>s==='3background').length===1&&
-    steps.filter(s=>s==='1background').length===1&&steps.filter(s=>s==='3edit').length===2;
+  results.references=orderedSamples&&pairCount===3&&directPrompt;
+  results.directOrder=steps.join()==='1direct,3direct,1direct,3direct'&&firstGroupCalls===2;
   results.versioned=otherGenerated===2&&newer.review!==third.review&&prior.review===third.review&&/\.jpg$/.test(newer.review)&&
     await controller.previewJob(prior)===oldPng&&JSON.stringify(batch.jobs[0])===first&&
     (await controller.projectHandle(newer,0)).path===oldFolder.path&&
     (await readProjectFolder(await controller.projectHandle(newer))).projectId!==(await readProjectFolder(oldFolder)).projectId;
+  const stepsBeforeRollback=steps.length,currentReviewBeforeRollback=newer.review;
+  const rolledName=await controller.rollback(newer.id,0),expectedRolled=newer.id+'--v3.jpg';
+  const rollbackPreview=await controller.previewJob(newer),archivedCurrentPreview=await controller.previewJob(newer.history[1]);
+  results.historyRollback=rolledName===expectedRolled&&newer.review===expectedRolled&&newer.status==='done'&&newer.checkpoint===true&&
+    newer.history.length===2&&newer.history[0].review===prior.review&&newer.history[1].review===currentReviewBeforeRollback&&
+    steps.length===stepsBeforeRollback&&rollbackPreview===oldPng&&archivedCurrentPreview.startsWith('data:image/jpeg')&&
+    (await controller.projectHandle(newer)).path.endsWith('--v3')&&(await controller.projectHandle(newer,1)).path.endsWith('--v2')&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(folder,'工程/'+newer.id+'--v3/项目.aiphoto.json'))&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(folder,'工程/'+newer.id+'--v2/项目.aiphoto.json'));
   return results;
 }
 
@@ -1115,7 +1033,8 @@ async function exerciseBatchReview(folder) {
       $('.batch-thumb.active')===$$('.batch-thumb')[2]&&$('#batchReviewName').textContent==='样图三.jpg';
     const selector=$('#batchReviewVersion');
     $('#batchPreview [data-cmp-zoom="actual"]').click();
-    const current=visible(),hasVersions=!selector.hidden&&selector.value==='1'&&selector.options.length===2;
+    const current=visible(),hasVersions=!selector.hidden&&selector.value==='2'&&selector.options.length===3;
+    const historyUi=!!$('.batch-history')&&$$('[data-batch-action="rollback"]').some(button=>button.dataset.version==='0');
     selector.value='0';selector.dispatchEvent(new Event('change',{bubbles:true}));
     await wait(()=>visible()&&visible()!==current);
     const history=hasVersions&&selector.value==='0'&&visible().style.transform===current.style.transform;
@@ -1179,24 +1098,27 @@ async function exerciseBatchReview(folder) {
     await retryController.locateAll({restart:true});
     const restarted=batch.jobs.map(job=>job.status).join(',')==='ready,skipped,ready'&&
       batch.jobs[0].history.length===2&&!batch.jobs[0].checkpoint&&!batch.jobs[0].remoteTasks;
-    // 模拟升级前已经提交、尚未取回的按区域任务，不能再发起新拆分。
+    // 旧版按区域任务的 ID 不再复用；待完成图片按新的直接生成流程以完整底图重新生成。
     const pending=batch.jobs[2];
     pending.phase='render';pending.status='error';
     pending.remoteTasks={'edit-1-1':{id:'legacy-remote'}};
     await putProjectFile(directory,'批次.json',JSON.stringify(batch));
-    let resumedOld=false;
+    let directFromBase=false;
     const legacy=AIPhotoBatchWorkbench.createController({generate:async(request,label,onTask,resume)=>{
-      resumedOld=resume?.id==='legacy-remote'&&request.edit.key==='edit-1-1'&&!request.edit.step;
+      directFromBase=!resume&&request.edit.step==='direct'&&request.edit.key==='subject-1'&&
+        request.edit.taskPrompt.includes('完整原始照片')&&request.edit.taskPrompt.includes('不要分离主体')&&
+        request.source.startsWith('data:image/jpeg')&&!request.crop;
       const image=await AIPhotoBatchEdit.loadImage(request.source),copy=mk(image.naturalWidth,image.naturalHeight);
       const ctx=copy.getContext('2d');ctx.drawImage(image,0,0);ctx.fillStyle='red';ctx.fillRect(14,16,16,20);
       const src=copy.toDataURL();
-      return {src,image:await AIPhotoBatchEdit.loadImage(src),prompt:request.edit.prompt,info:{taskId:resume?.id}};
+      return {src,image:await AIPhotoBatchEdit.loadImage(src),prompt:request.edit.taskPrompt,info:{taskId:'legacy-direct'}};
     }});
     const priorBatch=await legacy.open(directory);
     await legacy.renderAllJobs(pending.id);
-    const legacyResume=resumedOld&&priorBatch.jobs[2].status==='done'&&priorBatch.jobs[2].history.length===2;
+    const legacyResume=directFromBase&&priorBatch.jobs[2].status==='done'&&priorBatch.jobs[2].history.length>=2&&
+      !Object.keys(priorBatch.jobs[2].remoteTasks||{}).length;
     return {reviewPair,linked,separate,relinked,stacked,switched,backToSample,splitAgain,stackRestored,
-      initial,aligned,restored,navigation,closed,history,inspect,analysis,revised,retained,single,safeFailure,restarted,legacyResume};
+      initial,aligned,restored,navigation,closed,history,historyUi,inspect,analysis,revised,retained,single,safeFailure,restarted,legacyResume};
   }finally{
     window.__mock.pickResult=previous;
     await AIPhotoBatchPanel.close();
@@ -1377,7 +1299,7 @@ async function exerciseOutfitPendingStatus() {
   const job=project.data.jobs[0];
   const disk=JSON.parse(await (await projectFileHandle(project.store,'批次.json')).getFile().then(file=>file.text()));
   const persisted=job.status==='unconfirmed'&&job.error===''&&job.remote?.id==='pending-resume-id'&&
-    job.remote?.step==='foreground'&&!!job.remote?.taskPrompt&&!job.result&&
+    job.remote?.step==='direct'&&!!job.remote?.taskPrompt&&!job.result&&
     disk.jobs[0].status==='unconfirmed'&&disk.jobs[0].remote?.id==='pending-resume-id';
   // 旧版已经落盘的“失败”记录，只要任务 ID 还在，加载后直接归为可继续查询的待确认状态。
   const legacy={...disk,revision:disk.revision+1,jobs:disk.jobs.map(item=>({...item,status:'error',error:'signal timed out'}))};
@@ -1393,8 +1315,8 @@ async function exerciseOutfitPendingStatus() {
     host.textContent.includes('沿用保存的任务 ID');
   await queue.run([migrated],{only:migratedJob});
   const after=JSON.parse(await (await projectFileHandle(migrated.store,'批次.json')).getFile().then(file=>file.text()));
-  const resumed=attempts.length===2&&attempts[1].step==='foreground'&&
-    attempts[1].resume==='pending-resume-id'&&attempts[1].resumeStep==='foreground';
+  const resumed=attempts.length===2&&attempts[0].step==='direct'&&attempts[1].step==='direct'&&
+    attempts[1].resume==='pending-resume-id'&&attempts[1].resumeStep==='direct';
   const stillSaved=after.jobs[0].remote?.id==='pending-resume-id'&&after.jobs[0].status==='error';
   return {persisted,normalized,ui,resumed,stillSaved,label,action,attempts};
 }
@@ -1434,17 +1356,10 @@ async function exerciseOutfitParallel() {
         throw generationPendingError('recover-parallel');
       }
       if(name==='待取回.png'&&resume)recoverResume=resume.id;
-      if(name==='等待中.png'&&step==='foreground'){markStarted();await gate}
+      if(name==='等待中.png'&&step==='direct'){markStarted();await gate}
       const out=mk(request.width,request.height),paint=out.getContext('2d');
-      if(step==='foreground'){
-        paint.fillStyle='#a43';paint.fillRect(20,10,60,85);
-        paint.fillStyle='rgba(0,0,0,.4)';paint.fillRect(14,95,72,13);
-      }else if(step==='background'){
-        paint.fillStyle='#ede';paint.fillRect(0,0,request.width,request.height);
-      }else{
-        paint.drawImage(await core.loadImage(request.source),0,0);
-        paint.fillStyle='#347';paint.fillRect(27,18,40,45);
-      }
+      paint.drawImage(await core.loadImage(request.source),0,0);
+      paint.fillStyle='#347';paint.fillRect(27,18,40,45);
       const src=out.toDataURL('image/png');
       return {src,image:await core.loadImage(src),info:{model:'并行模拟',taskId:'parallel-'+(++sequence)}};
     }
@@ -1458,34 +1373,37 @@ async function exerciseOutfitParallel() {
   await awaited('恢复任务预备',queue.run([p],{only:recover}));
   await awaited('审查任务预备',queue.run([p],{only:review}));
   const recoveredBefore=recover.status==='unconfirmed'&&recover.remote?.id==='recover-parallel';
-  const reviewedBefore=review.status==='review'&&!!review.resultId;
+  const reviewedBefore=review.status==='done'&&!!review.resultId&&!!review.output;
   const main=queue.run([p]);
   await awaited('主任务进入生图',started);
   const activeDuring=queue.busy&&queue.isWorking(p,waiting)&&!queue.isWorking(p,retry)&&!queue.isWorking(p,recover);
   await awaited('并行重试',queue.run([p],{only:retry}));
-  const retryDone=retry.status==='review'&&!queue.isWorking(p,retry)&&queue.busy;
+  const retryDone=retry.status==='done'&&retry.output==='AI-待重试.jpg'&&!queue.isWorking(p,retry)&&queue.busy;
   await awaited('并行取回',queue.run([p],{only:recover}));
-  const recovered=recoverResume==='recover-parallel'&&recover.status==='review'&&queue.busy;
-  await awaited('并行审查通过',queue.approve(p,retry));
-  const approved=retry.status==='done'&&retry.output==='AI-待重试.jpg'&&queue.busy&&queue.isWorking(p,waiting);
+  const recovered=recoverResume==='recover-parallel'&&recover.status==='done'&&recover.output==='AI-待取回.jpg'&&queue.busy;
+  const approved=retry.status==='done'&&retry.output==='AI-待重试.jpg'&&retry.approved&&queue.busy&&queue.isWorking(p,waiting);
   const beforeEditRevision=p.data.revision;
-  const editedBlob=new Blob(['single-edited-review'],{type:'image/jpeg'});
+  const editedCanvas=mk(100,120),editedCtx=editedCanvas.getContext('2d');
+  editedCtx.fillStyle='#abcdef';editedCtx.fillRect(0,0,100,120);
+  const editedBlob=await new Promise(resolve=>editedCanvas.toBlob(resolve,'image/jpeg',.9));
   const info=await awaited('并行单图回写',api.syncReview({batchId:p.data.id,store:p.store.name,resultId:review.resultId,jobKey:review.key,jobName:review.name},editedBlob));
-  const synced=info.revision===beforeEditRevision+1&&p.data.revision===info.revision&&review.status==='review'&&
-    review.warnings.length===0&&queue.busy;
+  const synced=info.revision===beforeEditRevision+1&&p.data.revision===info.revision&&review.status==='done'&&
+    review.warnings.length===0&&review.version===2&&info.output==='AI-可审查--v2.jpg'&&queue.busy;
   releaseWait();
   await awaited('主任务结束',main);
   const disk=JSON.parse(await (await projectFileHandle(p.store,'批次.json')).getFile().then(file=>file.text()));
   const saved=Object.fromEntries(disk.jobs.map(item=>[item.name,item]));
-  const persisted=disk.revision===p.data.revision&&!queue.busy&&saved['等待中.png'].status==='review'&&
-    saved['待重试.png'].status==='done'&&saved['待取回.png'].status==='review'&&saved['可审查.png'].status==='review'&&
-    saved['可审查.png'].warnings.length===0;
-  const editedSaved=await (await projectFileHandle(p.store,saved['可审查.png'].result)).getFile().then(file=>file.text())==='single-edited-review';
+  const persisted=disk.revision===p.data.revision&&!queue.busy&&saved['等待中.png'].status==='done'&&
+    saved['待重试.png'].status==='done'&&saved['待取回.png'].status==='done'&&saved['可审查.png'].status==='done'&&
+    saved['可审查.png'].warnings.length===0&&saved['可审查.png'].output==='AI-可审查--v2.jpg';
+  const editedFile=await (await projectFileHandle(p.store,saved['可审查.png'].result)).getFile();
+  const editedExpected=new Uint8Array(await editedBlob.arrayBuffer()),editedBytes=new Uint8Array(await editedFile.arrayBuffer());
+  const editedSaved=editedBytes.length===editedExpected.length&&editedBytes.every((value,index)=>value===editedExpected[index]);
   const trail=name=>events.filter(event=>event.name===name).map(event=>event.step+':'+(event.resume||'-')).join(',');
-  const once=trail('等待中.png')==='foreground:-,background:-,edit:-'&&
-    trail('待重试.png')==='foreground:-,background:-,edit:-'&&
-    trail('待取回.png')==='foreground:-,foreground:recover-parallel,background:-,edit:-'&&
-    trail('可审查.png')==='foreground:-,background:-,edit:-';
+  const once=trail('等待中.png')==='direct:-'&&
+    trail('待重试.png')==='direct:-'&&
+    trail('待取回.png')==='direct:-,direct:recover-parallel'&&
+    trail('可审查.png')==='direct:-';
   return {recoveredBefore,reviewedBefore,activeDuring,retryDone,recovered,approved,synced,persisted,editedSaved,once,
     status:disk.jobs.map(item=>[item.name,item.status]),revision:disk.revision,events,
     projectError:p.error,recoverStatus:recover.status,recoverError:recover.error,recoverResume,
@@ -1513,7 +1431,7 @@ async function exerciseOutfitBusyUi() {
   source.data.jobs=[blocking,retry,recover,review];
   retry.status='error';retry.error='generate failed';
   recover.status='unconfirmed';recover.error='';
-  recover.remote={id:'ui-recover-id',model:'nano-banana-3',origin:'https://grsai.dakka.com.cn',step:'edit',taskPrompt:'待恢复'};
+  recover.remote={id:'ui-recover-id',model:'nano-banana-3',origin:'https://grsai.dakka.com.cn',step:'direct',taskPrompt:'待恢复'};
   review.status='review';review.resultId='界面审查';review.result='审查图/界面审查.jpg';review.approved=false;review.output=null;review.warnings=[];
   await api.controller({}).save(source);
   const makeJpeg=color=>{
@@ -1551,14 +1469,14 @@ async function exerciseOutfitBusyUi() {
     const initialLabel=host.querySelector('[data-action="single"]')?.textContent.trim();
     host.querySelector('[data-action="single"]').click();
     const started=await until(()=>!!host.querySelector('.workspace-task-actions [data-action="pause"]')&&
-      host.querySelector('[data-job].active')?.dataset.status==='拆分主体和阴影');
+      host.querySelector('[data-job].active')?.dataset.status==='替换穿搭');
     const activeButtonDisabled=host.querySelector('[data-action="single"]').disabled;
     clickJob('界面审查.png');
     const reviewLabel=host.querySelector('[data-job].active .batch-thumb-status').textContent;
     const approveButton=host.querySelector('[data-action="approve"]'),openButton=host.querySelector('[data-action="open"]');
-    const reviewEnabled=!!approveButton&&!approveButton.disabled&&!!openButton&&!openButton.disabled;
-    approveButton.click();
-    const approved=await until(()=>card('界面审查.png')?.querySelector('.batch-thumb-status').textContent==='已完成');
+    const reviewEnabled=!approveButton&&!!openButton&&!openButton.disabled;
+    const approved=card('界面审查.png')?.querySelector('.batch-thumb-status').textContent==='已完成'&&
+      !!(await AIPhotoBatchWorkbench.exists(async()=>projectFileHandle(await root.getDirectoryHandle('C'),'AI-界面审查.jpg')));
     const stillBusyAfterApprove=approved&&!!host.querySelector('.workspace-task-actions [data-action="pause"]');
     clickJob('界面重试.png');
     const retryButton=host.querySelector('[data-action="single"]');
@@ -1594,16 +1512,17 @@ async function exerciseOutfitResumeAfterReload() {
   const job=source.data.jobs.find(item=>item.name==='待刷新.png'),gap=source.data.jobs.find(item=>item.name==='待刷新空档.png');
   job.target={subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false,v:2};
   gap.target={...job.target};
-  // 模拟页面卸载时已持久化的中间状态：上游任务已经交给本机后台，当前阶段是拆分主体。
-  job.status='拆分主体和阴影';
+  // 模拟页面卸载时已持久化的中间状态：上游任务已经交给本机后台，当前阶段是直接换装生成。
+  job.status='替换穿搭';
   job.remote={id:'bg-existing-refresh',model:'nano-banana-3',origin:'https://grsaiapi.com',background:true,
-    step:'foreground',taskPrompt:subjectApi.shadow+' '+subjectApi.overlap};
+    step:'direct',taskPrompt:'直接换装生成'};
   // 另一任务恰好在上一步已存盘、下一步尚未提交的“空档”刷新，只留下运行意图标记。
-  gap.status='拆分主体和阴影';gap.autoResume=true;
+  gap.status='替换穿搭';gap.autoResume=true;
   await api.controller({}).save(source);
   const generated=mk(100,120),paint=generated.getContext('2d');
-  paint.fillStyle='#a43';paint.fillRect(20,10,60,85);
-  paint.fillStyle='rgba(0,0,0,.4)';paint.fillRect(14,95,72,13);
+  paint.fillStyle='#456';paint.fillRect(0,0,100,120);
+  paint.fillStyle='#fff';paint.fillRect(20,10,60,85);
+  paint.fillStyle='#347';paint.fillRect(22,12,30,40);
   const generatedUrl=generated.toDataURL('image/png');
   const originalFetch=window.fetch,originalConfig=loadConfig,service='http://background-worker.test';
   const statusIds=[],submitted=[];
@@ -1632,11 +1551,12 @@ async function exerciseOutfitResumeAfterReload() {
     while(Date.now()<end){
       const card=host.querySelector('[data-job].active')||host.querySelector('[data-job]');
       const statuses=[...host.querySelectorAll('[data-job] .batch-thumb-status')].map(item=>item.textContent);
-      if(submitted.length>=2&&statuses.length===2&&statuses.every(text=>text==='失败')){finished=true;break}
+      if(submitted.length>=1&&statuses.length===2&&statuses.some(text=>text==='失败')&&
+        statuses.some(text=>['需复核','待审查','已完成'].includes(text))){finished=true;break}
       await new Promise(resolve=>setTimeout(resolve,30));
     }
     const resumedExisting=resumed&&statusIds[0]==='bg-existing-refresh'&&!submitted.some(item=>item.id==='bg-existing-refresh');
-    const continuedNextStage=submitted.length===2&&new Set(submitted.map(item=>item.id)).size===2&&
+    const continuedNextStage=submitted.length===1&&new Set(submitted.map(item=>item.id)).size===1&&
       submitted.every(item=>item.id.startsWith('bg-')&&item.imageKey==='background-test-key'&&item.images.length>=1);
     const uiRestored=!!host.querySelector('[data-job]')&&host.textContent.includes('刷新恢复测试')&&$('#app').dataset.workspace==='outfit';
     const disk=JSON.parse(await (await projectFileHandle(source.store,'批次.json')).getFile().then(file=>file.text()));
@@ -1719,6 +1639,326 @@ async function exercisePortableStorage() {
     count,assetRefs:manifest.assetRefs.length,manifestContainsNoImageData:!JSON.stringify(manifest).includes('data:image/'),
     fullRoundTrip,legacyOk,draftOk,failureNotBlank,retriedSameFolder,diskOk,unknownRetained,zipOk,showsMissingScript
   };
+}
+
+async function exerciseSingleGenerationRetry(){
+  if(generationWorkspace()!=='edit')await AIPhotoBatchPanel.close();
+  await newProject();
+  const base=mk(80,60),ctx=base.getContext('2d');
+  ctx.fillStyle='#446688';ctx.fillRect(0,0,80,60);ctx.fillStyle='#cc8844';ctx.fillRect(10,10,26,30);
+  await handleFiles([new File([await AIPhotoBatchEdit.canvasBlob(base)],'单图重试.png',{type:'image/png'})]);
+  const layer=makeImageLayer('换装后人物',base.toDataURL());
+  Object.assign(layer,{naturalWidth:80,naturalHeight:60});
+  state.layers.unshift(layer);state.selectedLayers=new Set([layer.id]);state.view='result';state.compareOriginal=false;renderAll();
+  const ref1=mk(30,30),r1=ref1.getContext('2d');r1.fillStyle='#aa3355';r1.fillRect(0,0,30,30);
+  const ref2=mk(24,28),r2=ref2.getContext('2d');r2.fillStyle='#33aa55';r2.fillRect(0,0,24,28);
+  const references=[ref1.toDataURL('image/png'),ref2.toDataURL('image/png')];
+  const prompt='修改杯子的配色，只修改配色，不要添加标签和贴纸';
+  const originalGenerate=generateImageWithTask,originalConfig=loadConfig;
+  const calls=[];
+  loadConfig=()=>({imageUrl:'https://grsaiapi.com/v1/api/generate',imageKey:'retry-test-key',imageModel:'nano-banana-3',serviceUrl:'http://127.0.0.1:9'});
+  try{
+    generateImageWithTask=async(config,payload,task,target,options)=>{
+      calls.push({prompt:payload.prompt,references:[...(payload.image||[]).slice(1)],image0:payload.image?.[0],model:payload.model,target});
+      task.requests?.push({target,model:payload.model,prompt:payload.prompt,references:[...(payload.image||[]).slice(1)]});
+      if(calls.length===1)throw new Error('generate failed');
+      const out=mk(80,60),o=out.getContext('2d');o.fillStyle='#557799';o.fillRect(0,0,80,60);o.fillStyle='#ffaa33';o.fillRect(12,12,26,30);
+      const src=out.toDataURL('image/png');
+      return {src,info:{model:payload.model,prompt:payload.prompt,time:new Date().toISOString()},image:await loadImage(src)};
+    };
+    const versionsBefore=layer.versions.length;
+    await regenerateLayer(layer,true,prompt,references,['ref-a','ref-b']);
+    const failed=generationTasks.findLast(item=>item.owner==='edit'&&item.status==='failed');
+    openGenerationTasks();
+    const modal=$('#modalBackdrop').classList.contains('open')&&($('#generationTaskDetails')?.textContent.includes('generate failed')||false);
+    const retryButton=$('[data-retry-generation]');
+    const promptShown=$('#generationTaskDetails pre')?.textContent===prompt;
+    const refsShown=$$('#generationTaskDetails .generation-references img').length===2;
+    const label=failed?.label;
+    const afterFailCalls=calls.length;
+    retryButton?.click();
+    for(let i=0;i<120&&calls.length<2;i++)await new Promise(resolve=>setTimeout(resolve,20));
+    for(let i=0;i<80&&layer.versions.length<=versionsBefore;i++)await new Promise(resolve=>setTimeout(resolve,20));
+    const modalClosed=!$('#modalBackdrop').classList.contains('open');
+    const same=afterFailCalls===1&&calls.length===2&&calls[0].prompt===calls[1].prompt&&calls[0].prompt===prompt&&
+      calls[0].model===calls[1].model&&calls[0].image0===calls[1].image0&&calls[0].target===calls[1].target&&
+      calls[0].references.length===2&&calls[1].references.length===2&&
+      calls[0].references.every((src,i)=>src===references[i])&&calls[1].references.every((src,i)=>src===references[i]);
+    const succeeded=generationTasks.some(item=>item.owner==='edit'&&item.status==='succeeded'&&item.label==='局部生成')&&
+      !generationTasks.some(item=>item.owner==='edit'&&item.status==='failed')&&
+      layer.versions.length===versionsBefore+1&&layer.versions.at(-1).label==='重新生成'&&
+      layer.versions.at(-1).referenceIds?.join(',')==='ref-a,ref-b'&&layer.src!==base.toDataURL();
+    openGenerationTasks();
+    const retryGone=!$('[data-retry-generation]');
+    closeModal();
+    return {failed:!!failed,label,modal,promptShown,refsShown,afterFailCalls,retryButton:!!retryButton,same,modalClosed,succeeded,retryGone,calls:calls.length};
+  }finally{
+    generateImageWithTask=originalGenerate;loadConfig=originalConfig;closeModal();
+  }
+}
+
+async function exerciseSingleLayerReferenceChoice(){
+  if(generationWorkspace()!=='edit')await AIPhotoBatchPanel.close();
+  await newProject();
+  const original=mk(80,60),oc=original.getContext('2d');
+  oc.fillStyle='#203040';oc.fillRect(0,0,80,60);oc.fillStyle='#8899aa';oc.fillRect(5,5,20,20);
+  await handleFiles([new File([await AIPhotoBatchEdit.canvasBlob(original)],'图层参考测试.png',{type:'image/png'})]);
+  const originalSrc=state.originalSrc;
+  const bgCanvas=mk(80,60),bc=bgCanvas.getContext('2d');bc.fillStyle='#405060';bc.fillRect(0,0,80,60);bc.fillStyle='#aabbcc';bc.fillRect(0,0,30,60);
+  const subject=mk(80,60),sc=subject.getContext('2d');sc.fillStyle='#cc8844';sc.fillRect(20,10,30,40);
+  const bgLayer=makeImageLayer('背景',bgCanvas.toDataURL());
+  Object.assign(bgLayer,{isBackground:true,splitSourceLayerId:'source-x'});
+  const splitLayer=makeImageLayer('人物',subject.toDataURL());
+  Object.assign(splitLayer,{elementId:'el-person',splitBackgroundId:bgLayer.id,splitSourceLayerId:'source-x'});
+  const maskedCanvas=mk(80,60),mc=maskedCanvas.getContext('2d');mc.fillStyle='#446688';mc.fillRect(0,0,80,60);mc.fillStyle='#cc8844';mc.fillRect(15,10,30,35);
+  const maskedLayer=makeImageLayer('加蒙版的不透明图层',maskedCanvas.toDataURL());
+  const maskCanvas=mk(80,60),mctx=maskCanvas.getContext('2d');mctx.fillStyle='#fff';mctx.fillRect(20,10,30,40);
+  maskedLayer.mask=maskCanvas.toDataURL('image/png');
+  state.layers.unshift(splitLayer,bgLayer,maskedLayer);
+  state.selectedLayers=new Set([splitLayer.id]);state.view='result';state.compareOriginal=false;renderAll();
+  const originalGenerate=generateImageWithTask,originalConfig=loadConfig;
+  const payloads=[];
+  let failNext=false;
+  loadConfig=()=>({imageUrl:'https://grsaiapi.com/v1/api/generate',imageKey:'ref-test-key',imageModel:'nano-banana-3',serviceUrl:'http://127.0.0.1:9'});
+  try{
+    generateImageWithTask=async(config,payload,task,target,options)=>{
+      payloads.push({image:[...(payload.image||[])],prompt:payload.prompt,background:payload.background,output_format:payload.output_format});
+      if(failNext){failNext=false;throw new Error('split retry fail')}
+      const out=mk(80,60),o=out.getContext('2d');
+      if(payload.background==='transparent'){o.fillStyle='#cc8844';o.fillRect(20,10,30,40)}
+      else{o.fillStyle='#557799';o.fillRect(0,0,80,60)}
+      const src=out.toDataURL('image/png');
+      return {src,info:{model:payload.model,prompt:payload.prompt},image:await loadImage(src)};
+    };
+    const userPrompt='把外套变成蓝色';
+    const userRef=mk(12,12).toDataURL('image/png');
+    const trans=await layerHasIntrinsicTransparency(splitLayer),maskedTrans=await layerHasIntrinsicTransparency(maskedLayer);
+    await openPromptModal(splitLayer,true);
+    const select=$('#backgroundRefChoice');
+    const options=select?[...select.options].map(option=>option.value):[];
+    const defaultChoice=select?.value||'';
+    closeModal();
+    await openPromptModal(maskedLayer,true);
+    const maskedHasSelect=!!$('#backgroundRefChoice');
+    closeModal();
+    await requestRegenerate(maskedLayer,userPrompt,[userRef],{requests:[]},undefined,'background');
+    const opaque=payloads.at(-1);
+    const opaqueOk=opaque.image.length===2&&opaque.image[0]===maskedLayer.src&&opaque.image[1]===userRef&&
+      opaque.prompt===userPrompt&&opaque.background===undefined&&opaque.output_format===undefined;
+    const plainLayer=makeImageLayer('普通图层',maskedCanvas.toDataURL());
+    await requestRegenerate(plainLayer,userPrompt,[userRef],{requests:[]},undefined);
+    const plain=payloads.at(-1);
+    const plainOk=plain.image.length===2&&plain.image[0]===plainLayer.src&&plain.image[1]===userRef&&
+      plain.prompt===userPrompt&&plain.background===undefined&&plain.output_format===undefined;
+    await requestRegenerate(splitLayer,userPrompt,[userRef],{requests:[]},undefined);
+    const def=payloads.at(-1);
+    const defaultOk=def.image.length===3&&def.image[0]===splitLayer.src&&def.image[1]===bgLayer.src&&def.image[2]===userRef&&
+      def.prompt.includes('用户附图从图3开始')&&def.prompt.includes('图2是干净背景')&&def.prompt.includes('真实 Alpha')&&
+      def.background==='transparent'&&def.output_format==='png';
+    await requestRegenerate(splitLayer,userPrompt,[userRef],{requests:[]},undefined,'original');
+    const orig=payloads.at(-1);
+    const originalOk=orig.image.length===3&&orig.image[0]===splitLayer.src&&orig.image[1]===originalSrc&&orig.image[2]===userRef&&
+      orig.prompt.includes('图2是原始底图')&&!orig.prompt.includes('图2是干净背景')&&orig.prompt.includes('真实 Alpha')&&
+      orig.background==='transparent'&&orig.output_format==='png';
+    await requestRegenerate(splitLayer,userPrompt,[userRef],{requests:[]},undefined,'none');
+    const none=payloads.at(-1);
+    const noneOk=none.image.length===2&&none.image[0]===splitLayer.src&&none.image[1]===userRef&&
+      none.prompt.includes('用户附图从图2开始')&&!none.prompt.includes('图2是干净背景')&&!none.prompt.includes('图2是原始底图')&&
+      none.prompt.includes('真实 Alpha')&&none.background==='transparent'&&none.output_format==='png';
+    const callsBefore=payloads.length;
+    failNext=true;
+    await regenerateLayer(splitLayer,true,'重建拆分人物',[userRef],['rid-split'],null,'original');
+    const splitFailed=generationTasks.findLast(item=>item.owner==='edit'&&item.status==='failed');
+    openGenerationTasks();
+    const splitRetryButton=$('[data-retry-generation]');
+    const failedPayload=payloads.at(-1);
+    splitRetryButton?.click();
+    for(let i=0;i<120&&payloads.length<callsBefore+2;i++)await new Promise(resolve=>setTimeout(resolve,20));
+    for(let i=0;i<80&&!generationTasks.some(item=>item.owner==='edit'&&item.status==='succeeded');i++)await new Promise(resolve=>setTimeout(resolve,20));
+    const retryPayload=payloads.at(-1);
+    const retrySame=!!splitFailed&&!!splitRetryButton&&payloads.length===callsBefore+2&&
+      failedPayload.image[1]===originalSrc&&retryPayload.image[1]===originalSrc&&
+      failedPayload.prompt===retryPayload.prompt&&failedPayload.references===undefined&&
+      retryPayload.prompt.includes('图2是原始底图')&&retryPayload.prompt.includes('真实 Alpha');
+    return {trans,maskedTrans,options,defaultChoice,maskedHasSelect,opaqueOk,plainOk,defaultOk,originalOk,noneOk,retrySame};
+  }finally{
+    generateImageWithTask=originalGenerate;loadConfig=originalConfig;closeModal();
+  }
+}
+
+async function exerciseLocalCropGeneration(){
+  if(generationWorkspace()!=='edit')await AIPhotoBatchPanel.close();
+  await newProject();
+  const base=mk(120,80),ctx=base.getContext('2d');
+  ctx.fillStyle='#aabbcc';ctx.fillRect(0,0,120,80);ctx.fillStyle='#667788';ctx.fillRect(0,0,20,80);ctx.fillStyle='#ddccaa';ctx.fillRect(100,0,20,80);
+  ctx.fillStyle='#cc8844';ctx.fillRect(50,24,10,6);
+  await handleFiles([new File([await AIPhotoBatchEdit.canvasBlob(base)],'局部裁切测试.png',{type:'image/png'})]);
+  const opaqueLayer=makeImageLayer('不透明局部图层',base.toDataURL());
+  Object.assign(opaqueLayer,{naturalWidth:120,naturalHeight:80});
+  const subject=mk(120,80),subjectCtx=subject.getContext('2d');
+  subjectCtx.fillStyle='#dd3344';subjectCtx.fillRect(5,5,10,10);
+  subjectCtx.fillStyle='#cc8844';subjectCtx.fillRect(45,25,20,30);
+  const splitLayer=makeImageLayer('透明局部主体',subject.toDataURL());
+  Object.assign(splitLayer,{elementId:'local-alpha',naturalWidth:120,naturalHeight:80});
+  state.layers.unshift(opaqueLayer,splitLayer);
+  state.selectedLayers=new Set([opaqueLayer.id]);state.view='result';state.compareOriginal=false;renderAll();
+  const box={x:40/120,y:20/80,width:30/120,height:15/80};
+  const splitBox={x:40/120,y:20/80,width:30/120,height:40/80};
+  const squarePlan=planLocalCrop({x:30,y:20,width:40,height:40},120,80);
+  const widePlan=planLocalCrop({x:40,y:20,width:30,height:15},120,80);
+  const clippedPlan=planLocalCrop({x:118,y:78,width:2,height:2},120,80);
+  const originalGenerate=generateImageWithTask,originalConfig=loadConfig;
+  const payloads=[];
+  loadConfig=()=>({imageUrl:'https://grsaiapi.com/v1/api/generate',imageKey:'local-crop-key',imageModel:'nano-banana-3',serviceUrl:'http://127.0.0.1:9'});
+  try{
+    generateImageWithTask=async(config,payload,task,target,options)=>{
+      const input=await loadImage(payload.image[0]);
+      const payloadRecord={prompt:payload.prompt,background:payload.background,output_format:payload.output_format,
+        aspectRatio:payload.aspectRatio,imageLength:payload.image.length,width:input.naturalWidth,height:input.naturalHeight};
+      payloads.push(payloadRecord);
+      let out;
+      if(payload.background==='transparent'){
+        out=mk(30,40);const o=out.getContext('2d');o.fillStyle='#2255cc';o.fillRect(5,5,20,30);
+      }else{
+        out=mk(60,34);const o=out.getContext('2d');o.fillStyle='#aabbcc';o.fillRect(0,0,60,34);
+        o.fillStyle='#2255cc';o.fillRect(20,10,20,12);
+      }
+      const src=out.toDataURL('image/png');
+      return {src,image:await loadImage(src),info:{model:payload.model,prompt:payload.prompt}};
+    };
+    const opaqueOriginalSrc=opaqueLayer.src,splitOriginalSrc=splitLayer.src;
+    await regenerateLayer(opaqueLayer,box,'把框选区域改成蓝色',[],[]);
+    const opaquePayload=payloads.at(-1);
+    const selectedOpaque=[...state.selectedLayers].map(id=>flattenLayers().find(layer=>layer.id===id)).find(layer=>layer&&layer.id!==opaqueLayer.id);
+    const opaqueResult=selectedOpaque;
+    const opaqueImage=await loadImage(opaqueResult.src);
+    const opaqueCanvas=mk(120,80),opCtx=opaqueCanvas.getContext('2d');opCtx.drawImage(opaqueImage,0,0);
+    const baseData=base.getContext('2d').getImageData(0,0,120,80).data,opaqueData=opCtx.getImageData(0,0,120,80).data;
+    const pixelAt=(data,w,x,y)=>Array.from(data.slice((y*w+x)*4,(y*w+x)*4+4));
+    const opaqueSourceImage=await loadImage(opaqueLayer.src),opaqueSourceCanvas=mk(120,80),opaqueSourceCtx=opaqueSourceCanvas.getContext('2d');
+    opaqueSourceCtx.drawImage(opaqueSourceImage,0,0);
+    const opaqueSourceData=opaqueSourceCtx.getImageData(0,0,120,80).data;
+    const opaqueMaskImage=await loadImage(opaqueResult.mask),opaqueMaskCanvas=mk(120,80),opaqueMaskCtx=opaqueMaskCanvas.getContext('2d');
+    opaqueMaskCtx.drawImage(opaqueMaskImage,0,0);
+    const opaqueMaskData=opaqueMaskCtx.getImageData(0,0,120,80).data;
+    const opaqueRendered=await layerCanvas(opaqueResult),opaqueRenderedData=opaqueRendered.getContext('2d').getImageData(0,0,120,80).data;
+    const opaqueOutside=pixelAt(opaqueData,120,50,18).join()===pixelAt(baseData,120,50,18).join()&&
+      pixelAt(opaqueData,120,50,36).join()===pixelAt(baseData,120,50,36).join()&&
+      pixelAt(opaqueData,120,39,27).join()===pixelAt(baseData,120,39,27).join()&&
+      pixelAt(opaqueData,120,70,27).join()===pixelAt(baseData,120,70,27).join();
+    const opaqueInside=pixelAt(opaqueData,120,55,27).join()==='34,85,204,255';
+    const opaqueMaskedBackground=pixelAt(opaqueData,120,42,21).join()===pixelAt(baseData,120,42,21).join()&&
+      pixelAt(opaqueData,120,67,33).join()===pixelAt(baseData,120,67,33).join();
+    const opaqueMaskOk=opaqueResult&&opaqueResult.mask&&opaqueMaskImage.naturalWidth===120&&opaqueMaskImage.naturalHeight===80&&
+      pixelAt(opaqueMaskData,120,55,27)[3]>250&&pixelAt(opaqueMaskData,120,42,21)[3]===0&&pixelAt(opaqueMaskData,120,10,10)[3]===0&&
+      pixelAt(opaqueRenderedData,120,55,27).join()==='34,85,204,255'&&pixelAt(opaqueRenderedData,120,42,21)[3]===0&&
+      opaqueResult.naturalWidth===120&&opaqueResult.naturalHeight===80&&opaqueResult.maskFeather===0&&
+      opaqueResult.sourceLayerId===opaqueLayer.id&&opaqueResult.name.includes('局部生成')&&opaqueResult.versions.length===1&&
+      opaqueResult.versions[0].label==='局部生成'&&state.layers.indexOf(opaqueResult)===state.layers.indexOf(opaqueLayer)-1&&
+      state.selectedLayers.has(opaqueResult.id);
+    const opaqueLayerUntouched=opaqueLayer.src===opaqueOriginalSrc&&opaqueLayer.versions.length===1&&
+      pixelAt(opaqueSourceData,120,55,27).join()==='204,136,68,255'&&
+      pixelAt(opaqueSourceData,120,10,10).join()===pixelAt(baseData,120,10,10).join();
+    const opaqueOk=opaquePayload.background===undefined&&opaquePayload.output_format===undefined&&
+      opaquePayload.imageLength===1&&opaquePayload.aspectRatio==='16:9'&&opaquePayload.width===30&&opaquePayload.height===17&&
+      opaquePayload.prompt.includes('局部裁切图')&&opaquePayload.prompt.includes('只修改该框选区域内的目标内容')&&
+      opaquePayload.prompt.includes('水平 0%–100%')&&opaquePayload.prompt.includes('垂直 5.9%–94.1%')&&
+      opaquePayload.prompt.includes('把框选区域改成蓝色')&&
+      opaqueOutside&&opaqueInside&&opaqueMaskedBackground&&opaqueImage.naturalWidth===120&&opaqueImage.naturalHeight===80&&
+      opaqueMaskOk&&opaqueLayerUntouched;
+    await regenerateLayer(splitLayer,splitBox,'把主体颜色改成蓝色',[],['col'],null,'none');
+    const splitPayload=payloads.at(-1);
+    const splitResult=[...state.selectedLayers].map(id=>flattenLayers().find(layer=>layer.id===id)).find(layer=>layer&&layer.id!==splitLayer.id);
+    const splitImage=await loadImage(splitResult.src);
+    const splitCanvas=mk(120,80),splitCtx=splitCanvas.getContext('2d');splitCtx.drawImage(splitImage,0,0);
+    const splitData=splitCtx.getImageData(0,0,120,80).data;
+    const splitSourceImage=await loadImage(splitLayer.src),splitSourceCanvas=mk(120,80),splitSourceCtx=splitSourceCanvas.getContext('2d');
+    splitSourceCtx.drawImage(splitSourceImage,0,0);
+    const splitSourceData=splitSourceCtx.getImageData(0,0,120,80).data;
+    const splitMaskImage=await loadImage(splitResult.mask),splitMaskCanvas=mk(120,80),splitMaskCtx=splitMaskCanvas.getContext('2d');
+    splitMaskCtx.drawImage(splitMaskImage,0,0);
+    const splitMaskData=splitMaskCtx.getImageData(0,0,120,80).data;
+    const splitRendered=await layerCanvas(splitResult),splitRenderedData=splitRendered.getContext('2d').getImageData(0,0,120,80).data;
+    const splitMaskOk=splitResult.mask&&splitMaskImage.naturalWidth===120&&splitMaskImage.naturalHeight===80&&
+      pixelAt(splitMaskData,120,10,10)[3]===0&&pixelAt(splitMaskData,120,55,40)[3]>250&&
+      pixelAt(splitRenderedData,120,10,10)[3]===0&&pixelAt(splitRenderedData,120,55,40).join()==='34,85,204,255'&&
+      splitResult.naturalWidth===120&&splitResult.naturalHeight===80&&splitResult.sourceLayerId===splitLayer.id&&
+      splitResult.versions.length===1&&splitResult.versions[0].label==='局部生成'&&
+      state.layers.indexOf(splitResult)===state.layers.indexOf(splitLayer)-1&&state.selectedLayers.has(splitResult.id);
+    const splitOk=splitPayload.background==='transparent'&&splitPayload.output_format==='png'&&
+      splitPayload.aspectRatio==='3:4'&&splitPayload.imageLength===1&&splitPayload.width===30&&splitPayload.height===40&&
+      splitPayload.prompt.includes('局部裁切图')&&splitPayload.prompt.includes('真实 Alpha')&&
+      pixelAt(splitSourceData,120,10,10).join()==='221,51,68,255'&&
+      pixelAt(splitSourceData,120,55,40).join()==='204,136,68,255'&&splitLayer.src===splitOriginalSrc&&splitLayer.versions.length===1&&
+      pixelAt(splitData,120,10,10).join()==='221,51,68,255'&&
+      pixelAt(splitData,120,55,40).join()==='34,85,204,255'&&
+      pixelAt(splitData,120,40,20)[3]===0&&splitImage.naturalWidth===120&&splitImage.naturalHeight===80&&
+      splitMaskOk;
+    return {squarePlan,widePlan,clippedPlan,opaquePayload,splitPayload,opaqueOk,splitOk,
+      planOk:squarePlan.width===40&&squarePlan.height===40&&squarePlan.ratioLabel==='1:1'&&
+        widePlan.ratioLabel==='16:9'&&grsaiAspectRatio(widePlan.width,widePlan.height)==='16:9'&&
+        widePlan.x<=40&&widePlan.y<=20&&widePlan.x+widePlan.width>=70&&widePlan.y+widePlan.height>=35&&
+        clippedPlan.ratioLabel&&grsaiAspectRatio(clippedPlan.width,clippedPlan.height)===clippedPlan.ratioLabel};
+  }finally{
+    generateImageWithTask=originalGenerate;loadConfig=originalConfig;closeModal();
+  }
+}
+
+async function exerciseMergeSelectedLayers(){
+  if(generationWorkspace()!=='edit')await AIPhotoBatchPanel.close();
+  await newProject();
+  const base=mk(60,40),baseCtx=base.getContext('2d');
+  baseCtx.fillStyle='#203040';baseCtx.fillRect(0,0,60,40);
+  await handleFiles([new File([await AIPhotoBatchEdit.canvasBlob(base)],'合并测试底图.png',{type:'image/png'})]);
+  const sourceLayer=flattenLayers().find(isSourceLayer);
+  const sourceSrc=sourceLayer.src;
+  const layerA=makeImageLayer('合并A',(function(){
+    const c=mk(60,40),ctx=c.getContext('2d');ctx.fillStyle='#0000ff';ctx.fillRect(5,5,20,15);
+    return c.toDataURL('image/png')
+  })());
+  Object.assign(layerA,{naturalWidth:60,naturalHeight:40});
+  const maskA=mk(60,40),maskCtx=maskA.getContext('2d');maskCtx.fillStyle='#fff';maskCtx.fillRect(0,0,20,40);
+  layerA.mask=maskA.toDataURL('image/png');
+  const layerB=makeImageLayer('合并B',(function(){
+    const c=mk(60,40),ctx=c.getContext('2d');ctx.fillStyle='#00cc66';ctx.fillRect(15,10,25,15);
+    return c.toDataURL('image/png')
+  })());
+  Object.assign(layerB,{naturalWidth:60,naturalHeight:40,opacity:.5});
+  state.layers.unshift(layerB,layerA);
+  state.selectedLayers=new Set([layerA.id]);state.mode=null;state.view='result';state.compareOriginal=false;renderAll();
+  const oneInvalid=mergeableLayerSelection().ok===false;
+  state.selectedLayers=new Set([layerB.id,sourceLayer.id]);
+  const gapInvalid=mergeableLayerSelection().ok===false;
+  state.selectedLayers=new Set([layerA.id,layerB.id]);syncLayerSelectionUi();
+  const valid=mergeableLayerSelection().ok&&!document.querySelector('#mergeLayersBtn').disabled&&
+    typeof document.querySelector('#mergeLayersBtn').onclick==='function';
+  const beforeCount=state.layers.length,beforeIds=state.layers.map(layer=>layer.id);
+  await mergeSelectedLayers();
+  const merged=[...state.selectedLayers].map(id=>flattenLayers().find(layer=>layer.id===id)).find(Boolean);
+  const mergedImage=await loadImage(merged.src),mergedCanvas=mk(60,40),mergedCtx=mergedCanvas.getContext('2d');
+  mergedCtx.drawImage(mergedImage,0,0);
+  const data=mergedCtx.getImageData(0,0,60,40).data;
+  const pixel=(x,y)=>Array.from(data.slice((y*60+x)*4,(y*60+x)*4+4));
+  const blueOnly=pixel(8,8),maskedOut=pixel(21,8),greenOnly=pixel(30,20),overlap=pixel(18,15);
+  const pixelsOk=blueOnly.join()==='0,0,255,255'&&maskedOut[3]===0&&
+    greenOnly[0]===0&&Math.abs(greenOnly[1]-204)<=3&&Math.abs(greenOnly[2]-102)<=3&&greenOnly[3]>=120&&greenOnly[3]<=140&&
+    overlap[0]===0&&overlap[1]>=90&&overlap[1]<=115&&overlap[2]>=165&&overlap[2]<=190&&overlap[3]===255;
+  const mergedOk=merged&&merged.name==='合并图层'&&merged.visible&&merged.naturalWidth===60&&merged.naturalHeight===40&&
+    merged.x===0&&merged.y===0&&merged.scale===1&&merged.opacity===1&&!merged.mask&&merged.versions.length===1&&
+    merged.versions[0].label==='合并选中图层'&&merged.mergedFrom?.length===2&&
+    state.layers.length===beforeCount+1&&state.layers.indexOf(merged)===0&&state.selectedLayers.size===1&&state.selectedLayers.has(merged.id)&&
+    !layerA.visible&&!layerB.visible&&sourceLayer.visible&&sourceLayer.src===sourceSrc&&sourceLayer.versions.length===1&&
+    document.querySelector('#mergeLayersBtn').disabled;
+  const mergedId=merged.id;
+  undoHistory();
+  const undone=flattenLayers(),undoneA=undone.find(layer=>layer.id===layerA.id),undoneB=undone.find(layer=>layer.id===layerB.id);
+  const undoOk=state.layers.length===beforeCount&&state.layers.map(layer=>layer.id).join()===beforeIds.join()&&
+    undoneA?.visible===true&&undoneB?.visible===true&&!!undoneA?.mask&&!undone.some(layer=>layer.id===mergedId);
+  redoHistory();
+  const redone=flattenLayers(),redoneA=redone.find(layer=>layer.id===layerA.id),redoneB=redone.find(layer=>layer.id===layerB.id);
+  const redoOk=state.layers.length===beforeCount+1&&!!redone.find(layer=>layer.id===mergedId)&&
+    redoneA?.visible===false&&redoneB?.visible===false;
+  return {oneInvalid,gapInvalid,valid,pixelsOk,mergedOk,undoOk,redoOk,blueOnly,maskedOut,greenOnly,overlap};
 }
 
 // ───────────────────────── 浏览器内的 mock（会被序列化注入） ─────────────────────────
@@ -2595,9 +2835,6 @@ async function main() {
     const adaptive=await cdp.evaluate('('+exerciseAdaptiveMask.toString()+')()');
     check(adaptive.expanded&&adaptive.distantOnly&&adaptive.tracked&&adaptive.compensated&&adaptive.feathered,
       '蓝线只定位，按部位扩展并追踪越界的轮廓和投影，过滤远处变化，保留外侧羽化',adaptive);
-    const edges=await cdp.evaluate('('+exerciseEdgeRecovery.toString()+')()');
-    check(edges.recovered>0&&edges.cleared&&edges.protectedDetail&&edges.guarded&&edges.singleAlpha,
-      '轮廓补偿清除漏抠的帽沿和镜腿，保护相邻物件及羽化带的发丝亮度',edges);
     const masks=await cdp.evaluate('('+exerciseSubjectMasks.toString()+')()');
     check(masks.outward&&masks.sealed&&masks.shadow&&masks.badAlpha,
       '蒙版核心不减弱、近邻封闭远处分离、向外衰减，半透明投影补偿并拒绝伪透明底',masks);
@@ -2612,66 +2849,58 @@ async function main() {
       '画幅配准无可靠匹配时仍拒绝并保留候选',aspect);
     check(aspect.ratios.join(',')==='3:4,3:4,4:3,'&&aspect.sent==='3:4'&&aspect.explicit==='4:3',
       'Grsai 生图按原图显式携带 3:4 等画幅参数，已有显式画幅不被覆盖',aspect);
-    const whiteRetry=await cdp.evaluate('('+exerciseOpaqueWhiteRegeneration.toString()+')()');
-    check(whiteRetry.strict&&whiteRetry.blocked&&whiteRetry.preserved,
-      '拒绝洋红底、空图、近乎全不透明图和伪装成 PNG 的透明 WebP，两步分别限次重试，保留真实洋红衣料及半透明边缘',whiteRetry);
-    check(whiteRetry.auto.editCalls===2&&whiteRetry.auto.calls==='foreground,background,edit,edit'&&!whiteRetry.auto.error&&whiteRetry.auto.edit&&!whiteRetry.auto.candidate,
-      '纯白底不透明换装结果判为失败并自动重新生成一次，成功后采用新结果且清掉旧候选',whiteRetry);
-    check(whiteRetry.rejected.editCalls===2&&whiteRetry.rejected.status==='error'&&whiteRetry.rejected.error.includes('纯白底')&&whiteRetry.rejected.candidateStep==='edit'&&!whiteRetry.rejected.edit,
-      '重新生成仍为白底时停在失败并保留最新候选，不把白底图当作透明成片',whiteRetry);
-    check(whiteRetry.manual.extraEditCalls===1&&!whiteRetry.manual.error&&whiteRetry.manual.edit&&!whiteRetry.manual.candidate,
-      '再次重试不复用被拒绝的白底候选，而是重新调用生图并采用成功结果',whiteRetry);
     const batch = await cdp.evaluate('('+exerciseBatchRetouch.toString()+')('+JSON.stringify(jpegMetadataFixture().toString('base64'))+')');
     check(batch.staged && batch.learnAttachments>=2 && batch.initial.join(',')==='uncertain,uncertain,ready' && batch.stillUncertain && batch.blocked,
       '批量分析分阶段执行（先样图对比、再逐张单图定位），重复纠正先于生图', { staged: batch.staged, analysisLog: batch.analysisLog });
     check(batch.beforeResume.join(',')==='error,skipped,done' && batch.partialLayers===2 &&
-      batch.final.join(',')==='done,skipped,done' && batch.firstRegionalCalls===1 && batch.otherGenerated===1 && batch.resumed,
-      '失败后打开批次续跑，保留已分离主体和原生图任务，跳过图不生图', batch);
-    check(batch.merged&&batch.cached,'主体多点一次修改，露出区域使用补全背景，重修复用主体与背景',batch);
-    check(batch.adaptive,'成片 JPG 回贴超出定位边界的新增主体和背景补偿');
-    check(batch.references,'仅在新提交的主体修改中按序附上无标记修前、修后样张，续查不重传',{references:batch.references});
-    check(batch.strictAlpha,'批量修图分离和编辑均拒绝不透明底并分别重试一次');
+      batch.final.join(',')==='done,skipped,done' && batch.firstGroupCalls===2 && batch.otherGenerated===1 && batch.resumed,
+      '失败后打开批次续跑，保留已完成调色图层并续查保存的生图任务，跳过图不生图', batch);
+    check(batch.merged&&batch.directOrder,'同一主体多点合并为一次完整底图生成，只保存一个结果图层，不再分离主体或补全背景',batch);
+    check(batch.adaptive,'直接生图时超出定位边界的连续修改保留，远处无关修改不回贴');
+    check(batch.references,'新提交的完整底图生成按序附上修前、修后样张，续查不重传',{references:batch.references});
     check(batch.importedOnly,'仅导入 Skill 时按规则执行，不带入上一批次的样张');
     check(batch.outside && batch.inside[0]>185 && batch.metadata && batch.files===2 && batch.reviewJpeg && batch.width===80 && batch.height===120,
-      '生成阶段发送完整原图，回贴只保留语义包络内实际变化的像素，输出原图尺寸、原图 EXIF 与 JPG 成片', batch);
+      '生成阶段发送完整底图，差异蒙版回贴实际变化，输出原图尺寸、原图 EXIF 与 JPG 成片', batch);
     check(batch.fullImageSent && batch.semantic && batch.envelopeRelaxed,
       'Skill 记录语义部位、动机与相对幅度，样图规则可接受覆盖整图的语义包络', { fullImageSent: batch.fullImageSent, semantic: batch.semantic, envelopeRelaxed: batch.envelopeRelaxed });
-    check(batch.versions===3 && batch.undo===3 && batch.historicalTask==='saved-provider-task' && batch.nestedSave && batch.savedRules===2,
-      '每张保留工作台图层和生图历史，重新打开后保存到原工程', batch);
+    check(batch.versions===2 && batch.undo===2 && batch.historicalTask==='saved-provider-task' && batch.nestedSave && batch.savedRules===2 &&
+      batch.directMask,
+      '新生成成片位于底图之上并带完整画布羽化蒙版：蒙版核心只显示新内容盖住底图旧内容，边缘渐变，蒙版由本地生成，工程可重开保存', batch);
     check(batch.adjusted, '打开批次工程后可从处理前裁片重调颜色并新增版本', batch);
     check(/^[\w-]+$/.test(batch.originalId) && batch.legacyRepair, '含中文和空格的待修文件名生成合法图层 id，旧版检查点图层 id 自动修复', { originalId: batch.originalId, legacyRepair: batch.legacyRepair });
     check(batch.draft&&batch.versioned,'重新分析先生成草稿，单张重修创建独立工程和成片，重开批次保留旧版及其他图片',batch);
+    check(batch.historyRollback,'批量修图重新生成后保留历史版本，可回退到旧成片（复制旧工程与成片为新的当前版本，不调用生图）',batch);
     const review=await cdp.evaluate('('+exerciseBatchReview.toString()+')('+JSON.stringify(batch.folder)+')');
     check(review.linked&&review.separate&&review.relinked,'样图两侧滚轮缩放共用指针锚点，解除同步可独立缩放，重新同步后对齐',review);
     check(review.stacked&&review.switched&&review.backToSample&&review.splitAgain&&review.stackRestored,
       '样图叠加对比可原位切换，返回并排保留双栏位置，退出成片审查恢复样图对比',review);
     check(review.initial&&review.aligned&&review.restored,'批量审查在同一画布切换原图与成片，保留缩放和拖动位置',review);
     check(review.navigation&&review.closed,'审查按成片翻页及缩略图切换，退出后保留样图视图，旧请求不覆盖',review);
-    check(review.history&&review.inspect&&review.analysis&&review.revised&&review.retained,
-      '三步检查修正及历史切换，规则变更保留旧图和跳过状态',review);
+    check(review.history&&review.historyUi&&review.inspect&&review.analysis&&review.revised&&review.retained,
+      '三步检查修正及历史切换、旧版本回退按钮，规则变更保留旧图和跳过状态',review);
     check(review.single&&review.safeFailure&&review.restarted,
       '单图纠正使用新规则，重修失败保留旧成片和独立工程，重新定位跳过已跳过项',review);
-    check(review.legacyResume,'旧区域任务按原编号恢复，不重做主体拆分，不覆盖历史版本',review);
+    check(review.legacyResume,'旧版拆分/区域任务 ID 不复用，待完成图片直接以完整底图重新生成并保留历史版本',review);
     const outfit=await cdp.evaluate('('+exerciseOutfit.toString()+')()');
     check(review.reviewPair,'成片审查并排联动、叠合切换和独立视图位置恢复');
-    check(outfit.linked&&outfit.subjectPair&&outfit.stack,'换装参考独立缩放、主体双图联动和叠合切换',outfit);
+    check(outfit.linked&&outfit.subjectPair&&outfit.stack,'换装参考独立缩放、底图与审查图联动和叠合切换，不提供主体/背景拆分视图',outfit);
     check(outfit.saved&&outfit.tree,'换装按对象保留视图、Esc 还原并排、目录折叠和审查图加载',outfit);
     check(outfit.groupLabel&&outfit.groupAnalyze,'空白 TXT 按文件名标注 A 全组，仅图片传入分析，忽略 B 和说明文件',outfit);
     check(outfit.groupInput&&outfit.groupReload,'整组标注支持单图修改与清空恢复，改名或删除后重新识别',outfit);
     check(outfit.scan&&outfit.ui,'换装目录拖入、手动标注门禁和跨工作区保留',outfit);
-    check(outfit.group&&outfit.single,'单图双向遮挡合并、单向隔离及背景参考顺序',outfit);
+    check(outfit.group&&outfit.single,'单图双向遮挡合并、单向隔离及背景参考顺序保持不变，结果层可正常重新生成',outfit);
     check(outfit.scope,'未声明范围默认整套替换（含包袋鞋履配饰），明确单品/整套/保留项按用户声明解析',outfit);
-    check(outfit.pause&&outfit.order,'多图分组及单品比例分析、暂停恢复和透明底图提交顺序',outfit);
+    check(outfit.pause&&outfit.order,'换装直接以完整底图和参考图一次生成，不再提交拆分或补全背景步骤，暂停后不处理下一项目',outfit);
     check(outfit.shadow&&outfit.stale,'框外投影不缩放、剩余层不重复投影、旧窗口不能覆盖新清单',outfit);
-    check(outfit.review&&outfit.block&&outfit.files&&outfit.version,'拦截背景残留、阴影透明度、工程回读、JPG 和重做版本',outfit);
-    check(outfit.reviewGate&&outfit.approve&&outfit.save&&outfit.staleSplit&&outfit.migrate&&outfit.buttons&&outfit.restore,
-      '换装工程保存到项目文件夹，C 仅在审查通过后输出 AI-底图名.jpg，旧拆分按阴影规则重做，旧 C 工程自动迁移，刷新后可恢复上次工程',outfit);
+    check(outfit.review&&outfit.files&&outfit.version,'换装直接生成后只保存原图和带蒙版的换装结果层，回读工程、JPG 和重做版本',outfit);
+    check(outfit.reviewGate&&outfit.autoOutput&&outfit.save&&outfit.staleSplit&&outfit.migrate&&outfit.buttons&&outfit.restore,
+      '换装跑完自动输出 AI-底图名.jpg 到 C 并标记已完成（无需手动通过审查），旧拆分检查点按直接生成重做，旧 C 工程自动迁移并自动补输出，刷新后可恢复上次工程',outfit);
     check(outfit.repairedOutput&&outfit.protectedOutput,'重新载入时恢复与审查图一致的旧版文本 JPG，保留不一致的文件并退回待审查',outfit);
-    check(outfit.editReview,'审查阶段单图修改按钮载入生图工程，单图保存后自动刷新审查图并回到待审查',outfit);
-    check(outfit.approvedUI&&outfit.skipApproved,'换装修改提示词和重新分析后保留已通过的成片，批量运行仅生成新增底图',outfit);
+    check(outfit.editReview&&outfit.approvedUI,'单图修改保存时自动另存一份新版本 C 成片，不覆盖旧 C 文件，批量任务保持已完成',outfit);
+    check(outfit.skipApproved,'换装追加新底图后批量运行仅生成新增图片，已完成成片及历史保留',outfit);
     check(outfit.mixedFace&&outfit.faceRules,'换装按人脸参考匹配身份，底图控制光影和肤质，审查正确区分人脸与穿搭参考',outfit);
-    check(outfit.groundShadow,'按新鞋轮廓恢复缺失投影，缺乏可靠证据时提示复核，脚部裁切时跳过',outfit);
-    check(outfit.restoreShadow,'旧版换装工程一键恢复阴影，保留原成片和手工修改，重复点击不叠加',outfit);
+    check(outfit.historyRollback,'换装重新生成保留历史版本，界面可查看旧成片并回退；回退复制旧工程与成片为新的当前版本并另存 C，不调用生图',outfit);
+    check(outfit.noRestore,'恢复阴影入口与控制器已移除，不再生成或修改地面阴影图层',outfit);
     for(const width of [1440,1319,1024,860,740,390]){
       await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:894,deviceScaleFactor:1,mobile:false});
       const frames=await cdp.evaluate(`(async()=>{
@@ -2735,11 +2964,11 @@ async function main() {
     const parallel=await cdp.evaluate('('+exerciseOutfitParallel.toString()+')()');
     check(parallel.recoveredBefore&&parallel.reviewedBefore&&parallel.activeDuring&&parallel.retryDone&&
       parallel.recovered&&parallel.approved&&parallel.synced&&parallel.persisted&&parallel.editedSaved&&parallel.once,
-    '生图等待期间可并行重试失败图、恢复待确认任务、审查通过及单图回写清单，后台任务不重复且不覆盖 revision',parallel);
+      '生图等待期间可并行重试失败图、恢复待确认任务，自动输出到 C 及单图保存另存新版本回写清单，后台任务不重复且不覆盖 revision',parallel);
     const busyUi=await cdp.evaluate('('+exerciseOutfitBusyUi.toString()+')()');
-    check(busyUi.initialLabel==='仅生成此图'&&busyUi.started&&busyUi.activeButtonDisabled&&busyUi.reviewLabel==='待审查'&&
+    check(busyUi.initialLabel==='仅生成此图'&&busyUi.started&&busyUi.activeButtonDisabled&&busyUi.reviewLabel==='已完成'&&
       busyUi.reviewEnabled&&busyUi.approved&&busyUi.stillBusyAfterApprove&&busyUi.retryEnabled&&busyUi.recoverEnabled,
-    '生图进行中仍可选择并审查其他任务，重试失败与继续查询按钮可用，当前生成任务按钮保持禁用',busyUi);
+      '生图进行中仍可查看已完成任务（旧待审查记录自动输出 C 并标记已完成、无手动通过按钮），重试失败与继续查询按钮可用，当前生成任务按钮保持禁用',busyUi);
     const reloaded=await cdp.evaluate('('+exerciseOutfitResumeAfterReload.toString()+')()');
     check(reloaded.resumed&&reloaded.finished&&reloaded.resumedExisting&&reloaded.continuedNextStage&&reloaded.uiRestored&&reloaded.flagsCleared,
       '页面重新加载后自动恢复换装工程，沿用已保存的后台任务 ID 取回结果，并接续刷新空档中的在途任务',reloaded);
@@ -2758,6 +2987,34 @@ async function main() {
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(SCREENSHOT_DIR, 'desktop-main.png'), Buffer.from(shot.data, 'base64'));
     } catch (error) { console.warn('screenshot failed', error.message); }
+
+    const singleRetry=await cdp.evaluate('('+exerciseSingleGenerationRetry.toString()+')()');
+    check(singleRetry.failed&&singleRetry.label==='局部生成'&&singleRetry.modal&&singleRetry.promptShown&&singleRetry.refsShown&&
+      singleRetry.afterFailCalls===1&&singleRetry.retryButton,
+    '单图编辑生成失败任务在「生成任务」中显示原提示词、原参考图和「重试」按钮',singleRetry);
+    check(singleRetry.same&&singleRetry.modalClosed&&singleRetry.succeeded&&singleRetry.retryGone,
+      '点击重试使用同样的参考图、提示词、模型和来源图层重新发起生图，成功后新增图层版本并移除失败任务',singleRetry);
+
+    const layerRefs=await cdp.evaluate('('+exerciseSingleLayerReferenceChoice.toString()+')()');
+    check(layerRefs.trans&&!layerRefs.maskedTrans&&layerRefs.options.join(',')==='background,original,none'&&
+      layerRefs.defaultChoice==='background'&&!layerRefs.maskedHasSelect,
+    '只有位图带透明像素的拆分图层才提供背景参考（默认补全背景，可选原图或不上传）；添加蒙版的不透明图层不显示该选项',layerRefs);
+    check(layerRefs.opaqueOk&&layerRefs.plainOk&&layerRefs.defaultOk&&layerRefs.originalOk&&layerRefs.noneOk&&layerRefs.retrySame,
+      '不透明单图只提交自身与用户参考图，不加透明/背景提示；拆分图层按选择提交补全背景或原图，也可不上传背景，重试保持同一背景选择',layerRefs);
+
+    const localCrop=await cdp.evaluate('('+exerciseLocalCropGeneration.toString()+')()');
+    check(localCrop.planOk&&localCrop.opaqueOk,
+      '单图局部生成按支持比例裁切提交，成功后不修改原图层而在其上方新建带完整画布差异蒙版的结果图层，蒙版只显示实际修改主体',localCrop);
+    check(localCrop.splitOk,
+      '透明拆分图层的局部生成仍按透明 PNG 输出并新建带蒙版结果图层，原拆分图层与结果图层未蒙版区域像素保持不变',localCrop);
+
+    const mergeSelected=await cdp.evaluate('('+exerciseMergeSelectedLayers.toString()+')()');
+    check(mergeSelected.oneInvalid&&mergeSelected.gapInvalid&&mergeSelected.valid,
+      '选中图层的「合并图层」入口只在选中至少两个同层级连续可见图像图层时启用',mergeSelected);
+    check(mergeSelected.pixelsOk&&mergeSelected.mergedOk,
+      '合并选中图层会在最上方新建透明画布栅格合并层，保留并隐藏原图层，合并结果包含蒙版、不透明度与正确上下遮挡顺序',mergeSelected);
+    check(mergeSelected.undoOk&&mergeSelected.redoOk,
+      '合并选中图层支持撤销恢复原图层显隐和状态，并可重做回新合并层',mergeSelected);
 
     const errorsA = consoleErrors(cdp);
     check(errorsA.length === 0, 'Phase A 控制台无异常', errorsA.slice(0, 5));

@@ -5,7 +5,7 @@
   const SIDES=['before','after'];
   const methodNames={generate:'AI 局部生成','match-color':'校准服装颜色','adjust-color':'相对调色'};
   const stateNames={pending:'待定位',locating:'定位中',uncertain:'需要纠正',ready:'已定位',
-    working:'处理中',done:'待审查',skipped:'已跳过',error:'处理失败'};
+    working:'处理中',done:'已完成',skipped:'已跳过',error:'处理失败'};
   const esc=value=>escapeHtml(String(value??''));
   const btn=(action,label,disabled=false,primary=false)=>`<button type="button" class="btn ${primary?'primary':''}" data-batch-action="${action}" ${disabled?'disabled':''}>${label}</button>`;
   const isImageFile=file=>!!file&&(/^image\//i.test(file.type)||/\.(?:jpe?g|png|webp|bmp|gif|avif)$/i.test(file.name));
@@ -340,6 +340,7 @@
       ${job.history?.length?`<details class="batch-history"><summary>历史版本（${job.history.length}）</summary>
         ${job.history.map((entry,index)=>`<div class="tool-row-buttons"><span>V${index+1}${entry.review?'':' · 未完成'}</span>
           ${entry.review?rowButton('preview','查看',false,index)+rowButton('save-review','另存 '+reviewExt(entry.review),false,index):''}
+          ${entry.review&&entry.checkpoint?rowButton('rollback','回退到此版本',!!busy,index):''}
           ${entry.checkpoint?rowButton('project','打开工程',!!busy,index):''}</div>`).reverse().join('')}</details>`:''}
     </article>`;
   }
@@ -371,7 +372,7 @@
         ${jobs.some(job=>job.plan&&job.status!=='skipped')?btn('relocate-all','全部重新定位',!!busy):''}
         ${done?btn('rerender-all','重修已出图',!!busy):''}
       </div>
-      ${ready?`<p class="small batch-comment">每个主体首次分离、补全背景各一次，再集中修改一次。${batch.samples?'集中修改时附上修前、修后样张，只参考已确认规则的相对变化。':'当前批次无样张，按已确认规则修改。'}重修优先复用已拆素材。调色在本地完成。</p>`:''}
+      ${ready?`<p class="small batch-comment">每个主体直接以完整底图生成一次，不再分离主体或补全背景。${batch.samples?'生成时附上修前、修后样张，只参考已确认规则的相对变化。':'当前批次无样张，按已确认规则修改。'}调色在本地完成。</p>`:''}
       <p class="small batch-comment">${locating?(activeJob?`正在分析：${esc(activeJob.name)}（${analyzed} / ${jobs.length}）`:`逐张分析待修图（${analyzed} / ${jobs.length}）`):jobs.length?`${jobs.length} 张 · ${ready} 待修 · ${issues} 待纠正 · ${done} 已输出 · ${skipped} 已跳过`:'待修区还没有图片，上传后即可逐张分析待修图。'}</p>
       <div class="batch-jobs">${jobs.map(job=>jobCard(job,busy,deferred)).join('')}</div>
     </section>`;
@@ -829,6 +830,17 @@
         const updated=batch.jobs.find(item=>item.id===job.id);
         if(updated.review)await showPreview(updated);
       }
+    }
+    if(action==='rollback'){
+      if(!job)throw new Error('找不到待修图片');
+      if(index===undefined||!job.history?.[index]?.review)throw new Error('请选择带成片的历史版本');
+      if(!window.confirm('将历史版本 V'+(index+1)+' 的成片与工程另存为当前版本？'))return;
+      closePreview();editingJobId=null;
+      await controller.rollback(job.id,index);
+      notice='已回退到历史版本 V'+(index+1)+'，并另存为新的当前版本。';
+      const updated=batch.jobs.find(item=>item.id===job.id);
+      if(updated?.review)await showPreview(updated);
+      return;
     }
     if(action==='locate')await controller.locateAll();
     if(action==='render')await controller.renderAllJobs();
