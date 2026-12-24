@@ -492,6 +492,16 @@ class GenerationTaskManager:
                 task["error"] = "后台服务曾重启，原任务需要重新确认；任务 ID 已保留。"
                 task["updatedAt"] = time.time()
                 self._save(task)
+            files = task.get("resultFiles") or []
+            # 旧版本把每个任务的结果都写成同一个 result-0.png，后来的任务会覆盖先前任务的结果；
+            # 这类记录不能再把共享文件当作本任务结果返回，改为待确认，避免取回别的任务的图片。
+            if task.get("status") == "succeeded" and any(
+                    not str(entry.get("filename") or "").startswith("result-" + task_id + "-") for entry in files):
+                task["status"] = "unconfirmed"
+                task["error"] = "旧版本的任务结果文件与其他任务共用，可能已被覆盖；请重新生成。"
+                task["resultFiles"] = []
+                task["updatedAt"] = time.time()
+                self._save(task)
             self.tasks[task_id] = task
 
     def _update(self, task_id: str, **changes) -> None:
@@ -634,7 +644,8 @@ class GenerationTaskManager:
         files = []
         for index, value in enumerate(values):
             raw, mime, ext = self._download_result(value)
-            filename = "result-%d%s" % (index, ext)
+            # 每个任务使用独立的结果文件名，避免并发或后续任务覆盖其他任务的结果。
+            filename = "result-%s-%d%s" % (task_id, index, ext)
             tmp = self.directory / (filename + ".tmp")
             tmp.write_bytes(raw)
             os.replace(tmp, self.directory / filename)

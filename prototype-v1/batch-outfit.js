@@ -448,7 +448,7 @@
     const revision=(p.data.revision||0)+1;
     p.data.work={name:p.workName,sig:p.sig};
     await putProjectFile(p.store,manifest,JSON.stringify({...p.data,revision},null,2));
-    p.data.revision=revision;
+    p.data.revision=revision;p.dirty=false;
   }
   function persist(p){
     return withManifestLock(p.data.id,()=>writeManifest(p))

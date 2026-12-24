@@ -896,5 +896,8 @@
     return open();
   }
 
-  globalThis.AIPhotoBatchPanel={open,close,toggle,switchWorkspace};
+  async function flushSave(){
+    try{return await controller.flush()}catch(error){say('保存批量修图进度失败：'+error.message);return 0}
+  }
+  globalThis.AIPhotoBatchPanel={open,close,toggle,switchWorkspace,flushSave};
 }());

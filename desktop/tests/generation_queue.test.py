@@ -130,6 +130,46 @@ class GenerationQueueTests(unittest.TestCase):
         self.assertIn("generate failed", result["error"])
         self.assertEqual(len(MockProvider.posts), 1)
 
+    def test_results_are_stored_per_task_without_overwriting_other_tasks(self):
+        first, second = "bg-unit-test-iso1", "bg-unit-test-iso2"
+        self.manager.submit(self.payload(first))
+        self.wait(first)
+        self.manager.submit(self.payload(second))
+        self.wait(second)
+        first_result = self.manager.status(first)
+        second_result = self.manager.status(second)
+        files1 = [entry["filename"] for entry in first_result["resultFiles"]]
+        files2 = [entry["filename"] for entry in second_result["resultFiles"]]
+        self.assertTrue(files1 and all(name.startswith("result-" + first + "-") for name in files1))
+        self.assertTrue(files2 and all(name.startswith("result-" + second + "-") for name in files2))
+        self.assertNotEqual(files1, files2)
+        for name in files1 + files2:
+            self.assertTrue((Path(self.temp.name) / name).is_file(), name)
+        reopened = auth_service.GenerationTaskManager(Path(self.temp.name), poll_interval=0.04, poll_timeout=3)
+        try:
+            self.assertEqual(reopened.status(first)["status"], "succeeded")
+            self.assertEqual(reopened.status(second)["status"], "succeeded")
+        finally:
+            reopened.shutdown()
+
+    def test_legacy_shared_result_file_is_not_served_as_task_result(self):
+        task_id = "bg-unit-test-legacy"
+        (Path(self.temp.name) / "result-0.png").write_bytes(PNG)
+        task = {"id": task_id, "status": "succeeded", "error": "", "providerTaskId": "provider-old",
+                "providerStatus": "succeeded", "model": "nano-banana-3", "origin": self.mock_url,
+                "createdAt": time.time(), "updatedAt": time.time(),
+                "resultFiles": [{"filename": "result-0.png", "mime": "image/png"}]}
+        (Path(self.temp.name) / ("task-" + task_id + ".json")).write_text(json.dumps(task), "utf-8")
+        reopened = auth_service.GenerationTaskManager(Path(self.temp.name), poll_interval=0.04, poll_timeout=3)
+        try:
+            result = reopened.status(task_id)
+            self.assertEqual(result["status"], "unconfirmed")
+            self.assertEqual(result["resultFiles"], [])
+            self.assertNotIn("results", result)
+            self.assertIn("覆盖", result["error"])
+        finally:
+            reopened.shutdown()
+
     def test_restart_marks_running_task_interrupted_without_losing_id(self):
         task_id = "bg-unit-test-0003"
         task = {"id": task_id, "status": "running", "error": "", "providerTaskId": "provider-old",

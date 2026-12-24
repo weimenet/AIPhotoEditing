@@ -163,6 +163,7 @@ html, body { font-size: 15px; }
 .generation-task + .generation-task { border-top: 1.25px solid var(--border); margin-top: 15px; padding-top: 15px; }
 .generation-task .section-title { margin-top: 0; gap: 15px; }
 .generation-task p { margin: 7.5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.generation-task .generation-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .generation-task-error { color: #922635; }
 .generation-task-pending { color: #2455a5; }
 .generation-request { margin-top: 12.5px; }
@@ -404,6 +405,7 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 #maskOverlay { mix-blend-mode: normal; opacity: .42; }
 .brush-cursor { position: absolute; display: none; z-index: 28; border: 1.25px solid rgba(255,255,255,.95); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(0,0,0,.22); background: rgba(0,200,255,.06); transform: translate(-50%,-50%); pointer-events: none; }
 .brush-cursor > span { position: absolute; display: none; border: 1px dashed rgba(255,255,255,.92); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.28); pointer-events: none; }
+.brush-cursor.blur { border-style: dashed; background: rgba(255,255,255,.08); }
 .mask-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; margin: 8px 0; }
 .mask-legend label, .mask-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .mask-legend label { cursor: pointer; }
@@ -1097,14 +1099,69 @@ function toggleOriginalComparison(){
   renderToolbar();renderStage();renderBoxes();renderMaskOverlay()
 }
 const generationStatusLabels={running:'生成中',failed:'生成失败',unconfirmed:'结果待确认',succeeded:'已生成'};
-let generationTasks=[];
+let generationTasks=[],pendingGenerations=[],pendingGenerationRuns=new Set();
 function generationWorkspace(){return $('#app')?.dataset.workspace||'edit'}
 function visibleGenerationTasks(){const owner=generationWorkspace();return generationTasks.filter(item=>item.owner===owner)}
+function pendingGenerationEntries(list){
+  return (Array.isArray(list)?list:[]).filter(item=>item&&/^[\w-]{8,80}$/.test(String(item.id||''))&&
+    typeof item.layerId==='string'&&item.layerId&&typeof item.model==='string'&&item.model&&
+    typeof item.origin==='string'&&/^https?:\/\//.test(item.origin)).map(item=>({
+      id:String(item.id),layerId:item.layerId,model:item.model,origin:item.origin,
+      background:item.background===true,box:item.box===true,
+      prompt:typeof item.prompt==='string'?item.prompt:'',startedAt:Number.isFinite(item.startedAt)?item.startedAt:Date.now()
+    }))
+}
+function pendingGenerationTask(entry,error){
+  const layer=findLayerLocation(entry.layerId)?.layer;
+  return {label:entry.box?'局部生成':'AI 生成',owner:'edit',origin:'',status:'unconfirmed',
+    startedAt:entry.startedAt||Date.now(),pendingId:entry.id,
+    requests:[{target:layer?.name||'图层',model:entry.model,prompt:entry.prompt||'',references:[],id:entry.id}],
+    error:error||'上次生图仍在后台处理，可点击“继续查询”取回结果。'}
+}
+function syncPendingGenerationTasks(){
+  generationTasks=generationTasks.filter(task=>!task.pendingId||task.status==='running'||
+    pendingGenerationRuns.has(task.pendingId)||pendingGenerations.some(entry=>entry.id===task.pendingId));
+  for(const entry of pendingGenerations){
+    if(pendingGenerationRuns.has(entry.id))continue;
+    if(generationTasks.some(task=>task.pendingId===entry.id))continue;
+    generationTasks.push(pendingGenerationTask(entry))
+  }
+}
+function persistPendingGenerations(){
+  renderGenerationStatus();
+  if(typeof markDirty==='function'){markDirty();saveProject(false).catch(()=>{})}
+}
+function rememberPendingGeneration(entry,task){
+  pendingGenerations=pendingGenerations.filter(item=>item.id!==entry.id).concat(entry);
+  if(task){
+    task.pendingId=entry.id;
+    const request=task.requests?.[0];
+    if(request){request.id=entry.id;request.model=entry.model;request.prompt=entry.prompt||request.prompt||''}
+  }else if(!generationTasks.some(item=>item.pendingId===entry.id)){
+    generationTasks.push(pendingGenerationTask(entry))
+  }
+  persistPendingGenerations()
+}
+function removePendingGeneration(ids){
+  const drop=new Set([].concat(ids));
+  const before=pendingGenerations.length;
+  pendingGenerations=pendingGenerations.filter(item=>!drop.has(item.id));
+  renderGenerationStatus();
+  if(pendingGenerations.length!==before&&typeof markDirty==='function'){markDirty();saveProject(false).catch(()=>{})}
+}
+async function resumePendingGeneration(pendingId){
+  const pending=pendingGenerations.find(item=>item.id===pendingId);
+  if(!pending||pendingGenerationRuns.has(pendingId))return;
+  const layer=findLayerLocation(pending.layerId)?.layer;
+  if(!layer){removePendingGeneration(pendingId);toast('原图层已不存在，无法取回该结果');return}
+  return regenerateLayer(layer,!!pending.box,pending.prompt||'',[],[],pending)
+}
 function generationTaskScope(task){
   if(task.owner==='edit')return '单图编辑';
   return (task.owner==='outfit'?'批量换装':'批量修图')+(task.origin?' · '+task.origin:'')
 }
 function renderGenerationStatus(){
+  syncPendingGenerationTasks();
   const button=$('#generationStatus');
   const tasks=visibleGenerationTasks();
   const task=tasks.findLast(item=>item.status==='running')||
@@ -1135,6 +1192,7 @@ function renderGenerationStatus(){
             ${request.prompt?`<pre>${escapeHtml(request.prompt)}</pre>`:''}
             <div class="generation-references"></div>
           </div>`).join('')}
+        ${item.pendingId?`<div class="generation-actions"><button type="button" class="btn primary" data-resume-generation="${escapeHtml(item.pendingId)}">继续查询</button></div>`:''}
       </section>`).join('')
     const requests=tasks.flatMap(item=>item.requests);
     details.querySelectorAll('.generation-references').forEach((gallery,index)=>{
@@ -1143,6 +1201,9 @@ function renderGenerationStatus(){
         img.src=src;img.alt='参考图 '+(i+1);
         gallery.appendChild(img)
       })
+    });
+    details.querySelectorAll('[data-resume-generation]').forEach(button=>{
+      button.onclick=()=>{const pendingId=button.dataset.resumeGeneration;closeModal();resumePendingGeneration(pendingId)}
     })
   }
 }
@@ -1153,7 +1214,7 @@ function openGenerationTasks(){
 async function withGenerationTask(label,run,options={}){
   const owner=options.owner||generationWorkspace();
   if(!generationTasks.some(task=>task.owner===owner&&task.status==='running')){
-    generationTasks=generationTasks.filter(task=>task.owner!==owner)
+    generationTasks=generationTasks.filter(task=>task.owner!==owner||task.pendingId)
   }
   const task={label,owner,origin:options.origin||'',status:'running',startedAt:Date.now(),requests:[]};
   generationTasks.push(task);
@@ -1373,6 +1434,22 @@ async function drawLayerStack(){const stack=$('#layerStack');if(!stack)return;if
   }));
   if(state._stackRenderToken!==token)return;const nodes=visible.map(l=>imgs.get(l.id)).filter(Boolean);const cur=[...stack.querySelectorAll(':scope > .layer-visual')];if(cur.length!==nodes.length||cur.some((n,i)=>n!==nodes[i])){const frag=document.createDocumentFragment();nodes.forEach(n=>frag.appendChild(n));stack.appendChild(frag)}renderBoxes()}
 function isMaskAdjustment(a){return !!a&&a.type==='adjustment'&&(!!a.mask||a._maskCanvas instanceof HTMLCanvasElement||a.adjustment==='local'||a.adjustment==='mask')}
+function toggleClipMask(l){
+  if(!l||l.type!=='adjustment')return false;
+  const flat=flattenLayers();
+  if(!l.clip){
+    const target=clipTargetFor(l,flat,true);
+    if(!target){toast('下方没有可剪切的图层或组');return false}
+    l.clip=true;l.clipTarget=target.id
+  }else{l.clip=false;l.clipTarget=null}
+  addHistory('切换剪切蒙版');renderAll();return true
+}
+function toggleSelectedClipMask(){
+  if(state.selectedLayers.size!==1){toast('请选择一个调整图层');return false}
+  const l=flattenLayers().find(layer=>state.selectedLayers.has(layer.id));
+  if(!l||l.type!=='adjustment'){toast('请选择一个调整图层');return false}
+  return toggleClipMask(l)
+}
 function clipTargetFor(a,flat,resolve=false){
   if(!a||a.type!=='adjustment'||(!a.clip&&!resolve))return null;
   const idx=flat.indexOf(a);
@@ -1911,7 +1988,7 @@ function maskBrushControls(){
   const opacity=Math.round((state.maskBrushOpacity??1)*100),feather=Math.round(Number(state.maskBrushFeather??0));
   return maskBrushSlider('maskBrushSize','笔刷大小 (px)',state.maskBrush,'size',4,500)+
     maskBrushSlider('maskBrushOpacity','笔刷不透明度 (%)',opacity,'opacity',1,100)+
-    maskBrushSlider('maskBrushFeather','笔刷羽化 (px)',feather,'feather',0,50)
+    maskBrushSlider('maskBrushFeather','笔刷羽化 (px)',feather,'feather',0,500)
 }
 function adjustmentMaskSection(layer){
   const editing=state.mode==='mask-paint'&&state.maskLayerId===layer.id;
@@ -1923,6 +2000,7 @@ function adjustmentMaskSection(layer){
     ${editing?`${maskLegend()}<div class="tool-row-buttons">
       <button class="btn ${state.maskTool==='erase'?'selected':''}" id="eraseMask" aria-pressed="${state.maskTool==='erase'}">擦除</button>
       <button class="btn ${state.maskTool==='paint'?'selected':''}" id="paintMask" aria-pressed="${state.maskTool==='paint'}">恢复</button>
+      <button class="btn ${state.maskTool==='blur'?'selected':''}" id="blurMask" aria-pressed="${state.maskTool==='blur'}">模糊</button>
     </div>
     ${maskBrushControls()}
     <div class="tool-row-buttons">
@@ -1950,13 +2028,8 @@ function renderAdjustmentProps(l){
   $('#properties').innerHTML=`<div class="panel-head"><span class="panel-title">属性</span><span class="panel-meta">调整图层</span></div><div class="layer-summary"><span class="layer-thumb" style="display:grid;place-items:center">∿</span><div><div>${escapeHtml(l.name)}</div><div class="small">${targetLabel}</div></div><button type="button" class="btn workbench-icon-button clip-toggle ${l.clip?'selected':''}" id="clipToggle" aria-label="剪切蒙版" aria-pressed="${l.clip}" title="${l.clip?'取消剪切蒙版':'建立剪切蒙版'}">${workbenchIcon('clip-mask-icon','<path d="M6.5 4.5v3A2.5 2.5 0 0 0 9 10h6.75m-2.5-2.5 2.5 2.5-2.5 2.5M5.5 15.5h13a1.5 1.5 0 0 1 1.5 1.5v1a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18v-1a1.5 1.5 0 0 1 1.5-1.5Z"/>')}</button></div>${body}`;
   const clipButton=$('#clipToggle');
   clipButton.onclick=()=>{
-    if(!l.clip){
-      if(!target){toast('下方没有可剪切的图层或组');return}
-      l.clip=true;l.clipTarget=target.id
-    }else{l.clip=false;l.clipTarget=null}
     const hadFocus=document.activeElement===clipButton;
-    addHistory('切换剪切蒙版');renderAll();
-    if(hadFocus)$('#clipToggle')?.focus({preventScroll:true})
+    if(toggleClipMask(l)&&hadFocus)$('#clipToggle')?.focus({preventScroll:true})
   };
   $$('[data-adj-prop]').forEach(inp=>inp.oninput=()=>{const k=inp.dataset.adjProp,v=Number(inp.value),valueEl=inp.previousElementSibling?.lastElementChild;l.params=l.params||{};l.params[k]=k==='maskOpacity'?v/100:v;if(valueEl)valueEl.textContent=inp.value;scheduleStackRender();markDirty()});
   $$('[data-filter]').forEach(b=>b.onclick=()=>applyFilterPreset(l,Number(b.dataset.filter)));
@@ -1983,6 +2056,7 @@ function imageMaskSection(layer){
     ${editing?`${maskLegend()}<div class="tool-row-buttons">
       <button class="btn ${state.maskTool==='erase'?'selected':''}" id="eraseMask" aria-pressed="${state.maskTool==='erase'}">擦除</button>
       <button class="btn ${state.maskTool==='paint'?'selected':''}" id="paintMask" aria-pressed="${state.maskTool==='paint'}">恢复</button>
+      <button class="btn ${state.maskTool==='blur'?'selected':''}" id="blurMask" aria-pressed="${state.maskTool==='blur'}">模糊</button>
     </div>
     ${maskBrushControls()}
     <div class="tool-row-buttons">
@@ -1994,13 +2068,33 @@ function imageMaskSection(layer){
     </div>`}
   </section>`
 }
+function setMaskBrushSize(value){
+  const next=clamp(Math.round(Number(value)||0),4,500);
+  if(next===state.maskBrush)return;
+  state.maskBrush=next;
+  const inp=$('#maskBrushSize');
+  if(inp){inp.value=next;const valueEl=inp.previousElementSibling?.lastElementChild;if(valueEl)valueEl.textContent=next}
+  if(state.mode==='mask-paint')updateBrushCursor(state.lastPointer)
+}
+function adjustMaskBrushSize(direction,large=false){
+  setMaskBrushSize((Number(state.maskBrush)||24)+direction*(large?50:10))
+}
+function setMaskTool(tool){
+  if(state.mode!=='mask-paint')return;
+  state.maskTool=tool==='blur'?'blur':tool==='paint'?'paint':'erase';
+  renderProperties();if(state.mode==='mask-paint')updateBrushCursor(state.lastPointer)
+}
+function toggleMaskTool(){
+  if(state.mode!=='mask-paint')return;
+  setMaskTool(state.maskTool==='erase'?'paint':'erase')
+}
 function bindMaskBrushControls(){
   $$('[data-mask-brush]').forEach(inp=>inp.oninput=()=>{
     const k=inp.dataset.maskBrush,v=Number(inp.value);
     if(!Number.isFinite(v))return;
     if(k==='size')state.maskBrush=clamp(v,4,500);
     else if(k==='opacity')state.maskBrushOpacity=clamp(v/100,0,1);
-    else state.maskBrushFeather=clamp(v,0,50);
+    else state.maskBrushFeather=clamp(v,0,500);
     const valueEl=inp.previousElementSibling?.lastElementChild;
     if(valueEl)valueEl.textContent=inp.value;
     updateBrushCursor();
@@ -2012,8 +2106,9 @@ function bindMaskTools(layer){
     showMaskTint=e.target.checked;renderMaskOverlay()
   };
   if($('#editMask'))$('#editMask').onclick=()=>startMaskPaint(layer);
-  if($('#paintMask'))$('#paintMask').onclick=()=>{state.maskTool='paint';renderProperties()};
-  if($('#eraseMask'))$('#eraseMask').onclick=()=>{state.maskTool='erase';renderProperties()};
+  if($('#paintMask'))$('#paintMask').onclick=()=>setMaskTool('paint');
+  if($('#eraseMask'))$('#eraseMask').onclick=()=>setMaskTool('erase');
+  if($('#blurMask'))$('#blurMask').onclick=()=>setMaskTool('blur');
   if($('#invertMask'))$('#invertMask').onclick=async()=>{
     captureHistory();await invertLayerMask(layer);addHistory('反相蒙版');renderAll()
   };
@@ -2096,12 +2191,13 @@ function updateBrushCursor(point=state.lastPointer){
   if(stage.style.cursor!=='none')stage.style.cursor='none';
   const size=Math.max(6,state.maskBrush*scale),feather=Math.min(Math.max(0,state.maskBrushFeather),state.maskBrush/2)*scale;
   el.style.display='block';
+  el.classList.toggle('blur',state.maskTool==='blur');
   el.style.left=(point.x*100)+'%';el.style.top=(point.y*100)+'%';
   el.style.width=size+'px';el.style.height=size+'px';
   const inner=el.firstElementChild;
   if(inner){
     const core=size-2*feather;
-    inner.style.display=state.maskBrushFeather>0&&core>1?'block':'none';
+    inner.style.display=state.maskTool!=='blur'&&state.maskBrushFeather>0&&core>1?'block':'none';
     inner.style.inset=Math.min(feather,size/2-1)+'px'
   }
 }
@@ -2130,9 +2226,10 @@ function startMaskStrokeSession(l){
   base.getContext('2d').drawImage(canvas,0,0);
   const radiusDoc=Math.max(1,state.maskBrush/2),featherDoc=clamp(Number(state.maskBrushFeather)||0,0,radiusDoc);
   const radius=radiusDoc*geom.scale,feather=Math.min(featherDoc*geom.scale,radius);
+  const tool=state.maskTool==='blur'?'blur':state.maskTool==='paint'?'paint':'erase';
   maskStrokeSession={layer:l,canvas,base,shape:mk(canvas.width,canvas.height),toMask:geom.toMask,
     radius,feather,shapeRadius:Math.max(.5,radius-feather*.4125),blur:feather>.05?feather*.25:0,
-    erase:state.maskTool==='erase',opacity:clamp(state.maskBrushOpacity??1,0,1),
+    tool,erase:tool==='erase',blurSigma:tool==='blur'?Math.max(.6,radius*.32):0,opacity:clamp(state.maskBrushOpacity??1,0,1),
     prev:null,dirty:null,flushRaf:0};
   return maskStrokeSession
 }
@@ -2146,41 +2243,109 @@ function maskDirtyRect(session,ax,ay,bx,by){
   const nx=Math.min(current.x,x0),ny=Math.min(current.y,y0);
   return {x:nx,y:ny,w:Math.max(current.x+current.w,x1)-nx,h:Math.max(current.y+current.h,y1)-ny}
 }
+function boxBlurSizes(sigma,count=3){
+  const wIdeal=Math.sqrt((12*sigma*sigma/count)+1);
+  let wl=Math.floor(wIdeal);if(wl%2===0)wl--;
+  const wu=wl+2,mIdeal=(12*sigma*sigma-count*wl*wl-4*count*wl-3*count)/(-4*wl-4);
+  const m=Math.round(mIdeal),sizes=[];
+  for(let i=0;i<count;i++)sizes.push(((i<m?wl:wu)-1)/2);
+  return sizes
+}
+function boxBlurAlpha(src,w,h,radius,horizontal){
+  const out=new Float32Array(w*h),span=radius*2+1;
+  if(horizontal){
+    for(let y=0;y<h;y++){
+      const row=y*w;let sum=0;
+      for(let k=-radius;k<=radius;k++)sum+=src[row+clamp(k,0,w-1)];
+      for(let x=0;x<w;x++){
+        out[row+x]=sum/span;
+        sum+=src[row+Math.min(w-1,x+radius+1)]-src[row+Math.max(0,x-radius)]
+      }
+    }
+  }else{
+    for(let x=0;x<w;x++){
+      let sum=0;
+      for(let k=-radius;k<=radius;k++)sum+=src[clamp(k,0,h-1)*w+x];
+      for(let y=0;y<h;y++){
+        out[y*w+x]=sum/span;
+        sum+=src[Math.min(h-1,y+radius+1)*w+x]-src[Math.max(0,y-radius)*w+x]
+      }
+    }
+  }
+  return out
+}
+function flushBlurMaskStroke(s,dirty){
+  const {canvas,base,shape}=s,W=canvas.width,H=canvas.height;
+  const P=Math.ceil(s.blur*3)+2,sx=Math.max(0,dirty.x-P),sy=Math.max(0,dirty.y-P);
+  const ex=Math.min(W,dirty.x+dirty.w+P),ey=Math.min(H,dirty.y+dirty.h+P);
+  if(ex<=sx||ey<=sy)return;
+  // 本次脏矩形内的笔迹权重；羽化对权重边缘柔化，避免模糊区出现硬接缝。
+  const wctx=mk(dirty.w+2*P,dirty.h+2*P).getContext('2d');
+  wctx.filter=s.blur>0?`blur(${s.blur}px)`:'none';
+  wctx.drawImage(shape,sx,sy,ex-sx,ey-sy,sx-(dirty.x-P),sy-(dirty.y-P),ex-sx,ey-sy);
+  wctx.filter='none';
+  const weight=wctx.getImageData(P,P,dirty.w,dirty.h).data;
+  // 脏矩形外扩 3σ 读取笔前蒙版 Alpha，3 遍盒式模糊（边界复制）。
+  const reach=Math.ceil(s.blurSigma*3)+1,bx=Math.max(0,dirty.x-reach),by=Math.max(0,dirty.y-reach);
+  const bx2=Math.min(W,dirty.x+dirty.w+reach),by2=Math.min(H,dirty.y+dirty.h+reach),bw=bx2-bx,bh=by2-by;
+  const baseData=base.getContext('2d').getImageData(bx,by,bw,bh).data;
+  let alpha=new Float32Array(bw*bh);
+  for(let i=0,p=3;i<alpha.length;i++,p+=4)alpha[i]=baseData[p];
+  for(const radius of boxBlurSizes(s.blurSigma,3)){
+    if(radius<1)continue;
+    alpha=boxBlurAlpha(boxBlurAlpha(alpha,bw,bh,radius,true),bw,bh,radius,false)
+  }
+  // 结果 = 笔前 Alpha 向局部模糊 Alpha 按权重×不透明度混合；同一笔重复刷新幂等。
+  const ctx=canvas.getContext('2d'),out=ctx.createImageData(dirty.w,dirty.h),od=out.data,opacity=s.opacity;
+  for(let y=0;y<dirty.h;y++){
+    const byRow=(dirty.y+y-by)*bw+(dirty.x-bx);
+    for(let x=0;x<dirty.w;x++){
+      const oi=(y*dirty.w+x)*4,bi=(byRow+x)*4,w=weight[oi+3]/255*opacity,a0=baseData[bi+3];
+      od[oi]=baseData[bi];od[oi+1]=baseData[bi+1];od[oi+2]=baseData[bi+2];
+      od[oi+3]=w>0?Math.round(clamp(a0+(alpha[byRow+x]-a0)*w,0,255)):a0
+    }
+  }
+  ctx.putImageData(out,dirty.x,dirty.y)
+}
 function flushMaskStroke(){
   const s=maskStrokeSession;if(!s)return;
   if(s.flushRaf){cancelAnimationFrame(s.flushRaf);s.flushRaf=0}
   const dirty=s.dirty;if(!dirty)return;
   s.dirty=null;
   const {canvas,base,shape}=s,W=canvas.width,H=canvas.height,ctx=canvas.getContext('2d');
-  ctx.save();
-  ctx.beginPath();ctx.rect(dirty.x,dirty.y,dirty.w,dirty.h);ctx.clip();
-  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.filter='none';
-  ctx.clearRect(dirty.x,dirty.y,dirty.w,dirty.h);
-  ctx.drawImage(base,dirty.x,dirty.y,dirty.w,dirty.h,dirty.x,dirty.y,dirty.w,dirty.h);
-  const pad=Math.ceil(s.blur*3)+2;
-  const sx=Math.max(0,dirty.x-pad),sy=Math.max(0,dirty.y-pad);
-  const ex=Math.min(W,dirty.x+dirty.w+pad),ey=Math.min(H,dirty.y+dirty.h+pad);
-  if(ex>sx&&ey>sy){
-    ctx.globalCompositeOperation=s.erase?'destination-out':'source-over';
-    ctx.globalAlpha=s.opacity;
-    if(s.blur>0){
-      const sw=ex-sx,sh=ey-sy,P=Math.ceil(s.blur*3)+2,temp=mk(sw+2*P,sh+2*P),t=temp.getContext('2d');
-      t.drawImage(shape,sx,sy,sw,sh,P,P,sw,sh);
-      // 笔刷接触画布边缘时把边缘像素向外延展再模糊，避免画布四边被羽化。
-      if(sx===0)t.drawImage(shape,0,sy,1,sh,0,P,P,sh);
-      if(ex===W)t.drawImage(shape,W-1,sy,1,sh,P+sw,P,P,sh);
-      if(sy===0)t.drawImage(shape,sx,0,sw,1,P,0,sw,P);
-      if(ey===H)t.drawImage(shape,sx,H-1,sw,1,P,P+sh,sw,P);
-      if(sx===0&&sy===0)t.drawImage(shape,0,0,1,1,0,0,P,P);
-      if(ex===W&&sy===0)t.drawImage(shape,W-1,0,1,1,P+sw,0,P,P);
-      if(sx===0&&ey===H)t.drawImage(shape,0,H-1,1,1,0,P+sh,P,P);
-      if(ex===W&&ey===H)t.drawImage(shape,W-1,H-1,1,1,P+sw,P+sh,P,P);
-      ctx.filter=`blur(${s.blur}px)`;
-      ctx.drawImage(temp,sx-P,sy-P);
-      ctx.filter='none'
-    }else ctx.drawImage(shape,sx,sy,ex-sx,ey-sy,sx,sy,ex-sx,ey-sy)
+  if(s.tool==='blur'){
+    flushBlurMaskStroke(s,dirty)
+  }else{
+    ctx.save();
+    ctx.beginPath();ctx.rect(dirty.x,dirty.y,dirty.w,dirty.h);ctx.clip();
+    ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.filter='none';
+    ctx.clearRect(dirty.x,dirty.y,dirty.w,dirty.h);
+    ctx.drawImage(base,dirty.x,dirty.y,dirty.w,dirty.h,dirty.x,dirty.y,dirty.w,dirty.h);
+    const pad=Math.ceil(s.blur*3)+2;
+    const sx=Math.max(0,dirty.x-pad),sy=Math.max(0,dirty.y-pad);
+    const ex=Math.min(W,dirty.x+dirty.w+pad),ey=Math.min(H,dirty.y+dirty.h+pad);
+    if(ex>sx&&ey>sy){
+      ctx.globalCompositeOperation=s.erase?'destination-out':'source-over';
+      ctx.globalAlpha=s.opacity;
+      if(s.blur>0){
+        const sw=ex-sx,sh=ey-sy,P=Math.ceil(s.blur*3)+2,temp=mk(sw+2*P,sh+2*P),t=temp.getContext('2d');
+        t.drawImage(shape,sx,sy,sw,sh,P,P,sw,sh);
+        // 笔刷接触画布边缘时把边缘像素向外延展再模糊，避免画布四边被羽化。
+        if(sx===0)t.drawImage(shape,0,sy,1,sh,0,P,P,sh);
+        if(ex===W)t.drawImage(shape,W-1,sy,1,sh,P+sw,P,P,sh);
+        if(sy===0)t.drawImage(shape,sx,0,sw,1,P,0,sw,P);
+        if(ey===H)t.drawImage(shape,sx,H-1,sw,1,P,P+sh,sw,P);
+        if(sx===0&&sy===0)t.drawImage(shape,0,0,1,1,0,0,P,P);
+        if(ex===W&&sy===0)t.drawImage(shape,W-1,0,1,1,P+sw,0,P,P);
+        if(sx===0&&ey===H)t.drawImage(shape,0,H-1,1,1,0,P+sh,P,P);
+        if(ex===W&&ey===H)t.drawImage(shape,W-1,H-1,1,1,P+sw,P+sh,P,P);
+        ctx.filter=`blur(${s.blur}px)`;
+        ctx.drawImage(temp,sx-P,sy-P);
+        ctx.filter='none'
+      }else ctx.drawImage(shape,sx,sy,ex-sx,ey-sy,sx,sy,ex-sx,ey-sy)
+    }
+    ctx.restore()
   }
-  ctx.restore();
   s.layer._maskDirty=true;
   s.layer._maskVersion=(s.layer._maskVersion||0)+1;
   scheduleMaskPaintPreview()
@@ -2209,14 +2374,14 @@ function finishMaskStroke(l){
   if(!l?._maskCanvas)return;
   const active=maskStrokeSession&&maskStrokeSession.layer===l?maskStrokeSession:null;
   if(active)flushMaskStroke();
-  const erase=active?active.erase:state.maskTool==='erase';
+  const tool=active?active.tool:state.maskTool;
   cancelMaskStrokeSession();
   cancelMaskPaintPreview();
   commitMask(l);
   markDirty();
   if(_stackIdleTimer){clearTimeout(_stackIdleTimer);_stackIdleTimer=0}
   _stackInteractive=false;
-  addHistory(erase?'擦除选区':'添加选区');
+  addHistory(tool==='blur'?'模糊蒙版':tool==='erase'?'擦除选区':'添加选区');
   renderMaskOverlay();renderLayerStack()
 }
 function clearLayerMask(l){
@@ -2334,11 +2499,32 @@ function addHistory(label){
   pendingHistorySnapshot=null;renderHistory();markDirty()
 }
 function restoreHistorySnapshot(snapshot){
+  const editing=state.mode==='mask-paint'&&state.maskLayerId?{layerId:state.maskLayerId,tool:state.maskTool}:null;
+  cancelMaskStrokeSession();cancelMaskPaintPreview();
   const restored=AIPhotoProjectStorage.copy(snapshot);
   const {projectFields,...model}=projectModel(restored);
   Object.assign(state,model,{projectFields,projectExtensions:restored.extensions||{},batch:restored.batch||null});
-  state.selectedElements=new Set();state.selectedLayers=new Set();state.historyPreview=null;state.historyPreviewLayerId=null;state.localSelection=null;state.mode=null;state.compareOriginal=false;
-  pendingHistorySnapshot=null;renderAll();markDirty()
+  state.selectedElements=new Set();state.selectedLayers=new Set();state.historyPreview=null;state.historyPreviewLayerId=null;state.localSelection=null;state.mode=null;state.maskLayerId=null;state.compareOriginal=false;
+  pendingHistorySnapshot=null;
+  if(editing){
+    const layer=flattenLayers().find(l=>l.id===editing.layerId);
+    if(layer&&isLayerVisible(layer)&&(layer.mask||layer._maskCanvas instanceof HTMLCanvasElement)){
+      state.mode='mask-paint';state.maskLayerId=layer.id;state.maskTool=editing.tool;
+      state.selectedLayers=new Set([layer.id]);state.selectedElements.clear();
+      if(!(layer._maskCanvas instanceof HTMLCanvasElement)){
+        ensureMaskCanvas(layer).then(()=>{
+          if(state.mode!=='mask-paint'||state.maskLayerId!==layer.id)return;
+          layer._maskVersion=(layer._maskVersion||0)+1;
+          renderMaskOverlay();renderLayerStack();updateBrushCursor(state.lastPointer)
+        }).catch(()=>{
+          if(state.maskLayerId===layer.id){state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderProperties()}
+        })
+      }else layer._maskVersion=(layer._maskVersion||0)+1
+    }
+  }
+  renderAll();
+  if(state.mode==='mask-paint'){renderMaskOverlay();updateBrushCursor(state.lastPointer)}
+  markDirty()
 }
 function undoHistory(){if(historyCursor<=0){toast('没有可撤销的操作');return}historyCursor--;restoreHistorySnapshot(historyUndo[historyCursor].before);toast('已撤销：'+historyUndo[historyCursor].label)}
 function redoHistory(){if(historyCursor>=historyUndo.length){toast('没有可重做的操作');return}const entry=historyUndo[historyCursor];historyCursor++;restoreHistorySnapshot(entry.after);toast('已重做：'+entry.label)}
@@ -2980,10 +3166,10 @@ const ASYNC_GENERATION_POLL_INTERVAL_MS=2000;
 const ASYNC_GENERATION_POLL_TIMEOUT_MS=15*60*1000;
 const ASYNC_GENERATION_POLL_ATTEMPTS=Math.ceil(ASYNC_GENERATION_POLL_TIMEOUT_MS/ASYNC_GENERATION_POLL_INTERVAL_MS);
 const ASYNC_GENERATION_POLL_REQUEST_TIMEOUT_MS=60000;
-function generationPendingError(taskId,cause){
+function generationPendingError(taskId,cause,extra={}){
   return Object.assign(new Error('本轮等待已超时，生图结果待确认；任务 ID 已保留，可继续查询。'),{
     name:'GenerationPendingError',code:'GENERATION_PENDING',resultPending:true,taskId:String(taskId??''),...(cause?{cause}:{})
-  })
+  },extra)
 }
 function generationFailureDetails(data){
   const messages=[data?.error?.message,data?.failure_reason,data?.reason,data?.msg,data?.message,data?.error];
@@ -3075,7 +3261,7 @@ async function postBackgroundImageGeneration(config,payload,request,expectedCoun
         images:payload.image,aspectRatio:payload.aspectRatio||grsaiAspectRatio(sourceWidth,sourceHeight)||'auto',imageSize:outputImageSize||'1K'
       },AbortSignal.timeout(180000));
     }catch(error){
-      throw generationPendingError(id,error)
+      throw generationPendingError(id,error,{background:true})
     }
   }
   let data={};
@@ -3085,7 +3271,7 @@ async function postBackgroundImageGeneration(config,payload,request,expectedCoun
       response=await localServiceRequest('/api/generation/status',{id},AbortSignal.timeout(60000));
     }catch(error){
       if(error?.status===404)throw Object.assign(new Error('后台生图任务不存在或已过期，请重试此图'),{terminalGeneration:true,taskId:id});
-      throw generationPendingError(id,error)
+      throw generationPendingError(id,error,{background:true})
     }
     data=response?.task||{};
     if(data.status==='failed'||data.status==='interrupted')
@@ -3094,8 +3280,8 @@ async function postBackgroundImageGeneration(config,payload,request,expectedCoun
       if(!generationImageValues(data).length)throw Object.assign(new Error('生图接口未返回图片'),{terminalGeneration:true,taskId:id});
       break
     }
-    if(data.status==='unconfirmed')throw generationPendingError(id);
-    if(i===ASYNC_GENERATION_POLL_ATTEMPTS-1)throw generationPendingError(id);
+    if(data.status==='unconfirmed')throw generationPendingError(id,null,{background:true});
+    if(i===ASYNC_GENERATION_POLL_ATTEMPTS-1)throw generationPendingError(id,null,{background:true});
     await new Promise(resolve=>setTimeout(resolve,ASYNC_GENERATION_POLL_INTERVAL_MS));
   }
   const info={model:payload.model,taskId:data.providerTaskId||request.id||id,imageSize:outputImageSize||null,
@@ -3194,8 +3380,8 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
   const info={model:payload.model,taskId:request.id||null,imageSize:asyncGrsai?outputImageSize:null,sourceWidth,sourceHeight,time:new Date().toISOString(),prompt:payload.prompt};
   return {data,info}
 }
-async function generateImageWithTask(config,payload,task,target){
-  const [result]=await generateImagesWithTask(config,payload,task,target);
+async function generateImageWithTask(config,payload,task,target,options){
+  const [result]=await generateImagesWithTask(config,payload,task,target,1,options);
   return result
 }
 async function generateImagesWithTask(config,payload,task,target,expectedCount=1,options){
@@ -3706,32 +3892,62 @@ function openPreset(presetId){
   if(!prompt){toast('预设“'+found.preset.name+'”尚未配置提示词');return}
   openPromptModal(layer,null,null,prompt)
 }
-async function regenerateLayer(layer,box,prompt,references=[],referenceIds=[]){
+async function regenerateLayer(layer,box,prompt,references=[],referenceIds=[],resume=null){
   if(!layer)return;
   const config=loadConfig(),session=projectSession;
   if(!config.imageUrl||!config.imageKey){toast('请先在 API 设置中配置 Banana 3 生图接口');openSettings();return}
-  toast('正在调用 Banana 3 生成新版本…');
+  const resuming=!!resume,resumeId=resuming?resume.id:'';
+  const resumeTaskId=resuming?{id:resume.id,model:resume.model,origin:resume.origin,background:resume.background===true}:undefined;
+  const effectiveBox=resuming?!!resume.box:!!box,effectivePrompt=resuming?(resume.prompt||''):prompt;
+  if(!resuming&&pendingGenerations.some(item=>item.layerId===layer.id))
+    removePendingGeneration(pendingGenerations.filter(item=>item.layerId===layer.id).map(item=>item.id));
+  let currentTask=null;
+  if(resuming){
+    pendingGenerationRuns.add(resumeId);
+    generationTasks=generationTasks.filter(task=>task.pendingId!==resumeId);
+    renderGenerationStatus()
+  }
+  toast(resuming?'正在继续查询后台生图结果…':'正在调用 Banana 3 生成新版本…');
   try{
-    const {src,info,image}=await withGenerationTask(box?'局部生成':'AI 生成',task=>requestRegenerate(layer,prompt,references,task));
+    const {src,info,image}=await withGenerationTask(effectiveBox?'局部生成':'AI 生成',task=>{
+      currentTask=task;
+      if(resuming)task.pendingId=resumeId;
+      return requestRegenerate(layer,effectivePrompt,references,task,resumeTaskId)
+    });
     if(session!==projectSession||findLayerLocation(layer.id)?.layer!==layer)return;
     const version={src,label:'重新生成',time:Date.now(),generationInfo:info,generationPrompt:info.prompt,referenceIds,
       naturalWidth:image?.naturalWidth,naturalHeight:image?.naturalHeight};
     applyLayerVersion(layer,version);
     layer.versions??=[];
-    layer.versions.push(version)
+    layer.versions.push(version);
+    if(resuming){pendingGenerationRuns.delete(resumeId);removePendingGeneration(resumeId)}
   }catch(error){
+    pendingGenerationRuns.delete(resumeId);
     if(session!==projectSession)return;
     if(error.candidate?.src&&findLayerLocation(layer.id)?.layer===layer){
       layer.versions??=[];
       layer.versions.push({src:error.candidate.src,label:'未通过透明检查',time:Date.now(),auditOnly:true,referenceIds});
       addHistory('保留未通过透明检查的候选');renderAll()
     }
+    if(error.resultPending&&error.taskId){
+      const request=currentTask?.requests?.[0];
+      rememberPendingGeneration({
+        id:String(error.taskId),layerId:layer.id,model:request?.model||resume?.model||config.imageModel||'nano-banana-3',
+        origin:new URL(config.imageUrl).origin,
+        background:error.background===true||(resuming&&resume.background===true),
+        box:effectiveBox,prompt:effectivePrompt||'',
+        startedAt:resuming?(resume.startedAt||Date.now()):Date.now()
+      },currentTask);
+      toast('生图仍在后台处理，可在“生成任务”中继续查询取回结果');
+      return
+    }
+    if(resuming)removePendingGeneration(resumeId);
     toast('生成失败：'+error.message);return
   }
   state.historyPreview=null;state.historyPreviewLayerId=null;
   addHistory('重新生成图层');renderAll();toast('已生成新版本')
 }
-async function requestRegenerate(layer,prompt,references,task){
+async function requestRegenerate(layer,prompt,references,task,resumeTaskId){
   const config=loadConfig();
   try{
     const layers=flattenLayers(),linked=layers.find(item=>item.id===layer.splitBackgroundId)||
@@ -3753,7 +3969,7 @@ async function requestRegenerate(layer,prompt,references,task){
         prompt:[prompt||'Regenerate this layer, preserve transparency and style.',bg&&references.length?'用户附图从图3开始。':'',
           bg&&AIPhotoBatchSubject.lighting,(bg||subjectLayer)&&AIPhotoBatchSubject.transparent].filter(Boolean).join('\n'),
         background:'transparent',...(bg||subjectLayer?{output_format:'png'}:{})
-      },task,layer.name);
+      },task,layer.name,resumeTaskId?{resumeTaskId}:undefined);
       if(bg||subjectLayer){
         const normalized=AIPhotoBatchSubject.normalize(result,'edit',{},bg,base.naturalWidth,base.naturalHeight,base);
         result.src=normalized.toDataURL();
@@ -4468,6 +4684,7 @@ let saveChain=Promise.resolve(),pendingSaves=0,folderRoot=null,recentProjects=[]
 let closingSave=null,closingApproved=false;
 let projectSession={active:false,id:uid('project'),folder:null};
 function hasProject(){return !!state.originalSrc||projectSession.active}
+function isBlankProject(){return !state.originalSrc&&!state.layers.length&&!state.elements.length&&!state.references.length&&!state.batch}
 function projectSnapshot(){
   flattenLayers().forEach(commitMask);
   const project=historySnapshot();
@@ -4477,6 +4694,7 @@ function projectSnapshot(){
   });
   return {
     format:PROJECT_FORMAT,version:2,projectId:projectSession.id,savedAt:new Date().toISOString(),project,
+    pendingGenerations:pendingGenerations.map(entry=>({...entry})),
     undo:{entries:historyUndo.slice(),cursor:historyCursor}
   }
 }
@@ -4503,7 +4721,7 @@ async function writeDraft(snapshot){
   if(!snapshot.project)return projectStore('readwrite',store=>store.put({...snapshot,id:SAVE_KEY}));
   const {manifest,writes}=await encodeDiskProject(snapshot);
   const record={
-    id:SAVE_KEY,label:snapshot.project.originalName,savedAt:snapshot.savedAt,manifest,blobs:[...writes]
+    id:SAVE_KEY,label:snapshot.project.originalName,savedAt:snapshot.savedAt,saveMode:snapshot.saveMode||'auto',manifest,blobs:[...writes]
   };
   return projectStore('readwrite',store=>store.put(record))
 }
@@ -4513,7 +4731,7 @@ function readDraft(record){
   return decodeDiskProject(record.manifest,path=>{
     if(!blobs.has(path))throw new Error('浏览器草稿缺少素材：'+path);
     return blobs.get(path)
-  })
+  }).then(snapshot=>({...snapshot,saveMode:record.saveMode||snapshot.saveMode||'auto'}))
 }
 function clearDraft(){return projectStore('readwrite',store=>store.delete(SAVE_KEY))}
 async function rememberProject(directory,snapshot){
@@ -4560,7 +4778,7 @@ function queueSave(run){
   return result.finally(()=>{pendingSaves--})
 }
 function canSwitchProject(){
-  return !state.dirty||confirm('当前项目有未保存修改，继续会关闭当前项目。是否继续？')
+  return !hasUnsavedProject()||confirm('当前项目有未保存修改，继续会关闭当前项目。是否继续？')
 }
 function updateSaveStatus(kind,text){
   const el=$('#saveStatus');if(!el)return;
@@ -4616,19 +4834,19 @@ async function saveProject(manual=false){
     }
     if(folder){
       await rememberProject(folder,snapshot);
-      if(session===projectSession)await writeDraft({folder:window.AIPhotoDesktop?folder.path:folder,savedAt:snapshot.savedAt,label:snapshot.project.originalName}).catch(()=>{})
+      if(session===projectSession)await writeDraft({folder:window.AIPhotoDesktop?folder.path:folder,savedAt:snapshot.savedAt,label:snapshot.project.originalName,saveMode:manual?'manual':'auto'}).catch(()=>{})
     }else if(session===projectSession){
-      try{await writeDraft(snapshot);draftSaved=true}
+      try{await writeDraft({...snapshot,saveMode:manual?'manual':'auto'});draftSaved=true}
       catch(error){draftError=error}
     }
     if(session!==projectSession)return !!folder;
     if(folder||draftSaved){
       session.active=true;
-      if(draftSaved)session.lastDraftRevision=revision;
-      if((state.revision||0)===revision){
-        state.dirty=!folder;
-        updateSaveStatus(folder?'saved':'dirty',folder?'已保存 · '+projectSavedTime(snapshot.savedAt):'已保存浏览器草稿')
-      }else updateSaveStatus('dirty');
+      session.savedRevision=revision;
+      const currentRevision=state.revision||0,stillCurrent=currentRevision===revision;
+      state.dirty=!stillCurrent;
+      if(stillCurrent)updateSaveStatus('saved',folder?'已保存 · '+projectSavedTime(snapshot.savedAt):'已保存浏览器草稿');
+      else updateSaveStatus('dirty');
       if(manual){
         if(folder){
           if(outfitError)toast('项目已保存，但审查图同步失败：'+outfitError.message);
@@ -4645,9 +4863,9 @@ async function saveProject(manual=false){
   })
 }
 function hasUnsavedProject(){
-  if(!hasProject())return false;
+  if(!hasProject()||isBlankProject())return false;
   if(pendingSaves>0)return true;
-  return state.dirty&&projectSession.lastDraftRevision!==state.revision;
+  return (state.revision||0)!==(projectSession.savedRevision||0);
 }
 /** 切换工作区 / 关闭窗口前调用：等待在途保存并补一次保存，返回是否已写入项目目录或浏览器草稿。 */
 async function flushProjectSave(){
@@ -4703,7 +4921,7 @@ function validateProject(data){
 }
 function applyProject(p,savedAt,metadata={},directory=null){
   if(Array.isArray(p.layers))normalizeLayers(p.layers);
-  projectSession={active:true,id:metadata.projectId||uid('project'),folder:directory};
+  projectSession={active:true,id:metadata.projectId||uid('project'),folder:directory,savedRevision:0};
   historyUndo=metadata.undo?.entries||[];
   historyCursor=Number.isInteger(metadata.undo?.cursor)?clamp(metadata.undo.cursor,0,historyUndo.length):historyUndo.length;
   pendingHistorySnapshot=null;
@@ -4719,6 +4937,8 @@ function applyProject(p,savedAt,metadata={},directory=null){
     compareOriginal:!!p.compareOriginal,dirty:false,revision:0
   });
   generationTasks=generationTasks.filter(task=>task.owner!=='edit');
+  pendingGenerationRuns=new Set();
+  pendingGenerations=pendingGenerationEntries(metadata?.pendingGenerations);
   renderGenerationStatus();renderAll();
   updateSaveStatus('saved','已恢复 · '+(savedAt?projectSavedTime(savedAt):'本地项目'))
 }
@@ -4729,10 +4949,10 @@ async function newProject(){
   await clearDraft().catch(()=>{});
   if(session!==projectSession)return;
   applyProject({originalSrc:null,originalName:'',width:0,height:0,analyzed:false,exploded:false,elements:[],layers:[]});
-  state.dirty=true;updateSaveStatus('dirty');
+  state.dirty=false;projectSession.savedRevision=0;updateSaveStatus('','空白项目');
   toast('已新建空白项目')
 }
-async function loadProject(snapshot,directory=null,{confirmed=false}={}){
+async function loadProject(snapshot,directory=null,{confirmed=false,saveMode='manual'}={}){
   const project=validateProject(snapshot);
   for(const entry of snapshot.undo?.entries||[]){validateProject(entry.before);validateProject(entry.after)}
   if(!confirmed&&!canSwitchProject())return false;
@@ -4744,9 +4964,9 @@ async function loadProject(snapshot,directory=null,{confirmed=false}={}){
   const openedSession=projectSession;
   if(directory){
     await rememberProject(directory,{...snapshot,projectId:openedSession.id,project});
-    if(openedSession===projectSession)await writeDraft({folder:window.AIPhotoDesktop?directory.path:directory,savedAt:snapshot.savedAt,label:project.originalName}).catch(()=>{})
+    if(openedSession===projectSession)await writeDraft({folder:window.AIPhotoDesktop?directory.path:directory,savedAt:snapshot.savedAt,label:project.originalName,saveMode}).catch(()=>{})
   }else{
-    await writeDraft(snapshot).catch(()=>{})
+    await writeDraft({...snapshot,saveMode}).catch(()=>{})
   }
   return true
 }
@@ -4756,7 +4976,7 @@ async function openProjectDirectory(directory,options={}){
     const project=snapshot.project||snapshot;
     project.extensions={...(project.extensions||{}),outfit:{...options.outfit}};
   }
-  if(await loadProject(snapshot,directory)){
+  if(await loadProject(snapshot,directory,{saveMode:options.saveMode||'manual'})){
     toast('项目已打开'+(options.outfit?' · 保存后自动刷新审查图':''));
     return true
   }
@@ -4804,8 +5024,14 @@ async function openProjectFile(file){
   }catch(error){toast('打开项目失败：'+error.message)}
   finally{$('#projectInput').value=''}
 }
+function isBlankDraft(draft){
+  if(!draft)return true;
+  if(draft.folder||draft.path||draft.manifest)return false;
+  const project=draft.project||draft;
+  return !project.originalSrc&&!(project.layers?.length)&&!(project.elements?.length)&&!(project.references?.length)&&!project.batch;
+}
 function offerRestore(draft){
-  if(!draft||hasProject()||$('#modalBackdrop').classList.contains('open'))return;
+  if(!draft||hasProject()||$('#modalBackdrop').classList.contains('open')||draft.saveMode==='manual'||isBlankDraft(draft))return;
   const label=draft.label||draft.project?.originalName||'未命名项目',saved=draft.savedAt?projectSavedTime(draft.savedAt):'';
   openModal('<h2>恢复上次项目</h2><p>'+escapeHtml(label)+'</p><p class="small">'+escapeHtml(saved)+'</p>'
     +'<div class="modal-actions"><button class="btn" data-close>暂不恢复</button><button class="btn primary" id="restoreProject">恢复项目</button></div>');
@@ -4814,9 +5040,9 @@ function offerRestore(draft){
       if(draft.folder){
         const draftFolder=window.AIPhotoDesktop?window.AIPhotoDesktop.dirHandle(draft.folder):draft.folder;
         if(!await folderPermission(draftFolder,'read',true))throw new Error('请从最近项目里重新选择文件夹');
-        await openProjectDirectory(draftFolder)
-      }else if(await loadProject(await readDraft(draft))){
-        state.dirty=true;updateSaveStatus('dirty','已恢复浏览器草稿');toast('项目已恢复')
+        await openProjectDirectory(draftFolder,{saveMode:draft.saveMode||'auto'})
+      }else if(await loadProject(await readDraft(draft),null,{saveMode:draft.saveMode||'auto'})){
+        state.dirty=false;updateSaveStatus('saved','已恢复浏览器草稿');toast('项目已恢复')
       }
     }catch(error){toast('恢复失败：'+error.message)}
   }
@@ -4918,6 +5144,19 @@ async function exportProjectZip(){
     if(saved&&!window.AIPhotoDesktop)toast('项目 ZIP 已下载')
   }catch(error){toast('导出项目 ZIP 失败：'+error.message)}
 }
+async function saveAllWorkspaces(){
+  let saved=0,error=null,activeSave=null;
+  const ws=generationWorkspace();
+  if(hasProject()&&(ws==='edit'||hasUnsavedProject())){
+    activeSave=saveProject(true).catch(e=>{error=e;return false});
+    if(ws==='edit'){const ok=await activeSave;if(ok)saved++}
+  }
+  try{const n=await window.AIPhotoBatchPanel?.flushSave?.();if(n>0){saved+=n;toast('已保存批量修图进度')}}catch(e){error=error||e}
+  try{const n=await window.AIPhotoOutfitPanel?.saveAll?.();if(n>0){saved+=n;toast(n===1?'已保存换装工程':'已保存 '+n+' 个换装工程')}}catch(e){error=error||e}
+  if(activeSave&&ws!=='edit'){try{await activeSave}catch(e){error=error||e}}
+  if(error)throw error;
+  return saved
+}
 function bindSave(){
   $('#saveProjectTop').onclick=()=>saveProject(true);
   $('#newProjectBtn').onclick=newProject;
@@ -4926,7 +5165,10 @@ function bindSave(){
   $('#projectInput').onchange=event=>openProjectFile(event.target.files[0]);
   $('#projectZipInput').onchange=event=>handleProjectZip(event.target.files[0]);
   document.addEventListener('keydown',event=>{
-    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();saveProject(true)}
+    if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='s'){
+      event.preventDefault();
+      saveAllWorkspaces().catch(error=>toast('保存失败：'+error.message))
+    }
   });
   document.addEventListener('input',event=>{if(event.target.closest('#properties'))markDirty()});
   document.addEventListener('change',event=>{if(event.target.closest('#properties'))markDirty()});
@@ -4959,18 +5201,54 @@ function bindSave(){
     if(projectSession!==session)return;
     const outfitTime=outfit?.savedAt?Date.parse(outfit.savedAt):0,draftTime=draft?.savedAt?Date.parse(draft.savedAt):0;
     if(outfit&&outfit.projectId&&outfitTime>=draftTime){
+      if(outfit.saveMode==='manual')return;
       let resumed=false;
       if(window.AIPhotoOutfitPanel?.resumePending){
         try{resumed=await window.AIPhotoOutfitPanel.resumePending(outfit)}catch(error){resumed=false}
       }
       if(resumed)return;
       window.AIPhotoOutfitPanel?.offerRestore?.(outfit);
+      return;
     }
     offerRestore(draft)
   })
 }
+function isTextEntryTarget(target){
+  return !!target?.closest?.('input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]),textarea,select,[contenteditable="true"]')
+}
+function bindEditShortcuts(){
+  document.addEventListener('keydown',event=>{
+    if(generationWorkspace()!=='edit'||$('#modalBackdrop').classList.contains('open'))return;
+    const target=event.target;
+    if(state.mode==='mask-paint'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!isTextEntryTarget(target)){
+      if(event.key==='['||event.code==='BracketLeft'){event.preventDefault();adjustMaskBrushSize(-1,event.shiftKey);return}
+      if(event.key===']'||event.code==='BracketRight'){event.preventDefault();adjustMaskBrushSize(1,event.shiftKey);return}
+      if(event.key==='x'||event.key==='X'||event.code==='KeyX'){event.preventDefault();toggleMaskTool();return}
+      if(event.key==='b'||event.key==='B'||event.code==='KeyB'){event.preventDefault();setMaskTool(state.maskTool==='blur'?'paint':'blur');return}
+    }
+    const mod=event.ctrlKey||event.metaKey;
+    if(!mod||!target?.closest||target.closest('input,textarea,select,[contenteditable="true"]'))return;
+    const key=String(event.key||'').toLowerCase();
+    if(event.code==='KeyG'||key==='g'){
+      if(event.shiftKey&&!event.altKey){event.preventDefault();Promise.resolve(ungroupSelectedLayers()).catch(error=>toast('解散组失败：'+error.message))}
+      else if(event.altKey&&!event.shiftKey){event.preventDefault();toggleSelectedClipMask()}
+      else if(!event.altKey&&!event.shiftKey){event.preventDefault();Promise.resolve(newGroup()).catch(error=>toast('新建组失败：'+error.message))}
+    }
+  })
+}
 function bindUI(){$('#chooseImages').onclick=()=>$('#fileInput').click();$('#chooseFolder').onclick=()=>$('#folderInput').click();$('#fileInput').onchange=e=>handleFiles(e.target.files);$('#folderInput').onchange=e=>handleFiles(e.target.files);$('#newLayerBtn').onclick=()=>openModal(`<h2>新建图层</h2><div class="preset-grid"><button class="preset-btn" id="blankLayer">空白图层</button><button class="preset-btn" id="uploadLayer">上传图片</button></div><div class="modal-actions"><button class="btn" data-close>取消</button></div>`);$('#newGroupBtn').onclick=newGroup;$('#ungroupBtn').onclick=ungroupSelectedLayers;$('#deleteSelectedBtn').onclick=deleteSelectedLayers;$('#settingsBtn').onclick=openSettings;$('#exportMenu').onclick=openExportMenu;$$('[data-adjust]').forEach(b=>b.onclick=()=>addAdjustment(b.dataset.adjust));$('#zoomIn').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current+.1,.05,8);fitStage()};$('#zoomOut').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current-.1,.05,8);fitStage()};$('#fitBtn').onclick=()=>{state.zoom=null;resetStagePan();fitStage()};$('#actualSizeBtn').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#zoomLabel').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#checkerBtn').onclick=()=>{$('#stage').classList.toggle('result-mode');toast('已切换透明背景显示')};$('#modalBackdrop').onclick=e=>{if(e.target===$('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(state.mode==='manual-split'){stopManualSplit();return}state.selectedElements.clear();state.selectedLayers.clear();state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderBoxes();renderLayers();renderProperties()}else if((e.key==='Delete'||e.key==='Backspace')&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop').classList.contains('open')&&generationWorkspace()==='edit'&&state.selectedLayers.size){e.preventDefault();[...state.selectedLayers].forEach(deleteLayer)}});let dragDepth=0;const batchWorkspaceActive=()=>generationWorkspace()!=='edit';document.addEventListener('dragenter',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth++;$('#dropOverlay').classList.add('show')});document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('dragleave',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth--;if(dragDepth<=0)$('#dropOverlay').classList.remove('show')});document.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#dropOverlay').classList.remove('show');if(batchWorkspaceActive())return;handleFiles(e.dataTransfer.files)});window.addEventListener('resize',()=>{if(batchWorkspaceActive())return;fitStage()});bindModalDynamic();bindCanvas()}
 function bindModalDynamic(){document.addEventListener('click',e=>{if(e.target.id==='blankLayer'){closeModal();newBlankLayer()}if(e.target.id==='uploadLayer'){closeModal();$('#layerImageInput').click()}if(e.target.id==='expMerge'){}if(e.target.id==='exportMenu'){openExportMenu()}});$('#layerImageInput').onchange=async e=>{await handleFiles(e.target.files);e.target.value=''};const observer=new MutationObserver(()=>{const b=$('#exportMenu');if(b&&!b._bound){b._bound=true;b.onclick=openExportMenu}});observer.observe($('#contextActions'),{childList:true})}
+function selectedMovableLayers(){
+  const targets=[];
+  const walk=list=>{for(const layer of list){
+    if(state.selectedLayers.has(layer.id)){
+      if(layer.type==='group'||layer.type==='image'&&!layer.locked)targets.push(layer);
+      continue
+    }
+    if(layer.children)walk(layer.children)
+  }};
+  walk(state.layers);return targets
+}
 function bindCanvas(){
   const stage=$('#stage');let drag=null;
   const position=e=>{const rect=stage.getBoundingClientRect();return {x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height}};
@@ -4988,6 +5266,12 @@ function bindCanvas(){
       const layer=flattenLayers().find(l=>l.id===drag.id);
       if(layer?._maskCanvas){const x=point.x*state.width,y=point.y*state.height;maskStroke(layer,drag.lx,drag.ly,x,y);drag.lx=x;drag.ly=y}
       return
+    }
+    if(drag?.type==='layers'){
+      if(Math.hypot(e.clientX-drag.px,e.clientY-drag.py)<3&&!drag.changed)return;
+      const dx=(point.x-drag.sx)*state.width,dy=(point.y-drag.sy)*state.height;
+      for(const item of drag.items){item.layer.x=item.ox+dx;item.layer.y=item.oy+dy}
+      drag.changed=true;scheduleStackRender();return
     }
     if(drag?.type==='local'||drag?.type==='manual-split'){
       if(drag.type==='manual-split'&&state.mode!=='manual-split'){drag=null;return}
@@ -5033,9 +5317,16 @@ function bindCanvas(){
       stage.setPointerCapture(e.pointerId);return
     }
     const handle=e.target.closest('.handle'),elementId=handle?.closest('[data-element]')?.dataset.element;
-    const hit=elementId?{element:state.elements.find(el=>el.id===elementId)}:workspaceHitAt(point.x,point.y),multiple=e.ctrlKey||e.metaKey;
+    const multiple=e.ctrlKey||e.metaKey;
     const origin={sx:point.x,sy:point.y,px:e.clientX,py:e.clientY,changed:false};
     state.historyPreview=null;state.lastPointer=point;
+    const selectedTargets=multiple&&!handle&&!e.target.closest('.element-box')?selectedMovableLayers():[];
+    if(selectedTargets.length){
+      state.selectedElements.clear();
+      drag={type:'layers',items:selectedTargets.map(layer=>({layer,ox:layer.x||0,oy:layer.y||0})),...origin};
+      renderLayers();renderProperties();renderBoxes();stage.setPointerCapture(e.pointerId);return
+    }
+    const hit=elementId?{element:state.elements.find(el=>el.id===elementId)}:workspaceHitAt(point.x,point.y);
     if(hit?.element){
       const element=hit.element;state.selectedLayers.clear();
       if(multiple&&state.selectedElements.has(element.id)&&!handle)state.selectedElements.delete(element.id);
@@ -5144,7 +5435,7 @@ function bindCanvas(){
       Promise.resolve(AIPhotoBatchPanel.open()).catch(fail)
     }catch(error){fail(error)}
   };
-  bindSave();bindUI();bindHistoryCapture();$('#addPresetBtn').onclick=()=>openPresetEditor();renderSide();renderAll();
+  bindSave();bindUI();bindHistoryCapture();bindEditShortcuts();$('#addPresetBtn').onclick=()=>openPresetEditor();renderSide();renderAll();
   $('#apiStatus').onclick=()=>window.AIPhotoDesktop?window.open('https://chatgpt.com/settings/usage'):refreshGptQuota({force:true});
   refreshGptQuota();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshGptQuota()});

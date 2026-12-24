@@ -674,10 +674,19 @@
       if(busy)throw new Error('正在'+busy);
       setBatch(null,null);
     }
+    async function flush(){
+      if(!batch||busy)return 0;
+      let saved=0;
+      for(const record of snapshots.values()){
+        if(record.dirty){await saveCheckpoint(record);saved++}
+      }
+      if(saved)await persist();
+      return saved
+    }
 
     return {
       create,addJobs,open,learn,approve,locateAll,correct,skip,renderAllJobs,projectHandle,previewJob,sampleImages,
-      previewFile,sampleSources,jobThumbnails,reset,
+      previewFile,sampleSources,jobThumbnails,reset,flush,
       requestPause:()=>{pause=true;notify()}, state:()=>({batch,directory,busy,pause,active,deferred})
     };
   }

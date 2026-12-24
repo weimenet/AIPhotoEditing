@@ -4,6 +4,7 @@
   const workspace=AIPhotoWorkspace,api=AIPhotoOutfit,esc=v=>escapeHtml(String(v??''));
   const OUTFIT_KEY='outfit-workspace';
   let host,root,projects=[],pi=0,ji=0,ri=0,view='refs',notice='',loading=false,rememberedKey='';
+  const manualSaved=new Set();
   const queue=api.controller({update:render});
   const labels={pending:'待生成',error:'失败',unconfirmed:'结果待确认',review:'待审查',done:'已完成'};
   const jobLabel=j=>j.status!=='unconfirmed'&&j.status!=='done'&&j.warnings?.length?'需复核':labels[j.status]||j.status;
@@ -162,16 +163,17 @@
     }
     throw Error('请先在设置中选择项目文件夹');
   }
-  function remember(){
+  function remember(saveMode){
     const p=current(),j=job();
     if(!p||loading||queue.busy||typeof projectStore!=='function')return;
+    if(saveMode==='manual')manualSaved.add(p.data.id);
     const desktop=!!window.AIPhotoDesktop;
     const key=[p.path,p.data.id,j?.key||'',p.store?.name||''].join('|');
-    if(key===rememberedKey)return;
+    if(key===rememberedKey&&!saveMode)return;
     rememberedKey=key;
     const record={id:OUTFIT_KEY,projectId:p.data.id,jobKey:j?.key||null,jobName:j?.name||null,path:p.path,
       label:(p.store?.name||'换装工程')+' · '+p.path,savedAt:new Date().toISOString(),
-      workPath:desktop?root?.path||null:null,workHandle:desktop?null:root};
+      workPath:desktop?root?.path||null:null,workHandle:desktop?null:root,saveMode:saveMode||(manualSaved.has(p.data.id)?'manual':'auto')};
     projectStore('readwrite',store=>store.put(record)).catch(()=>{rememberedKey=''});
   }
   async function load(handle,options={}){
@@ -206,7 +208,8 @@
     if(key==='save'){
       if(queue.busy||queue.restoring||loading||!p||p.issue)return;
       await ensureProjectRoot();
-      await queue.save(p);toast('工程已保存到项目文件夹');render();return;
+      await queue.save(p);p.dirty=false;rememberedKey='';remember('manual');
+      toast('工程已保存到项目文件夹');render();return;
     }
     if(key==='pause')return queue.pause();
     if(key==='tasks')return openGenerationTasks();
@@ -232,7 +235,7 @@
       if(queue.restoring||loading||!p||!j||!api.ready(p)||queue.isWorking(p,j))return;
       await ensureProjectRoot();
       if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
-      notice='';
+      notice='';manualSaved.delete(p.data.id);rememberedKey='';
       await queue.run([p],{only:j,redo:!!(j.output||j.result||j.resultId)});
       view=job()?.result||job()?.output?'result':job()?.candidate?'candidate':'refs';render();return;
     }
@@ -240,7 +243,7 @@
       if(queue.busy||queue.restoring||loading)return;
       await ensureProjectRoot();
       if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
-      notice='';
+      notice='';manualSaved.delete(p.data.id);rememberedKey='';
       await queue.run(key==='run'?projects:[p],{only:null,analysisOnly:key==='learn',redo:false});
       view=job()?.result||job()?.output?'result':job()?.candidate?'candidate':'refs';render();
     }else{view=key;preview()}
@@ -287,6 +290,7 @@
         const field=host.querySelector('[data-text="analysis"]');field.value='';field.disabled=true;
       }else if(text){p.data[text]=e.target.value;api.invalidate(p,false)}
       else return;
+      p.dirty=true;
       if(job()?.status!=='done'){
         host.querySelector('[data-action="restore-shadow"]')?.remove();
         host.querySelector('[data-action="open"]')?.remove();
@@ -303,7 +307,7 @@
     host.addEventListener('change',e=>{
       if(!e.target.matches('[data-use],[data-text]'))return;
       const index=e.target.dataset.use;
-      if(index!=null)e.target.value=current().data.refs[index].use;
+      if(index!=null){e.target.value=current().data.refs[index].use;current().dirty=true}
       sync();preview();
     });
     host.ondragover=e=>{e.preventDefault();host.querySelector('.batch-drop').classList.add('drag-over')};
@@ -385,6 +389,20 @@
     if(oldOutput&&p.c?.removeEntry)p.c.removeEntry(oldOutput).catch(()=>{});
     if(host)render();
   }
+  async function saveAll(){
+    if(loading||queue.restoring||!projects.length)return 0;
+    if(typeof writableProjectRoot==='function')await ensureProjectRoot();
+    let saved=0,firstError=null;
+    for(const p of projects){
+      if(!p||p.issue)continue;
+      const active=p===current()&&generationWorkspace()==='outfit';
+      if(!p.dirty&&!active)continue;
+      try{await queue.save(p);p.dirty=false;manualSaved.add(p.data.id);saved++}catch(error){if(!firstError)firstError=error}
+    }
+    if(saved&&current()){rememberedKey='';remember('manual')}
+    if(firstError)throw firstError;
+    return saved
+  }
   function offerRestore(record){
     if(!record||!record.projectId||$('#modalBackdrop').classList.contains('open'))return;
     if(!record.workHandle&&!(record.workPath&&window.AIPhotoDesktop))return;
@@ -402,5 +420,5 @@
       }catch(error){toast('恢复失败：'+error.message)}
     };
   }
-  globalThis.AIPhotoOutfitPanel={open,load,offerRestore,resumePending,reviewRefreshed};
+  globalThis.AIPhotoOutfitPanel={open,load,offerRestore,resumePending,reviewRefreshed,saveAll};
 }());

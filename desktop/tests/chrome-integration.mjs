@@ -2521,7 +2521,7 @@ async function main() {
     })()`);
     check(brushMask.controls&&brushMask.sliderState.size===40&&brushMask.sliderState.opacity===0.5&&
       brushMask.sliderState.feather===0&&brushMask.sliderState.label==='40'&&
-      brushMask.sliderState.sizeMax==='500'&&brushMask.sliderState.featherMax==='50',
+      brushMask.sliderState.sizeMax==='500'&&brushMask.sliderState.featherMax==='500',
       '蒙版编辑面板使用每笔笔刷设置（大小、不透明度、羽化），不再控制整张蒙版羽化', brushMask.sliderState);
     check(brushMask.cursorShown&&brushMask.innerShown,
       '进入蒙版绘制时画布显示笔刷大小与羽化核心预览', {shown:brushMask.cursorShown,inner:brushMask.innerShown,size:brushMask.cursorSize,expected:brushMask.expected,inset:brushMask.innerInset});
