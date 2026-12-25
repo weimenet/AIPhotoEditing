@@ -209,6 +209,16 @@
       hi=-1;
     }finally{loading=false;render()}
   }
+  // 不用 window.confirm：浏览器可能屏蔽原生对话框并静默返回 false，导致回退按钮点了没反应。
+  function confirmRollback(no){
+    return new Promise(resolve=>{
+      openModal(`<h2>回退到旧版本 V${esc(no)}</h2><p>将旧版本的成片与工程另存为当前版本并输出到 C，是否继续？</p>`+
+        `<div class="modal-actions"><button type="button" class="btn" id="cancelRollbackBtn">取消</button>`+
+        `<button type="button" class="btn primary" id="confirmRollbackBtn">回退到此版本</button></div>`);
+      $('#cancelRollbackBtn').onclick=()=>{closeModal();resolve(false)};
+      $('#confirmRollbackBtn').onclick=()=>{closeModal();resolve(true)};
+    });
+  }
   async function action(key,data){
     const p=current(),j=job();
     if(key==='choose')return load(await window.showDirectoryPicker({mode:'readwrite'}));
@@ -228,11 +238,11 @@
     if(key==='pause')return queue.pause();
     if(key==='tasks')return openGenerationTasks();
     if(key==='rollback'){
-      if(loading||queue.busy||!j||queue.isWorking(p,j))return;
+      if(loading||queue.busy||!j||queue.isWorking(p,j))throw Error('正在生成，完成后再回退');
       const index=Number(data?.history);
       if(!Number.isInteger(index)||index<0||!(j.history||[])[index])throw Error('请选择要回退的生成版本');
       const no=Number.isInteger(j.history[index].version)?j.history[index].version:index+1;
-      if(!window.confirm('将旧版本 V'+no+' 的成片与工程另存为当前版本并输出到 C，是否继续？'))return;
+      if(!await confirmRollback(no))return;
       notice='';manualSaved.delete(p.data.id);rememberedKey='';
       if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
       await queue.rollback(p,j,index);
@@ -252,7 +262,7 @@
       await ensureProjectRoot();
       if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
       notice='';manualSaved.delete(p.data.id);rememberedKey='';
-      await queue.run([p],{only:j,redo:!!(j.output||j.result||j.resultId)});
+      await queue.run([p],{only:j,redo:!!(j.output||j.result||j.resultId),priority:true});
       hi=-1;
       view=job()?.result||job()?.output?'result':job()?.candidate?'candidate':'refs';render();return;
     }
@@ -271,8 +281,9 @@
     host=$('#outfitWorkspace');
     workspace.mount(host,{id:'outfitPanel',leftTitle:'作业区',rightTitle:'换装任务',
       actions:button('choose','选择作业文件夹')+button('save','保存工程')+button('load','加载工程'),
-      leftTools:'<span class="batch-col-meta" id="outfitCount"></span>',
+      leftTools:'<span class="batch-col-meta" id="outfitCount"></span><span class="batch-col-meta" id="batchScheduleMeta"></span>',
       rightTools:'<span class="batch-col-meta" id="outfitProgress"></span>'});
+    AIPhotoBatchEdit.mountSchedulerStatus(host.querySelector('#batchScheduleMeta'));
     const stage=host.querySelector('.batch-compare');
     stage.innerHTML=workspace.pairHtml('outfit');
     const views=host.querySelector('.workspace-actions');

@@ -53,6 +53,9 @@
     if(path.at(-2)==='references'&&typeof key==='number'){
       return {folder:references,stem:'参考图 '+(key+1),extension:''};
     }
+    if(key==='mask'&&path.at(-3)==='versions'){
+      return {folder:generated,stem:'生成版本 '+(Number(path.at(-2))+1)+' · 蒙版',extension:''}
+    }
     if(key==='mask')return {folder:generated,stem:(parent?.name||'图层')+' · 蒙版',extension:''};
     if(key==='src' && parent?.name)return {folder:generated,stem:parent.name,extension:''};
     if(key==='src' && path.at(-3)==='versions'){
@@ -118,6 +121,7 @@
           for(const key of ['src','mask'])if(layer[key])refs.push(pointer([...at,key]));
           (layer.versions||[]).forEach((version,index)=>{
             if(version.src)refs.push(pointer([...at,'versions',index,'src']));
+            if(version.mask)refs.push(pointer([...at,'versions',index,'mask']));
           });
           if(layer.children)scanLayers(layer.children,[...at,'children']);
         });

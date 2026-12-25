@@ -184,14 +184,21 @@
   const lighting='图1是唯一编辑底图。图2是干净背景，仅参考其光源方向、接触面和环境明暗，使接触阴影和投影贴合环境，按新轮廓自然变化。不得复制图2任何背景、地面或纹理，禁止合成场景。保持交叉遮挡物的形状、位置、材质和遮挡顺序，禁止修改。只输出原画幅的透明 PNG，主体及其自然半透明阴影以外 Alpha 必须为0，不输出底色、棋盘格或拼图。';
 
   const transparent='只交付带真实 Alpha 通道的透明 PNG。主体及其自然阴影以外的像素 Alpha 必须为 0。保留发丝、衣料边缘、接触阴影及投影的半透明层次。禁止使用任何底色、棋盘格或合成背景模拟透明。';
+  // 比例与遮挡底层约束：换装与批量修图以完整原始照片为唯一编辑底图。
+  const proportionLock='比例与遮挡底层规则：严格以图1（原始底图）中模特可见的头身比例、身体各段长度与衣服长度比例（衣长、袖长、裤长/裙长相对身高与身体标志的比例）为唯一几何基准，只参考比例，不参考或复制原衣服款式；忽略被遮挡或画面裁切的部位，不推测、不补画，不得为了展示被遮挡部位而压缩头身比例或强行拉伸、重排可见部位。可见部分的比例、位置与遮挡关系保持图1原样。';
+  // 单图迭代生成提交的是当前图层最新位图，而不是最初导入的原图。
+  const proportionLockLayer='比例与遮挡底层规则：严格以图1（当前图层可见结果）中模特可见的头身比例、身体各段长度与衣服长度比例（衣长、袖长、裤长/裙长相对身高与身体标志的比例）为唯一几何基准，只参考比例，不参考或复制历史版本及原图中的旧衣服款式；忽略被遮挡或画面裁切的部位，不推测、不补画，不得为了展示被遮挡部位而压缩头身比例或强行拉伸、重排可见部位。可见部分的比例、位置与遮挡关系保持图1原样。';
+  // 局部生成只提交外扩裁切，画面通常不含全身，因此只约束遮挡与可见比例。
+  const proportionLockLocal='不补画被遮挡或裁切掉的部位，不得为了展示被遮挡部位而压缩或拉伸可见比例。';
   // 批量修图与批量换装都直接以完整底图作为唯一编辑底图，不再分离主体或补全背景。
   function promptFor(group,step,hasSamplePair=false){
     const target=group.subject+(group.box?'，原图千分位范围[左,上,右,下]为'+JSON.stringify(group.box):'');
     const frame='保持图1整幅画布的尺寸、比例、构图、位置、镜头和透视。不得裁切、居中、缩放整图或添加文字。';
     if(group.outfit)return [
       '图1是唯一编辑底图（完整原始照片），目标人物「'+target+'」。请直接在图1整张底图上完成换装，不要分离主体、背景或输出透明图层。'+frame,
+      proportionLock,
       group.outfit,
-      '直接输出图1修改后的完整画幅不透明成片，不输出对照图、拼图、透明底或任何底色。换装范围以外的画面、人物身份、姿势、表情、身体比例、背景、光线和透视保持图1原样；穿戴物引起的接触阴影和投影随新轮廓自然变化。'
+      '直接输出图1修改后的完整画幅不透明成片，不输出对照图、拼图、透明底或任何底色。换装范围以外的画面、人物身份、姿势、表情、背景、光线和透视保持图1原样；穿戴物引起的接触阴影和投影随新轮廓自然变化。'
     ].join('\n');
     const tasks=new Map();
     for(const r of group.regions){
@@ -207,7 +214,7 @@
     return [
       '图1是唯一编辑底图（完整原始照片），目标主体「'+target+'」。请直接在图1整张底图上完成修图，不要分离主体、背景或输出透明图层。'+frame,
       reference,
-      '只执行以下已确认规则，在同一张完整底图上一次完成。保留图1的身份、表情、姿势、构图、背景、遮挡关系及未要求改变的纹理与光影。根据图1透视和可见范围调整，侧身不强求左右对称，抬臂不强行拉平肩线。已经达到目标的部位不重复加重，遮挡部分不补画。',
+      '只执行以下已确认规则，在同一张完整底图上一次完成。保留图1的身份、表情、姿势、构图、背景、遮挡关系及未要求改变的纹理与光影。根据图1透视和可见范围调整，侧身不强求左右对称，抬臂不强行拉平肩线。已经达到目标的部位不重复加重。'+proportionLock,
       '图1的千分位坐标（左上右下）仅用于定位，不是裁切边界。轮廓可自然越界，保持与相邻部位及背景的衔接，投影随之变化。同一指令有多个范围时仅应用一次。',
       ...instructions.map((text,i)=>(i+1)+'. '+text),
       '直接输出图1修改后的完整画幅不透明成片，不输出对照图、拼图或透明背景。未要求修改的区域保持图1原样。'
@@ -572,5 +579,5 @@
     return {alpha,warning:''};
   }
 
-  globalThis.AIPhotoBatchSubject={overlap,shadow,shadowKeep,clean,lighting,transparent,validateSubject,retryAlphaOnce,groupEdits,colorEdits,promptFor,normalize,normalizeDirect,maskCanvas,roundedMask,coverMask,difference,subjectDifference,coverFeather};
+  globalThis.AIPhotoBatchSubject={overlap,shadow,shadowKeep,clean,lighting,transparent,proportionLock,proportionLockLayer,proportionLockLocal,validateSubject,retryAlphaOnce,groupEdits,colorEdits,promptFor,normalize,normalizeDirect,maskCanvas,roundedMask,coverMask,difference,subjectDifference,coverFeather};
 }());

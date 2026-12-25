@@ -35,7 +35,7 @@
       id:'batchRetouchPanel',leftTitle:'待修区',rightTitle:'任务',taskId:'batchTaskBody',
       actions:btn('new','新建批次')+btn('open','打开批次'),
       context:'<button type="button" class="btn" data-review="start" hidden>审查成片</button>',
-      leftTools:'<span class="batch-col-meta" id="batchPendingCount"></span>',
+      leftTools:'<span class="batch-col-meta" id="batchPendingCount"></span><span class="batch-col-meta" id="batchScheduleMeta"></span>',
       pending:`        <div class="batch-drop" id="batchDropZone" role="button" tabindex="0" aria-label="上传待修图片">
           <span class="batch-drop-plus">＋</span>
           <span>拖拽图片到此处，或点击上传</span>
@@ -71,6 +71,7 @@
     viewer=workspace.createPair(center.firstElementChild,{canUpload,review:preview});
     ({compare,fitLoadedSide,refitCompare,renderCompare,closeSampleStack,paneOf,renderComparison,fitSide}=viewer);
     bindPanel();
+    AIPhotoBatchEdit.mountSchedulerStatus(panel.querySelector('#batchScheduleMeta'));
   }
 
   function setCompareSide(side,{src,name='',objectUrl=null}){

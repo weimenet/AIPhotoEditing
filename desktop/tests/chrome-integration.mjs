@@ -189,7 +189,14 @@ async function exerciseSubjectMasks(){
   const local=subject.colorEdits(plan.regions.slice(0,2).map(r=>({...color,scope:'local',polygon:r.polygon})));
   const patch=await AIPhotoBatchEdit.makePatch(source,local[0],{generate:()=>{throw new Error('调色不应调用生图')}});
   const localMerged=local.length===1&&local[0].polygons.length===2&&patch.raw===null;
-  return {sealed,outward,ramp,shadow,badAlpha,badBackground,badPosition,lengths,compact,rulesApplied,reusable,distinct,localMerged,global:global.regions.length===1};
+  const outfitPrompt=subject.promptFor({subject:'模特',box:[0,0,1000,1000],outfit:'换成红色连衣裙'},'direct',false);
+  const proportionOk=outfitPrompt.includes(subject.proportionLock)&&
+    outfitPrompt.indexOf(subject.proportionLock)<outfitPrompt.indexOf('换成红色连衣裙')&&
+    !outfitPrompt.includes('身体比例保持图1原样')&&
+    editPrompt.includes(subject.proportionLock)&&
+    editPrompt.indexOf(subject.proportionLock)<editPrompt.indexOf('1. ')&&
+    !editPrompt.includes('遮挡部分不补画');
+  return {sealed,outward,ramp,shadow,badAlpha,badBackground,badPosition,lengths,compact,rulesApplied,proportionOk,reusable,distinct,localMerged,global:global.regions.length===1};
 }
 
 async function exerciseAspectRegistration(){
@@ -226,12 +233,12 @@ async function exerciseAspectRegistration(){
   }catch(e){}
   const aligned=!!boxed&&boxed.width===w&&boxed.height===h&&near(bounds(boxed),baseBounds);
   const alignedNoBox=!!noBox&&noBox.width===w&&noBox.height===h&&near(bounds(noBox),baseBounds);
-  // 与回贴前主体完全无关的平涂候选不能靠配准蒙混过关。
-  const bad=mk(160,240),bx=bad.getContext('2d');bx.fillStyle='rgb(123,45,200)';bx.fillRect(0,0,160,240);
+  // 与回贴前主体完全无关的平涂候选不能靠配准蒙混过关（保留透明底以通过前置透明校验，真正进入画幅配准分支）。
+  const bad=mk(160,240),bx=bad.getContext('2d');bx.fillStyle='rgb(123,45,200)';bx.fillRect(40,60,80,120);
   const badImg=await core.loadImage(bad.toDataURL());
-  let rejected=false,rejectedCandidate=false;
+  let rejected=false,rejectedCandidate=false,rejectedMessage='';
   try{subject.normalize({image:badImg},'edit',{},scene,w,h,base)}
-  catch(e){rejected=e.message.includes('画幅与原图不符');rejectedCandidate=!!e.candidate}
+  catch(e){rejectedMessage=e.message;rejected=e.message.includes('画幅与原图不符');rejectedCandidate=!!e.candidate}
   // Grsai 请求体：原图 3:4 时显式写 3:4，已有指定画幅不被覆盖。
   const src=mk(30,40);src.getContext('2d').fillRect(0,0,30,40);
   const source=src.toDataURL('image/png');
@@ -250,7 +257,7 @@ async function exerciseAspectRegistration(){
     await postImageGeneration(config,{model:config.imageModel,image:[source],prompt:'显式画幅测试'},{model:config.imageModel});
     await postImageGeneration(config,{model:config.imageModel,image:[source],prompt:'覆盖画幅测试',aspectRatio:'4:3'},{model:config.imageModel})
   }finally{window.fetch=originalFetch}
-  return {aligned,alignedNoBox,rejected,rejectedCandidate,sent,explicit,
+  return {aligned,alignedNoBox,rejected,rejectedCandidate,rejectedMessage,sent,explicit,
     width:boxed?.width,height:boxed?.height,
     ratios:[grsaiAspectRatio(3024,4032),grsaiAspectRatio(2316,3088),grsaiAspectRatio(1600,1200),grsaiAspectRatio(100,300)],
     baseBounds,boxed:bounds(boxed||base)};
@@ -332,7 +339,9 @@ async function exerciseOutfit(){
       commands&&=step==='direct'&&r.references.length===5&&r.references.every(src=>src.startsWith('data:image/jpeg'))&&
         taskPrompt.includes('图2（参考1）')&&taskPrompt.includes('下摆及胯')&&taskPrompt.includes('仅参考面部')&&
         taskPrompt.includes('桌面挡住腿')&&taskPrompt.includes('不要分离主体')&&taskPrompt.includes('完整原始照片')&&
-        taskPrompt.includes(subjectApi.shadowKeep)&&!taskPrompt.includes('真实 Alpha')&&!taskPrompt.includes('透明 PNG');
+        taskPrompt.includes(subjectApi.shadowKeep)&&taskPrompt.includes(subjectApi.proportionLock)&&
+        !taskPrompt.includes('缺少比例依据时沿用底图')&&!taskPrompt.includes('被画面裁切或完全遮挡的脚部')&&
+        !taskPrompt.includes('真实 Alpha')&&!taskPrompt.includes('透明 PNG');
       scopeRule&&=taskPrompt.includes('【换装范围】')&&taskPrompt.includes('仅替换：上衣')&&
         taskPrompt.includes('鞋履、包袋、配饰保持图1原样')&&taskPrompt.includes('以换装范围为准')&&
         !taskPrompt.includes('未标注替换的衣物、配饰');
@@ -424,7 +433,7 @@ async function exerciseOutfit(){
     state.layers=layers;
     generateImageWithTask=async(_,payload)=>{
       results.single=payload.image[0]===layers[0].src&&payload.image[1]==='示例'&&payload.image.length===2&&
-        payload.prompt==='调整上衣';
+        payload.prompt.includes('调整上衣')&&payload.prompt.includes(AIPhotoBatchSubject.proportionLockLayer);
       return {src:layers[0].src,image:await core.loadImage(layers[0].src)};
     };
     await requestRegenerate(layers[0],'调整上衣',['示例'],{});
@@ -671,9 +680,13 @@ async function exerciseOutfit(){
   await wait(()=>previewImg()?.src&&previewImg().src!==previewBeforeHistory&&previewImg().naturalWidth>0);
   const historyPreview=previewImg().src!==previewBeforeHistory;
   const stepsBeforeRollback=steps.length;
-  const oldConfirm=window.confirm;window.confirm=()=>true;
-  try{find('[data-action="rollback"][data-history="0"]').click()}
-  finally{window.confirm=oldConfirm}
+  // 模拟浏览器屏蔽原生 confirm（静默返回 false），回退仍应通过内置确认弹窗生效。
+  const oldConfirm=window.confirm;window.confirm=()=>false;
+  try{
+    find('[data-action="rollback"][data-history="0"]').click();
+    await wait(()=>!!$('#confirmRollbackBtn'));
+    $('#confirmRollbackBtn').click();
+  }finally{window.confirm=oldConfirm}
   const rollbackEnd=Date.now()+5000;
   let rolledBack=false;
   while(Date.now()<rollbackEnd){
@@ -696,6 +709,62 @@ async function exerciseOutfit(){
   results.noRestore=noRestore&&!find('[data-action="restore-shadow"]')&&!host.textContent.includes('恢复阴影');
   await AIPhotoBatchPanel.close();
   return results;
+}
+
+async function exerciseBatchScheduler() {
+  const core=AIPhotoBatchEdit;
+  let clock=1000000;
+  core.configureScheduler({initial:2,maxActive:4,intervalMs:60000,now:()=>clock});
+  const started=[],gates=new Map();
+  const submit=(name,priority=false)=>core.runTasks([{name}],async item=>{
+    started.push(item.name);
+    await new Promise(resolve=>gates.set(item.name,resolve));
+  },{priority});
+  const release=name=>{const fn=gates.get(name);if(fn){gates.delete(name);fn()}};
+  const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
+  const deadline=Date.now()+12000;
+  const guard=step=>{if(Date.now()>deadline)throw new Error('stuck at '+step+' '+JSON.stringify({started,gates:[...gates.keys()],state:core.schedulerState()}));};
+  try{
+    const batch=Promise.all([submit('t1'),submit('t2'),submit('t3'),submit('t4'),submit('t5'),submit('t6')]);
+    await settle();
+    const initial=started.join(',');
+    const statusText=$('#batchScheduleMeta')?.textContent||'';
+    clock+=60000;core.tickScheduler();await settle();
+    const afterTick1=started.join(',');
+    clock+=60000;core.tickScheduler();await settle();
+    const afterTick2=started.join(',');
+    clock+=60000;core.tickScheduler();await settle();
+    const capped=started.join(',');
+    guard('capped');
+    const priority=submit('urgent',true);
+    await settle();
+    const waitingBefore=core.schedulerState().waiting;
+    const priorityBlocked=core.schedulerState().active===4&&!started.includes('urgent');
+    release('t1');await settle();
+    const priorityFirst=started[4]==='urgent';
+    // 空位即补：不推进时钟，释放一个名额后立即启动下一个排队任务。
+    const beforeRefill=started.length;
+    release('t2');await settle();
+    const immediateRefill=started.length===beforeRefill+1&&started[5]==='t5'&&core.schedulerState().active===4;
+    let settled=false;
+    Promise.all([batch,priority]).then(()=>{settled=true});
+    for(let i=0;i<30&&!settled;i++){
+      guard('flush-'+i);
+      for(const name of [...gates.keys()])release(name);
+      await settle();
+    }
+    guard('await-all');
+    await Promise.all([batch,priority]);
+    const idle=core.schedulerState().active===0&&core.schedulerState().waiting===0;
+    openSettings();
+    const defaults=$('#cfgBatchInitial').value==='2'&&$('#cfgBatchIntervalMin').value==='1'&&$('#cfgBatchMaxActive').value==='4';
+    $('#cfgBatchIntervalMin').value='5';$('#saveCfg').click();
+    const savedInterval=core.schedulerState().intervalMs===300000;
+    openSettings();$('#cfgBatchIntervalMin').value='1';$('#saveCfg').click();
+    return {initial,afterTick1,afterTick2,capped,waitingBefore,priorityBlocked,priorityFirst,immediateRefill,statusText,idle,defaults,savedInterval};
+  }finally{
+    core.configureScheduler({initial:2,maxActive:4,intervalMs:25,now:()=>Date.now()});
+  }
 }
 
 async function exerciseBatchRetouch(exifBase64) {
@@ -1376,10 +1445,15 @@ async function exerciseOutfitParallel() {
   const reviewedBefore=review.status==='done'&&!!review.resultId&&!!review.output;
   const main=queue.run([p]);
   await awaited('主任务进入生图',started);
-  const activeDuring=queue.busy&&queue.isWorking(p,waiting)&&!queue.isWorking(p,retry)&&!queue.isWorking(p,recover);
-  await awaited('并行重试',queue.run([p],{only:retry}));
-  const retryDone=retry.status==='done'&&retry.output==='AI-待重试.jpg'&&!queue.isWorking(p,retry)&&queue.busy;
-  await awaited('并行取回',queue.run([p],{only:recover}));
+  const waitUntil=async(label,fn)=>{
+    const end=Date.now()+10000;
+    while(Date.now()<end){if(fn())return;await new Promise(resolve=>setTimeout(resolve,20))}
+    throw new Error('并行场景等待超时：'+label+'；已完成 '+progress.join(' > '));
+  };
+  const activeDuring=queue.busy&&queue.isWorking(p,waiting)&&queue.isWorking(p,retry)&&!queue.isWorking(p,recover);
+  await waitUntil('并行重试',()=>retry.status==='done'&&!queue.isWorking(p,retry));
+  const retryDone=retry.status==='done'&&retry.output==='AI-待重试.jpg'&&!queue.isWorking(p,retry)&&queue.isWorking(p,waiting);
+  await waitUntil('并行取回',()=>recover.status==='done'&&!queue.isWorking(p,recover));
   const recovered=recoverResume==='recover-parallel'&&recover.status==='done'&&recover.output==='AI-待取回.jpg'&&queue.busy;
   const approved=retry.status==='done'&&retry.output==='AI-待重试.jpg'&&retry.approved&&queue.busy&&queue.isWorking(p,waiting);
   const beforeEditRevision=p.data.revision;
@@ -1578,6 +1652,7 @@ async function exercisePortableStorage() {
   await handleFiles([new File([await (await fetch(original)).blob()],'portable.png',{type:'image/png'})]);
   const layer=state.layers[0], originalRoot=folderRoot;
   layer.mask=mask;
+  layer.versions[0].mask=mask;layer.versions[0].maskFeather=0;
   layer.featureFuture={maskAtlas:[{preview:auxiliary}],aPlainPath:'生成图/preview.png'};
   state.projectExtensions={futureTool:{preview:auxiliary,gain:14}};
   state.projectFields={unknownRoot:{data:auxiliary}};
@@ -1593,13 +1668,15 @@ async function exercisePortableStorage() {
     restored.project.layers[0].featureFuture.maskAtlas[0].preview===auxiliary&&
     restored.project.layers[0].featureFuture.aPlainPath==='生成图/preview.png'&&
     restored.undo.entries.at(-1).before.layers[0].featureFuture.maskAtlas[0].preview===auxiliary&&
-    restored.project.layers[0].mask===mask;
+    restored.project.layers[0].mask===mask&&
+    restored.project.layers[0].versions[0].mask===mask&&restored.project.layers[0].versions[0].maskFeather===0;
 
   // Exercise the layout written by builds that used no asset index.
   const legacy=structuredClone(manifest);
   delete legacy.assetRefs;
   const reopenedLegacy=await decodeDiskProject(legacy,lookup);
-  const legacyOk=reopenedLegacy.project.originalSrc===original&&reopenedLegacy.project.layers[0].mask===mask;
+  const legacyOk=reopenedLegacy.project.originalSrc===original&&reopenedLegacy.project.layers[0].mask===mask&&
+    reopenedLegacy.project.layers[0].versions[0].mask===mask;
 
   window.__mock.failNextManifest=true;
   await saveProject(true);
@@ -1672,7 +1749,8 @@ async function exerciseSingleGenerationRetry(){
     openGenerationTasks();
     const modal=$('#modalBackdrop').classList.contains('open')&&($('#generationTaskDetails')?.textContent.includes('generate failed')||false);
     const retryButton=$('[data-retry-generation]');
-    const promptShown=$('#generationTaskDetails pre')?.textContent===prompt;
+    const promptShown=($('#generationTaskDetails pre')?.textContent||'').includes(prompt)&&
+      ($('#generationTaskDetails pre')?.textContent||'').includes(AIPhotoBatchSubject.proportionLockLayer);
     const refsShown=$$('#generationTaskDetails .generation-references img').length===2;
     const label=failed?.label;
     const afterFailCalls=calls.length;
@@ -1680,7 +1758,8 @@ async function exerciseSingleGenerationRetry(){
     for(let i=0;i<120&&calls.length<2;i++)await new Promise(resolve=>setTimeout(resolve,20));
     for(let i=0;i<80&&layer.versions.length<=versionsBefore;i++)await new Promise(resolve=>setTimeout(resolve,20));
     const modalClosed=!$('#modalBackdrop').classList.contains('open');
-    const same=afterFailCalls===1&&calls.length===2&&calls[0].prompt===calls[1].prompt&&calls[0].prompt===prompt&&
+    const same=afterFailCalls===1&&calls.length===2&&calls[0].prompt===calls[1].prompt&&
+      calls[0].prompt.includes(prompt)&&calls[0].prompt.includes(AIPhotoBatchSubject.proportionLockLayer)&&
       calls[0].model===calls[1].model&&calls[0].image0===calls[1].image0&&calls[0].target===calls[1].target&&
       calls[0].references.length===2&&calls[1].references.length===2&&
       calls[0].references.every((src,i)=>src===references[i])&&calls[1].references.every((src,i)=>src===references[i]);
@@ -1744,12 +1823,14 @@ async function exerciseSingleLayerReferenceChoice(){
     await requestRegenerate(maskedLayer,userPrompt,[userRef],{requests:[]},undefined,'background');
     const opaque=payloads.at(-1);
     const opaqueOk=opaque.image.length===2&&opaque.image[0]===maskedLayer.src&&opaque.image[1]===userRef&&
-      opaque.prompt===userPrompt&&opaque.background===undefined&&opaque.output_format===undefined;
+      opaque.prompt.startsWith(userPrompt+'\n'+AIPhotoBatchSubject.proportionLockLayer)&&
+      opaque.background===undefined&&opaque.output_format===undefined;
     const plainLayer=makeImageLayer('普通图层',maskedCanvas.toDataURL());
     await requestRegenerate(plainLayer,userPrompt,[userRef],{requests:[]},undefined);
     const plain=payloads.at(-1);
     const plainOk=plain.image.length===2&&plain.image[0]===plainLayer.src&&plain.image[1]===userRef&&
-      plain.prompt===userPrompt&&plain.background===undefined&&plain.output_format===undefined;
+      plain.prompt.startsWith(userPrompt+'\n'+AIPhotoBatchSubject.proportionLockLayer)&&
+      plain.background===undefined&&plain.output_format===undefined;
     await requestRegenerate(splitLayer,userPrompt,[userRef],{requests:[]},undefined);
     const def=payloads.at(-1);
     const defaultOk=def.image.length===3&&def.image[0]===splitLayer.src&&def.image[1]===bgLayer.src&&def.image[2]===userRef&&
@@ -1781,6 +1862,81 @@ async function exerciseSingleLayerReferenceChoice(){
       failedPayload.prompt===retryPayload.prompt&&failedPayload.references===undefined&&
       retryPayload.prompt.includes('图2是原始底图')&&retryPayload.prompt.includes('真实 Alpha');
     return {trans,maskedTrans,options,defaultChoice,maskedHasSelect,opaqueOk,plainOk,defaultOk,originalOk,noneOk,retrySame};
+  }finally{
+    generateImageWithTask=originalGenerate;loadConfig=originalConfig;closeModal();
+  }
+}
+
+async function exerciseRegeneratedLayerMaskAndRollback(){
+  if(generationWorkspace()!=='edit')await AIPhotoBatchPanel.close();
+  await newProject();
+  const bg=mk(80,60),bgc=bg.getContext('2d');
+  bgc.fillStyle='#112233';bgc.fillRect(0,0,80,60);
+  await handleFiles([new File([await AIPhotoBatchEdit.canvasBlob(bg)],'整层蒙版测试.png',{type:'image/png'})]);
+  const deco=mk(80,60),dc=deco.getContext('2d');
+  dc.fillStyle='#778899';dc.fillRect(60,40,10,10);
+  const below=makeImageLayer('下方装饰层',deco.toDataURL());
+  Object.assign(below,{naturalWidth:80,naturalHeight:60});
+  const editCanvas=mk(80,60),ec=editCanvas.getContext('2d');
+  ec.fillStyle='#112233';ec.fillRect(0,0,80,60);ec.fillStyle='#cc8844';ec.fillRect(10,10,20,20);
+  const editLayer=makeImageLayer('编辑层',editCanvas.toDataURL());
+  Object.assign(editLayer,{naturalWidth:80,naturalHeight:60});
+  const initMask=mk(80,60),im=initMask.getContext('2d');
+  im.fillStyle='#fff';im.fillRect(10,10,20,20);
+  editLayer.mask=initMask.toDataURL('image/png');editLayer.maskFeather=0;
+  state.layers.unshift(editLayer,below);
+  state.selectedLayers=new Set([editLayer.id]);state.view='result';state.compareOriginal=false;renderAll();
+  const originalGenerate=generateImageWithTask,originalConfig=loadConfig;
+  let generation=0;
+  const makeResult=(subjectColor,decoPreserve)=>{
+    const out=mk(80,60),o=out.getContext('2d');
+    o.fillStyle='#112233';o.fillRect(0,0,80,60);
+    o.fillStyle=subjectColor;o.fillRect(10,10,20,20);
+    o.fillStyle=decoPreserve?'#778899':'#112233';o.fillRect(60,40,10,10);
+    return out.toDataURL('image/png');
+  };
+  loadConfig=()=>({imageUrl:'https://grsaiapi.com/v1/api/generate',imageKey:'mask-test-key',imageModel:'nano-banana-3',serviceUrl:'http://127.0.0.1:9'});
+  try{
+    generateImageWithTask=async(config,payload,task,target,options)=>{
+      generation++;
+      const src=generation===1?makeResult('#ff0000',true):makeResult('#00ff00',false);
+      return {src,info:{model:payload.model,prompt:payload.prompt},image:await loadImage(src)};
+    };
+    await regenerateLayer(editLayer,true,'把主体改成红色');
+    const v1=editLayer.versions[1];
+    const maskPixels=async src=>{
+      const cv=mk(80,60),ctx=cv.getContext('2d');
+      ctx.drawImage(await loadImage(src),0,0,80,60);
+      return ctx.getImageData(0,0,80,60).data;
+    };
+    const p1=await maskPixels(editLayer.mask);
+    const alpha=(d,x,y)=>d[(y*80+x)*4+3];
+    const rgb=(d,x,y)=>[...d.slice((y*80+x)*4,(y*80+x)*4+4)];
+    const mask1Subject=alpha(p1,20,20),mask1Bg=alpha(p1,5,5),mask1Deco=alpha(p1,65,45);
+    const v1Ok=!!v1?.mask&&v1.mask===editLayer.mask&&v1.maskFeather===0&&
+      mask1Subject>250&&mask1Bg<5&&mask1Deco<5;
+    const rendered1=await layerCanvas(editLayer);
+    const r1=rendered1.getContext('2d').getImageData(0,0,80,60).data;
+    const show1Subject=rgb(r1,20,20),show1Bg=rgb(r1,5,5),show1Deco=rgb(r1,65,45);
+    const composite1Ok=show1Subject[0]>240&&show1Subject[1]<20&&show1Subject[3]===255&&
+      show1Bg[3]===0&&show1Deco[3]===0;
+    await regenerateLayer(editLayer,true,'把主体改成绿色并覆盖装饰');
+    const v2=editLayer.versions[2];
+    const p2=await maskPixels(v2.mask);
+    const mask2Subject=alpha(p2,20,20)>250,mask2Deco=alpha(p2,65,45)>250;
+    const mask2Changed=v2.mask!==v1.mask&&v2.mask===editLayer.mask&&mask2Subject&&mask2Deco;
+    rollbackLayer(editLayer,v1);
+    const rbV1Src=editLayer.src===v1.src,rbV1Mask=editLayer.mask===v1.mask;
+    const rbV1Feather=!(Number(editLayer.maskFeather)||0);
+    const rbV1Pixel=rgb((await layerCanvas(editLayer)).getContext('2d').getImageData(0,0,80,60).data,20,20);
+    const rollbackV1=rbV1Src&&rbV1Mask&&rbV1Feather&&rbV1Pixel[0]>240&&rbV1Pixel[3]===255;
+    rollbackLayer(editLayer,editLayer.versions[0]);
+    const rollbackOrigin=editLayer.src===editLayer.versions[0].src&&!editLayer.mask&&!editLayer._maskCanvas;
+    rollbackLayer(editLayer,v1);
+    clearLayerMask(editLayer);
+    const clearSynced=editLayer.versions[1].mask===null&&!editLayer.mask;
+    return {generation,v1Ok,mask1Subject,mask1Bg,mask1Deco,composite1Ok,show1Subject,show1Bg,show1Deco,
+      mask2Changed,mask2Subject,mask2Deco,rbV1Src,rbV1Mask,rbV1Feather,rbV1Pixel,rollbackV1,rollbackOrigin,clearSynced};
   }finally{
     generateImageWithTask=originalGenerate;loadConfig=originalConfig;closeModal();
   }
@@ -1864,6 +2020,7 @@ async function exerciseLocalCropGeneration(){
       opaquePayload.prompt.includes('局部裁切图')&&opaquePayload.prompt.includes('只修改该框选区域内的目标内容')&&
       opaquePayload.prompt.includes('水平 0%–100%')&&opaquePayload.prompt.includes('垂直 5.9%–94.1%')&&
       opaquePayload.prompt.includes('把框选区域改成蓝色')&&
+      opaquePayload.prompt.includes(AIPhotoBatchSubject.proportionLockLocal)&&!opaquePayload.prompt.includes('头身比例')&&
       opaqueOutside&&opaqueInside&&opaqueMaskedBackground&&opaqueImage.naturalWidth===120&&opaqueImage.naturalHeight===80&&
       opaqueMaskOk&&opaqueLayerUntouched;
     await regenerateLayer(splitLayer,splitBox,'把主体颜色改成蓝色',[],['col'],null,'none');
@@ -1888,6 +2045,7 @@ async function exerciseLocalCropGeneration(){
     const splitOk=splitPayload.background==='transparent'&&splitPayload.output_format==='png'&&
       splitPayload.aspectRatio==='3:4'&&splitPayload.imageLength===1&&splitPayload.width===30&&splitPayload.height===40&&
       splitPayload.prompt.includes('局部裁切图')&&splitPayload.prompt.includes('真实 Alpha')&&
+      splitPayload.prompt.includes(AIPhotoBatchSubject.proportionLockLocal)&&!splitPayload.prompt.includes('头身比例')&&
       pixelAt(splitSourceData,120,10,10).join()==='221,51,68,255'&&
       pixelAt(splitSourceData,120,55,40).join()==='204,136,68,255'&&splitLayer.src===splitOriginalSrc&&splitLayer.versions.length===1&&
       pixelAt(splitData,120,10,10).join()==='221,51,68,255'&&
@@ -2257,6 +2415,8 @@ async function main() {
     await cdp.send('Page.navigate', { url: base + '/index.html?mockready=1' });
     await cdp.waitFor("document.readyState==='complete' && !!window.AIPhotoDesktop && typeof JSZip === 'function'");
     await cdp.waitFor("(()=>{try{return typeof state==='object' && state!==null && !!folderRoot && !!folderRoot.path && !!window.__mock}catch(e){return false}})()", 20000);
+    // 回归测试不等待真实的 3 分钟补位节拍；调度策略本身由独立用例验证。
+    await cdp.evaluate("AIPhotoBatchEdit.configureScheduler({intervalMs:25}); 1");
     const info = await cdp.evaluate(`({
       title: document.title,
       bridge: !!window.AIPhotoDesktop,
@@ -2842,6 +3002,7 @@ async function main() {
     check(masks.compact&&masks.reusable&&masks.distinct&&masks.global&&masks.localMerged,
       '精简分析按主体共用轮廓，复用定位、隔离多人，全图调色跳过定位',masks);
     check(masks.rulesApplied,'审美规则独立保留动机、定位、手法、幅度、效果和保护项，明确禁止复制构图与姿态',masks);
+    check(masks.proportionOk,'比例锁置于换装需求与用户规则之前并去除重复旧句',masks);
     const aspect=await cdp.evaluate('('+exerciseAspectRegistration.toString()+')()');
     check(aspect.aligned&&aspect.alignedNoBox&&aspect.width===240&&aspect.height===320,
       '生成画幅与原图不符时，按原主体内容缩放定位回原画布（有/无定位框），而不是直接拉伸',aspect);
@@ -2849,6 +3010,13 @@ async function main() {
       '画幅配准无可靠匹配时仍拒绝并保留候选',aspect);
     check(aspect.ratios.join(',')==='3:4,3:4,4:3,'&&aspect.sent==='3:4'&&aspect.explicit==='4:3',
       'Grsai 生图按原图显式携带 3:4 等画幅参数，已有显式画幅不被覆盖',aspect);
+    const schedule = await cdp.evaluate('('+exerciseBatchScheduler.toString()+')()');
+    check(schedule.initial==='t1,t2'&&schedule.afterTick1==='t1,t2,t3'&&schedule.afterTick2==='t1,t2,t3,t4'&&
+      schedule.capped==='t1,t2,t3,t4'&&schedule.waitingBefore===3&&schedule.priorityBlocked&&
+      schedule.priorityFirst&&schedule.immediateRefill&&schedule.idle&&
+      schedule.defaults&&schedule.savedInterval&&schedule.statusText.includes('进行中')&&schedule.statusText.includes('下个扩容'),
+      '批量调度初始 2 个、每 1 分钟增 1 个至上限 4 个，空位立即补启，插队优先且受 4 个限额约束，设置页参数生效',
+      schedule);
     const batch = await cdp.evaluate('('+exerciseBatchRetouch.toString()+')('+JSON.stringify(jpegMetadataFixture().toString('base64'))+')');
     check(batch.staged && batch.learnAttachments>=2 && batch.initial.join(',')==='uncertain,uncertain,ready' && batch.stillUncertain && batch.blocked,
       '批量分析分阶段执行（先样图对比、再逐张单图定位），重复纠正先于生图', { staged: batch.staged, analysisLog: batch.analysisLog });
@@ -3000,7 +3168,13 @@ async function main() {
       layerRefs.defaultChoice==='background'&&!layerRefs.maskedHasSelect,
     '只有位图带透明像素的拆分图层才提供背景参考（默认补全背景，可选原图或不上传）；添加蒙版的不透明图层不显示该选项',layerRefs);
     check(layerRefs.opaqueOk&&layerRefs.plainOk&&layerRefs.defaultOk&&layerRefs.originalOk&&layerRefs.noneOk&&layerRefs.retrySame,
-      '不透明单图只提交自身与用户参考图，不加透明/背景提示；拆分图层按选择提交补全背景或原图，也可不上传背景，重试保持同一背景选择',layerRefs);
+      '不透明单图只提交自身与用户参考图，不加透明/背景提示，整层生成固定附带比例锁；拆分图层按选择提交补全背景或原图，也可不上传背景，重试保持同一背景选择',layerRefs);
+
+    const regenMask=await cdp.evaluate('('+exerciseRegeneratedLayerMaskAndRollback.toString()+')()');
+    check(regenMask.generation===2&&regenMask.v1Ok&&regenMask.composite1Ok,
+      '单图整层 AI 生成按下方所有图层重新计算遮挡蒙版，只显示相对下方合成变化的区域并透出未变部分',regenMask);
+    check(regenMask.mask2Changed&&regenMask.rollbackV1&&regenMask.rollbackOrigin&&regenMask.clearSynced,
+      '每次生成的新蒙版随版本保存，回退版本同步回退蒙版，手绘清空蒙版也同步到当前版本',regenMask);
 
     const localCrop=await cdp.evaluate('('+exerciseLocalCropGeneration.toString()+')()');
     check(localCrop.planOk&&localCrop.opaqueOk,

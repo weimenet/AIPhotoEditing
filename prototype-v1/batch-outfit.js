@@ -435,7 +435,7 @@
         '保持图1原有脸部身份，不从穿搭参考图复制人脸。',
       '穿搭只替换换装范围内的内容，其余穿戴物保持图1原样。仅参考面部的图不提供服装、鞋履、包袋或配饰。禁止从参考图复制姿势或背景。',
       ...uses.map((t,i)=>'图'+(i+2)+'（参考'+(i+1)+'）：'+t),
-      '按人体标志还原范围内物品的版型、长度、袖长/裤长/裙长、肩线、松量、叠穿、鞋型和包型，适应图1身材、动作、透视，禁止照搬像素尺寸。缺少比例依据时沿用底图，不臆造。包袋按图1持握或背负方式替换，手部、肩带与包身的遮挡随新包自然调整；鞋履贴合脚部姿势与透视。被画面裁切或完全遮挡的脚部、鞋、包保持原截断或遮挡状态，不补画画外内容。保持内部遮挡及范围外部分。底图姿态：'+target.pose,
+      '按人体标志还原范围内物品的版型、长度、袖长/裤长/裙长、肩线、松量、叠穿、鞋型和包型，适应图1身材、动作、透视，禁止照搬像素尺寸。包袋按图1持握或背负方式替换，手部、肩带与包身的遮挡随新包自然调整；鞋履贴合脚部姿势与透视。保持内部遮挡及范围外部分。底图姿态：'+target.pose,
       subject.shadowKeep,
       '参考分析仅用于提供换装范围内元素的款式、面料、颜色和结构细节；范围外的描述忽略，不要据此替换：'+data.analysis,
       data.note&&'用户补充说明（已纳入上方换装范围；如仍有冲突，以本说明为准）：'+data.note
@@ -470,6 +470,7 @@
   function persist(p){
     return withManifestLock(p.data.id,()=>writeManifest(p))
   }
+  // 非原子分配：调用方必须先持有 withManifestLock(p.data.id)，否则并行任务会撞用同一 resultId。
   async function allocate(p,j){
     const store=await ensureStore(p);
     const root=await store.getDirectoryHandle(projectFolder,{create:true});
@@ -558,24 +559,29 @@
   }
   async function deliver(p,j,src,scene,layer,analyze,w,h){
     const warning=await inspect(p,j,src,scene,analyze);
-    const {root,id:resultId,reviews}=await allocate(p,j);
-    const plan={target:j.target,refs:p.data.refs,analysis:p.data.analysis,note:p.data.note,warning};
-    const snapshot=work.projectCheckpoint(p.data,{...j,id:resultId,plan},src,w,h,[layer]);
-    snapshot.project.extensions={...(snapshot.project.extensions||{}),outfit:{
-      batchId:p.data.id,store:p.store?.name||storeName(p.workName,p.data.id),
-      resultId,jobKey:j.key,jobName:j.name
-    }};
-    const out=await root.getDirectoryHandle(resultId,{create:true});
-    await writeProjectFolder(snapshot,p.store,{folder:out});
     const {blob,warnings}=await core.exportReview(scene,src);
-    await putProjectFile(reviews,resultId+'.jpg',blob);
-    if(warning)warnings.unshift(warning);
-    Object.assign(j,{resultId,result:reviewFolder+'/'+resultId+'.jpg',output:null,approved:false,
-      status:'done',warnings,error:'',candidate:null,assets:{},edit:null,finishedAt:Date.now()});
-    // 批量流程跑完即自动输出到 C，审查告警只作为完成标记保留，不再等待人工通过。
-    await exportApproved(p,j,blob);
+    // 分配 resultId、写工程/审查图与 C 输出必须在同一把清单锁内完成，避免并行任务撞名覆盖。
+    await withManifestLock(p.data.id,async()=>{
+      const {root,id:resultId,reviews}=await allocate(p,j);
+      const plan={target:j.target,refs:p.data.refs,analysis:p.data.analysis,note:p.data.note,warning};
+      const snapshot=work.projectCheckpoint(p.data,{...j,id:resultId,plan},src,w,h,[layer]);
+      snapshot.project.extensions={...(snapshot.project.extensions||{}),outfit:{
+        batchId:p.data.id,store:p.store?.name||storeName(p.workName,p.data.id),
+        resultId,jobKey:j.key,jobName:j.name
+      }};
+      const out=await root.getDirectoryHandle(resultId,{create:true});
+      await writeProjectFolder(snapshot,p.store,{folder:out});
+      await putProjectFile(reviews,resultId+'.jpg',blob);
+      if(warning)warnings.unshift(warning);
+      Object.assign(j,{resultId,result:reviewFolder+'/'+resultId+'.jpg',output:null,approved:false,
+        status:'done',warnings,error:'',candidate:null,assets:{},edit:null,finishedAt:Date.now()});
+      // 批量流程跑完即自动输出到 C，审查告警只作为完成标记保留，不再等待人工通过。
+      await exportApproved(p,j,blob);
+    });
   }
   // 回退不调用生图：把旧版本工程与审查图复制为一个新的当前版本，原当前版本留在历史中。
+  // 调用方（controller.rollback）须已持有 withManifestLock(p.data.id)：锁内完成 checkRevision、
+  // allocate、工程/审查图/C 输出与 writeManifest；不可在本函数内重复请求同一把锁（navigator.locks 不可重入）。
   async function rollbackVersion(p,j,index){
     const entry=(j.history||[])[index];
     if(!entry?.resultId||!entry.result)throw Error('找不到要回退的生成版本');
@@ -684,13 +690,23 @@
         return resultId;
       });
     }
-    async function run(projects,{only,analysisOnly=false,redo=false}={}){
+    async function run(projects,{only,analysisOnly=false,redo=false,priority=false}={}){
       if(analysisOnly&&activeRuns)return;
       if(only&&projects.some(p=>isWorking(p,only)))return;
       if(activeRuns&&!analysisOnly&&projects.some(p=>!p.data.analysis.trim()))return;
       const runId=++runSeq;
       projects.forEach(trackProject);
       paused=false;activeRuns++;update();
+      const tasks=[];
+      const clearAutoResume=async()=>{
+        for(const p of projects){
+          let cleared=false;
+          for(const item of p.data.jobs)if(jobRuns.get(jobToken(p,item))===runId&&item.autoResume){
+            delete item.autoResume;cleared=true;
+          }
+          if(cleared)await persist(p).catch(()=>{});
+        }
+      };
       try{
         for(const p of projects){
           if(paused)break;
@@ -723,51 +739,50 @@
               }
             }
             await persist(p);
-            await core.runQueue(p.data.jobs,j=>(!only||j===only)&&j.status!=='done'&&j.status!=='review'&&
-              jobRuns.get(jobToken(p,j))===runId&&!activeJobs.has(jobToken(p,j)),async j=>{
-                const key=jobToken(p,j);
-                if(jobRuns.get(key)!==runId||activeJobs.has(key))return;
-                activeJobs.add(key);update();
-                try{
-                  await render(p,j);
-                  if(j.status==='review'||j.status==='done')delete j.autoResume;
-                }
-                catch(error){
-                  if(error?.resultPending&&j.remote?.id){
-                    j.status='unconfirmed';j.error='';
-                    return
-                  }
-                  delete j.autoResume;
-                  throw error
-                }
-                finally{activeJobs.delete(key);update()}
-              },{
-                cancelled:()=>paused,changed:async()=>{await persist(p);update()}
-              });
-            if(paused){
-              let cleared=false;
-              for(const item of p.data.jobs)if(jobRuns.get(jobToken(p,item))===runId&&item.autoResume){
-                delete item.autoResume;cleared=true;
+            for(const item of p.data.jobs){
+              if((!only||item===only)&&item.status!=='done'&&item.status!=='review'&&
+                jobRuns.get(jobToken(p,item))===runId&&!activeJobs.has(jobToken(p,item))){
+                tasks.push({p,j:item});
               }
-              if(cleared)await persist(p);
             }
           }catch(e){
             p.error=e.message;
-            let cleared=false;
-            for(const item of p.data.jobs)if(jobRuns.get(jobToken(p,item))===runId&&item.autoResume){
-              delete item.autoResume;cleared=true;
-            }
-            if(cleared)await persist(p).catch(()=>{});
+            await clearAutoResume();
           }
           finally{p.phase='';update()}
         }
+        if(tasks.length&&!paused){
+          await core.runTasks(tasks,async({p,j})=>{
+            const key=jobToken(p,j);
+            if(jobRuns.get(key)!==runId||activeJobs.has(key))return;
+            activeJobs.add(key);update();
+            try{
+              await render(p,j);
+              if(j.status==='review'||j.status==='done')delete j.autoResume;
+            }
+            catch(error){
+              if(error?.resultPending&&j.remote?.id){
+                j.status='unconfirmed';j.error='';
+                return
+              }
+              delete j.autoResume;
+              throw error
+            }
+            finally{activeJobs.delete(key);update()}
+          },{
+            cancelled:()=>paused,priority,
+            onError:({j},error)=>{j.status='error';j.error=error?.message||String(error);delete j.autoResume},
+            changed:async({p})=>{try{await persist(p)}catch(e){p.error=e.message}update()}
+          });
+        }
+        if(paused)await clearAutoResume();
       }finally{
         activeRuns--;
         if(!activeRuns)jobRuns.clear();
         update();
       }
     }
-    return {run,pause(){paused=true;update()},save,approve,rollback,isWorking,
+    return {run,pause(){paused=true;core.tickScheduler();update()},save,approve,rollback,isWorking,
       get busy(){return activeRuns>0},get paused(){return paused}};
   }
   async function sameBytes(file,blob){

@@ -248,22 +248,167 @@
     return AIPhotoImageMetadata.encodeJpeg(destination,original);
   }
 
+  // 全局批量任务调度器：启动时先放行 initial 个；之后每 intervalMs 把并发上限上调 1 个，
+  // 直到达到 maxActive；任意时刻进行中低于当前上限且有排队任务时立即补启（不等下一拍）。
+  // 修改/重试等 priority 任务插入队列顶部优先执行，但仍受同一并发上限约束。
+  function createBatchScheduler(options = {}) {
+    let initial = clamp(options.initial ?? 2, 1, 8);
+    let maxActive = clamp(options.maxActive ?? 4, 1, 8);
+    if (initial > maxActive) initial = maxActive;
+    let intervalMs = Math.max(10, options.intervalMs ?? 60000);
+    let now = options.now || (() => Date.now());
+    let active = 0, cap = initial, nextTick = now() + intervalMs;
+    let timer = null, burstTimer = null, drainScheduled = false;
+    let paused = false, burstPending = true, burstUsed = 0;
+    const waiting = [];
+    const listeners = new Set();
+    const resetBurst = () => {
+      burstPending = true; burstUsed = 0; cap = initial; nextTick = now() + intervalMs;
+      if (burstTimer) { clearTimeout(burstTimer); burstTimer = null; }
+    };
+    const state = () => ({active, waiting: waiting.length, cap, maxActive, initial, intervalMs,
+      paused, burstPending, nextTick, now: now(), enabled: active > 0 || waiting.length > 0});
+    const notify = () => listeners.forEach(fn => { try { fn(state()); } catch (error) {} });
+    function scheduleTimer() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (paused || burstPending || cap >= maxActive || !waiting.length) return;
+      timer = setTimeout(() => { timer = null; drain(); }, Math.max(1, nextTick - now()));
+    }
+    function drain() {
+      if (paused) return;
+      // 等待中的任务若已被所属流程取消（暂停/中止），立即出队，不占用后续放行节拍。
+      for (let i = waiting.length - 1; i >= 0; i--) {
+        if (waiting[i].cancelled && waiting[i].cancelled()) waiting.splice(i, 1)[0].cancel();
+      }
+      if (!burstPending && cap < maxActive && now() >= nextTick) {
+        cap = Math.min(maxActive, cap + 1);
+        nextTick = now() + intervalMs;
+      }
+      if (burstPending) {
+        const count = Math.min(maxActive - active, initial - burstUsed, waiting.length);
+        burstUsed += count;
+        for (let i = 0; i < count; i++) {
+          const entry = waiting.shift();
+          active++;
+          entry.start();
+        }
+        if (burstUsed >= initial) { burstPending = false; nextTick = now() + intervalMs; }
+      }
+      // 空位即补：进行中少于当前并发上限时立即启动，无需等待下一分钟。
+      while (!burstPending && active < cap && waiting.length) {
+        const entry = waiting.shift();
+        active++;
+        entry.start();
+      }
+      scheduleTimer();
+      notify();
+    }
+    function submit(run, {priority = false, cancelled} = {}) {
+      return new Promise((resolve, reject) => {
+        const entry = {
+          priority, cancelled,
+          start: () => {
+            Promise.resolve().then(run).then(resolve, reject).finally(() => {
+              active--;
+              if (!active && !waiting.length) resetBurst();
+              drain();
+            });
+          },
+          cancel: () => resolve()
+        };
+        if (priority) {
+          const firstNormal = waiting.findIndex(item => !item.priority);
+          if (firstNormal < 0) waiting.push(entry);
+          else waiting.splice(firstNormal, 0, entry);
+        } else waiting.push(entry);
+        // 同一事件循环内提交的任务先聚齐再消耗启动名额，避免单笔重试提前用尽 burst。
+        if (burstPending && !burstTimer) {
+          burstTimer = setTimeout(() => {
+            burstTimer = null;
+            if (burstPending) { burstPending = false; nextTick = now() + intervalMs; drain(); }
+          }, 200);
+        }
+        if (!drainScheduled) {
+          drainScheduled = true;
+          Promise.resolve().then(() => { drainScheduled = false; drain(); });
+        }
+        notify();
+      });
+    }
+    function pause() {
+      paused = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (burstTimer) { clearTimeout(burstTimer); burstTimer = null; }
+      while (waiting.length) waiting.shift().cancel();
+      if (!active) resetBurst();
+      notify();
+    }
+    function resume() { paused = false; drain(); notify(); }
+    function configure(next = {}) {
+      if (Number.isInteger(next.initial)) initial = clamp(next.initial, 1, 8);
+      if (Number.isInteger(next.maxActive)) maxActive = clamp(next.maxActive, 1, 8);
+      if (initial > maxActive) initial = maxActive;
+      if (Number.isFinite(next.intervalMs)) intervalMs = Math.max(10, next.intervalMs);
+      if (next.now) now = next.now;
+      if (!active && !waiting.length) resetBurst();
+      else {
+        cap = clamp(cap, initial, maxActive);
+        burstPending = false; burstUsed = initial;
+        nextTick = now() + intervalMs;
+      }
+      drain();
+      notify();
+    }
+    return {submit, state, pause, resume, configure, subscribe: fn => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    }, tick: drain};
+  }
+  const scheduler = createBatchScheduler();
+  const configureScheduler = options => scheduler.configure(options);
+  const schedulerState = () => scheduler.state();
+  const schedulerSubscribe = fn => scheduler.subscribe(fn);
+  function mountSchedulerStatus(element) {
+    if (!element) return () => {};
+    const render = () => {
+      const s = scheduler.state();
+      if (!s.enabled) { element.textContent = ''; return; }
+      const remaining = Math.max(0, Math.ceil((s.nextTick - s.now) / 1000));
+      const next = s.waiting && !s.burstPending && s.cap < s.maxActive
+        ? ' · 下个扩容 ' + Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') : '';
+      element.textContent = '进行中 ' + s.active + '/' + s.maxActive + (s.waiting ? ' · 排队 ' + s.waiting : '') + next;
+    };
+    render();
+    const off = scheduler.subscribe(render);
+    const timer = setInterval(render, 1000);
+    return () => { off(); clearInterval(timer); };
+  }
+
   // Jobs are independent. A failure writes its checkpoint and leaves other jobs runnable.
-  async function runQueue(items, eligible, execute, {changed, cancelled = () => false}) {
-    for (const item of items) {
-      if (cancelled()) break;
-      if (!eligible(item)) continue;
+  async function runTasks(tasks, execute, {eligible, changed, onError, cancelled = () => false, priority = false} = {}) {
+    const targets = eligible ? tasks.filter(item => eligible(item)) : tasks.slice();
+    if (!targets.length) return;
+    await Promise.all(targets.map(item => scheduler.submit(async () => {
+      if (cancelled() || (eligible && !eligible(item))) return;
       try { await execute(item); }
       catch (error) {
-        item.status='error';
-        item.error=error?.message||String(error);
+        if (onError) onError(item, error);
+        else {
+          item.status = 'error';
+          item.error = error?.message || String(error);
+        }
       }
-      await changed(item);
-    }
+      if (changed) await changed(item);
+    }, {priority, cancelled})));
+  }
+  async function runQueue(items, eligible, execute, options = {}) {
+    return runTasks(items, execute, {...options, eligible});
   }
 
   globalThis.AIPhotoBatchEdit = {
     createCanvas, loadImage, canvasBlob, preview, inspectPolygon, regionCrop,
-    sampleReferenceColor, makePatch, patchLayer, applyPatch, exportReview, recolor, runQueue
+    sampleReferenceColor, makePatch, patchLayer, applyPatch, exportReview, recolor,
+    runQueue, runTasks, configureScheduler, schedulerState, schedulerSubscribe, mountSchedulerStatus,
+    tickScheduler: () => scheduler.tick()
   };
 }());

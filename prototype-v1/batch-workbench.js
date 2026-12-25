@@ -194,18 +194,27 @@
     let directory=null, batch=null, busy='', pause=false, active=null;
     const deferred=new Map();
     const snapshots=new Map();
-    let locationReference=null,generationPair=null;
+    let locationReference=null,locationReferencePromise=null,generationPair=null,generationPairPromise=null;
+    let persistChain=Promise.resolve();
     const notify=()=>update();
     const setBatch=(next,record)=>{
       directory=next;batch=record;
-      snapshots.clear();deferred.clear();locationReference=null;generationPair=null;notify();
+      snapshots.clear();deferred.clear();
+      locationReference=null;locationReferencePromise=null;generationPair=null;generationPairPromise=null;
+      notify();
     };
     async function persist(changes={}){
-      const disk=await readJson(directory,manifestName);
-      if(disk.revision!==batch.revision)throw new Error('此批次已在其他窗口更新，请重新打开批次');
-      const saved={...batch,...changes,revision:batch.revision+1,updatedAt:new Date().toISOString()};
-      await putProjectFile(directory,manifestName,JSON.stringify(saved,null,2));
-      Object.assign(batch,saved);
+      // 并行任务完成时都会更新同一份清单，串行化 revision 检查与写入，避免互相覆盖。
+      const task=async()=>{
+        const disk=await readJson(directory,manifestName);
+        if(disk.revision!==batch.revision)throw new Error('此批次已在其他窗口更新，请重新打开批次');
+        const saved={...batch,...changes,revision:batch.revision+1,updatedAt:new Date().toISOString()};
+        await putProjectFile(directory,manifestName,JSON.stringify(saved,null,2));
+        Object.assign(batch,saved);
+      };
+      const next=persistChain.catch(()=>{}).then(task);
+      persistChain=next.catch(()=>{});
+      return next;
     }
     async function exclusive(label,fn,crossWindow=true){
       if(busy)throw new Error('正在'+busy);
@@ -376,8 +385,11 @@
       const image=await core.loadImage(source);
       const hints=(job.corrections||[]).join('\n').slice(-1500);
       if(hints&&batch.samples&&!locationReference){
-        const sample=await loadAsset(directory,batch.samples.after);
-        locationReference=core.preview(await core.loadImage(sample),960).toDataURL('image/jpeg',.9)
+        if(!locationReferencePromise)locationReferencePromise=(async()=>{
+          const sample=await loadAsset(directory,batch.samples.after);
+          return core.preview(await core.loadImage(sample),960).toDataURL('image/jpeg',.9)
+        })();
+        locationReference=await locationReferencePromise;
       }
       job.plan=await retouch.locate(image,batch.skill,hints,analyze,hints?locationReference:null);
       job.status=job.plan.issues.length?'uncertain':'ready';
@@ -390,7 +402,7 @@
         const job=batch.jobs.find(candidate=>candidate.id===id);
         if(!job||job.phase!=='locate')continue;
         if(action.skip){job.status='skipped';await persist();notify();continue;}
-        await core.runQueue([job],()=>true,()=>locateJob(job,action.correction),{changed:async()=>{await persist();notify()}});
+        await core.runQueue([job],()=>true,()=>locateJob(job,action.correction),{priority:true,changed:async()=>{await persist();notify()}});
       }
     }
 
@@ -420,7 +432,7 @@
         deferred.set(id,{correction:correction.trim().slice(0,1500)});notify();return
       }
       await exclusive('重新定位',()=>core.runQueue([job],()=>true,()=>locateJob(job,correction.trim().slice(0,1500)),{
-        changed:async()=>{await persist();notify()}
+        priority:true,changed:async()=>{await persist();notify()}
       }));
     }
 
@@ -455,14 +467,14 @@
     async function generationReferences(){
       if(!batch.samples)return [];
       if(!generationPair){
-        try{
-          generationPair=await Promise.all(['before','after'].map(async side=>{
-            const image=await core.loadImage(await loadAsset(directory,batch.samples[side]));
-            return core.preview(image,1536).toDataURL('image/jpeg',.92);
-          }));
-        }catch(error){
+        if(!generationPairPromise)generationPairPromise=Promise.all(['before','after'].map(async side=>{
+          const image=await core.loadImage(await loadAsset(directory,batch.samples[side]));
+          return core.preview(image,1536).toDataURL('image/jpeg',.92);
+        })).then(result=>{generationPair=result;return result},error=>{
+          generationPairPromise=null;
           throw new Error('无法读取修前、修后样张，请检查批次的「修前修后样图」目录。'+error.message);
-        }
+        });
+        await generationPairPromise;
       }
       return generationPair;
     }
@@ -672,7 +684,7 @@
     return {
       create,addJobs,open,learn,approve,rollback,locateAll,correct,skip,renderAllJobs,projectHandle,previewJob,sampleImages,
       previewFile,sampleSources,jobThumbnails,reset,flush,
-      requestPause:()=>{pause=true;notify()}, state:()=>({batch,directory,busy,pause,active,deferred})
+      requestPause:()=>{pause=true;core.tickScheduler();notify()}, state:()=>({batch,directory,busy,pause,active,deferred})
     };
   }
 
