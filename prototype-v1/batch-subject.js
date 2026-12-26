@@ -115,13 +115,14 @@
       });
       distance(core,w,1,dist);
     }
-    // 对闭合后的核心不做模糊。只在外侧从第一个像素开始平滑衰减。
-    const alpha=new Uint8ClampedArray(n);
+    // 对闭合后的核心不做模糊。只在外侧从第一个像素开始衰减；
+    // 幂次曲线让过渡从轮廓边缘立即启动并铺满整个羽化宽度，避免窄硬边。
+    const alpha=new Uint8ClampedArray(n),span=3*feather;
     for(let i=0;i<n;i++){
       if(core[i])alpha[i]=255;
-      else if(dist[i]<3*feather){
-        const t=dist[i]/(3*feather);
-        alpha[i]=clamp(Math.round(255*(1-t*t*(3-2*t))),1,254);
+      else if(dist[i]<span){
+        const t=dist[i]/span;
+        alpha[i]=clamp(Math.round(255*Math.pow(1-t,1.15)),1,254);
       }
     }
     return alpha;
@@ -137,16 +138,17 @@
   }
 
   // 无主体补全背景只覆盖原主体及其阴影。蒙版主体核心保持不透明，
-  // 边缘从原轮廓向外平滑羽化 10px，与原图背景自然衔接。
-  const coverFeather=10,coverMinAlpha=8;
-  function coverMaskFromPixels(data,w,h,{feather=coverFeather,extra=null,blocked=null}={}){
+  // 边缘从原轮廓向外按分辨率自适应羽化，与原图背景自然衔接。
+  const coverFeather=24,coverMinAlpha=8;
+  function coverMaskFromPixels(data,w,h,{feather=null,extra=null,blocked=null}={}){
     const n=w*h,core=new Uint8Array(n);
     for(let i=0;i<n;i++)if(data[4*i+3]>=coverMinAlpha||extra?.[i])core[i]=1;
-    const alpha=roundedMask(core,w,h,feather);
+    const radius=feather??clamp(Math.max(coverFeather,Math.round(Math.max(w,h)/4000*36)),coverFeather,80);
+    const alpha=roundedMask(core,w,h,radius);
     if(blocked)for(let i=0;i<n;i++)if(blocked[i])alpha[i]=0;
     return alpha;
   }
-  function coverMask(source,w,h,feather=coverFeather){
+  function coverMask(source,w,h,feather=null){
     const data=source.getContext?source.getContext('2d').getImageData(0,0,w,h).data:
       pixels(raster(source,w,h)).data;
     return coverMaskFromPixels(data,w,h,{feather});
@@ -482,7 +484,7 @@
     const n=w*h,search=searchMask(regions,w,h),core=new Uint8Array(n);
     const a=pixels(old).data,b=pixels(edited).data;
     const unit=Math.max(w,h)/4000;
-    const feather=options.feather??clamp(Math.round(unit*24),2,60);
+    const feather=options.feather??clamp(Math.round(unit*48),6,120);
     const join=options.join??clamp(Math.round(unit*20),1,48);
     let overlap=0,oldCount=0,newCount=0;
     for(let i=0;i<n;i++){
@@ -561,7 +563,7 @@
       if(!border){for(let k=0;k<end;k++)grown[queue[k]]=1}
     });
     const unit=Math.max(w,h)/4000;
-    const feather=options.feather??clamp(Math.round(unit*24),2,60);
+    const feather=options.feather??clamp(Math.round(unit*48),6,120);
     const join=options.join??clamp(Math.round(unit*10),1,24);
     let coreFull=grown;
     if(lw!==w||lh!==h){

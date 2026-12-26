@@ -196,7 +196,11 @@ async function exerciseSubjectMasks(){
     editPrompt.includes(subject.proportionLock)&&
     editPrompt.indexOf(subject.proportionLock)<editPrompt.indexOf('1. ')&&
     !editPrompt.includes('遮挡部分不补画');
-  return {sealed,outward,ramp,shadow,badAlpha,badBackground,badPosition,lengths,compact,rulesApplied,proportionOk,reusable,distinct,localMerged,global:global.regions.length===1};
+  const soft=subject.roundedMask(hard.slice(),w,h,10,0);
+  const softness=soft[at(17,40)]<180&&soft[at(15,40)]<130&&soft[at(10,40)]===0;
+  const cover=subject.coverMask(source,w,h);
+  const coverSoft=subject.coverFeather>=24&&cover[at(19,30)]>200&&cover[at(0,30)]>0;
+  return {sealed,outward,ramp,shadow,softness,coverSoft,badAlpha,badBackground,badPosition,lengths,compact,rulesApplied,proportionOk,reusable,distinct,localMerged,global:global.regions.length===1};
 }
 
 async function exerciseAspectRegistration(){
@@ -2998,6 +3002,8 @@ async function main() {
     const masks=await cdp.evaluate('('+exerciseSubjectMasks.toString()+')()');
     check(masks.outward&&masks.sealed&&masks.shadow&&masks.badAlpha,
       '蒙版核心不减弱、近邻封闭远处分离、向外衰减，半透明投影补偿并拒绝伪透明底',masks);
+    check(masks.softness&&masks.coverSoft,
+      '自动蒙版羽化从轮廓即柔和衰减且默认半径加宽',masks);
     check(masks.badBackground&&masks.badPosition,'拒绝未移除主体的原样背景和明显错位的主体结果',masks);
     check(masks.compact&&masks.reusable&&masks.distinct&&masks.global&&masks.localMerged,
       '精简分析按主体共用轮廓，复用定位、隔离多人，全图调色跳过定位',masks);
