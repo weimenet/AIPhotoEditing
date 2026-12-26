@@ -51,7 +51,7 @@ function main() {
   const sourceHtml = read(path.join(PROTOTYPE, 'index.html'));
   let html = sourceHtml;
 
-  // 1.1 把两个 CDN 脚本改成本地 vendor 文件（离线导出 ZIP / PSD 可用）
+  // 1.1 把 CDN 脚本改成本地 vendor 文件（离线导出 ZIP / PSD、离线标注可用）
   html = replaceOnce(
     html,
     '<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>',
@@ -63,6 +63,12 @@ function main() {
     '<script src="https://cdn.jsdelivr.net/npm/ag-psd@34.2.6/dist/bundle.js"></script>',
     '<script src="vendor/ag-psd.js"></script>',
     'ag-psd cdn tag'
+  );
+  html = replaceOnce(
+    html,
+    '<script src="https://cdn.jsdelivr.net/npm/konva@10.14.0/konva.min.js"></script>',
+    '<script src="vendor/konva.min.js"></script>',
+    'konva cdn tag'
   );
 
   // 1.2 在页面最前面注入桌面桥接（必须在原型主脚本之前执行）

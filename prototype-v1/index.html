@@ -6,6 +6,7 @@
 <title>AI 图层工作台 · 第一版</title>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/ag-psd@34.2.6/dist/bundle.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/konva@10.14.0/konva.min.js"></script>
 <style>
 :root{--bg:#f4f5f7;--panel:#fff;--panel-2:#f8f9fb;--text:#202124;--muted:#6b7280;--border:#d9dce2;--hover:#eef0f4;--active:#e3e7ee;--blue:#3976d8;--blue-soft:#e8f0fe;--green:#2f8f5b;--red:#c94b4b;--radius:10px;--font:Inter,"Segoe UI","Microsoft YaHei",sans-serif}
 *{box-sizing:border-box}img{max-width:100%;height:auto}html,body{margin:0;height:100%;font-family:var(--font);color:var(--text);background:var(--bg);font-size:16.25px}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}button,input,select,textarea{outline:none}button:focus-visible,input:focus-visible,textarea:focus-visible{box-shadow:0 0 0 2.5px var(--blue-soft);border-color:var(--blue)}.app{height:100vh;display:grid;grid-template-columns:230px minmax(600px,1fr) 380px;overflow:hidden}.sidebar{background:var(--panel);border-right:1.25px solid var(--border);display:flex;flex-direction:column;min-height:0}.tab{border:1.25px solid transparent;background:transparent;border-radius:var(--radius);padding:8.75px 12.5px;color:var(--muted)}.tab:hover{background:var(--hover)}.tab:active{background:var(--active);transform:translateY(1.25px)}.tab.selected{background:var(--panel);border-color:var(--border);color:var(--text)}.side-content{padding:12.5px 10px;overflow:auto;flex:1}.side-footer{padding:15px;border-top:1.25px solid var(--border);display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15px}.status-dot{width:8.75px;height:8.75px;border-radius:50%;background:var(--green)}.main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}.toolbar{height:65px;flex:none;background:var(--panel);border-bottom:1.25px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 15px;gap:15px}.toolbar-group{display:flex;align-items:center;gap:7.5px;min-width:0}.btn{border:1.25px solid var(--border);background:var(--panel);border-radius:var(--radius);padding:7.5px 12.5px;white-space:nowrap}.btn:hover{background:var(--hover)}.btn:active{background:var(--active);transform:translateY(1.25px)}.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.primary:hover{filter:brightness(.96)}.btn.icon{padding:7.5px 10px;min-width:37.5px}.view-tabs{display:flex;gap:2.5px}.zoom{font-size:15px;color:var(--muted);min-width:47.5px;text-align:center}.checker{width:17.5px;height:17.5px;border:1.25px solid var(--border);background:conic-gradient(var(--hover) 25%,var(--panel) 0 50%,var(--hover) 0 75%,var(--panel) 0);background-size:10px 10px}.canvas-area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:35px;overflow:auto;background:var(--bg)}.empty-state{width:min(775px,90%);border:1.25px dashed var(--border);border-radius:20px;background:var(--panel);padding:70px 40px;text-align:center}.empty-state h1{font-size:25px;font-weight:500;margin:0 0 12.5px}.empty-state p{color:var(--muted);margin:0 0 30px}.empty-actions{display:flex;justify-content:center;gap:12.5px}.stage-wrap{position:relative;max-width:none;max-height:none;margin:auto;flex:none;display:none}.stage{position:relative;background:#fff;border:1.25px solid var(--border);overflow:hidden;transform-origin:center center;touch-action:none;-webkit-touch-callout:none}.stage.original-mode{background:#fff}.stage.result-mode{background-color:#fff;background-image:conic-gradient(#e9ebef 25%,#fff 0 50%,#e9ebef 0 75%,#fff 0);background-size:30px 30px}.original-img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;user-select:none;pointer-events:none}.layer-stack{position:absolute;inset:0}.layer-visual{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:center center;user-select:none;touch-action:none;-webkit-user-drag:none}.element-box{position:absolute;border:1.875px dashed var(--blue);background:rgba(57,118,216,.08);display:none;cursor:move}.element-box:hover,.element-box.selected{display:block}.element-box.selected{border-style:solid}.handle{position:absolute;width:10px;height:10px;background:#fff;border:1.25px solid var(--blue);border-radius:2.5px}.handle.nw{left:-6.25px;top:-6.25px;cursor:nwse-resize}.handle.ne{right:-6.25px;top:-6.25px;cursor:nesw-resize}.handle.sw{left:-6.25px;bottom:-6.25px;cursor:nesw-resize}.handle.se{right:-6.25px;bottom:-6.25px;cursor:nwse-resize}.float-toolbar{position:absolute;display:none;gap:3.75px;padding:5px;background:var(--panel);border:1.25px solid var(--border);border-radius:12.5px;z-index:20;transform:translateX(-50%);box-shadow:0 7.5px 30px rgba(0,0,0,.08)}.selection-rect{position:absolute;display:none;border:1.25px solid var(--blue);background:rgba(57,118,216,.16);pointer-events:none;z-index:30}.right{background:var(--panel);border-left:1.25px solid var(--border);display:flex;flex-direction:column;min-height:0}.properties{height:427.5px;flex:none;border-bottom:1.25px solid var(--border);padding:15px;overflow:auto}.panel-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px}.panel-title{font-weight:500}.panel-meta{font-size:13.75px;color:var(--muted)}.layer-summary{display:flex;align-items:center;gap:12.5px;margin-bottom:17.5px}.layer-thumb{width:47.5px;height:47.5px;border:1.25px solid var(--border);border-radius:8.75px;background:var(--panel-2);object-fit:cover}.field-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:15px}.field{border:1.25px solid var(--border);border-radius:var(--radius);padding:8.75px 10px;background:var(--panel)}.field label{display:block;color:var(--muted);font-size:12.5px;margin-bottom:3.75px}.field input{width:100%;border:0;background:transparent;padding:0}.section-title{display:flex;align-items:center;justify-content:space-between;margin:17.5px 0 10px;font-size:15px}.version-grid{display:flex;gap:8.75px;overflow:auto}.version-card{flex:0 0 92.5px;border:1.25px solid var(--border);border-radius:var(--radius);padding:6.25px;background:var(--panel);text-align:left}.version-card:hover{background:var(--hover)}.version-card.selected{border-color:var(--blue);background:var(--blue-soft)}.version-card img{width:77.5px;height:52.5px;object-fit:cover;background:var(--panel-2);border-radius:5px;display:block;margin-bottom:6.25px}.version-card span{font-size:12.5px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.layer-panel{flex:1;min-height:0;display:flex;flex-direction:column;padding:12.5px}.layer-actions{display:flex;gap:6.25px}.layer-list{flex:1;overflow:auto;margin-top:5px}.layer-row{display:flex;align-items:center;gap:8.75px;padding:10px;border:1.25px solid transparent;border-radius:var(--radius);cursor:pointer;margin-bottom:3.75px}.layer-row:hover{background:var(--hover)}.layer-row.selected{background:var(--hover);border-color:var(--border)}.layer-row.group-row{font-weight:500}.layer-row .eye{width:22.5px;color:var(--muted);font-size:13.75px}.layer-icon-btn{flex:none;width:25px;height:27.5px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--muted);display:grid;place-items:center;font-size:15px;line-height:1}.layer-icon-btn:hover{background:var(--active);color:var(--text)}.layer-drag{cursor:grab;touch-action:none;user-select:none}.layer-row.dragging{opacity:.55;border-color:var(--blue);background:var(--blue-soft)}.layer-row.drop-before{box-shadow:0 -2.5px 0 var(--blue)}.layer-row.drop-after{box-shadow:0 2.5px 0 var(--blue)}.layer-row .mini-thumb{width:30px;height:30px;border:1.25px solid var(--border);border-radius:6.25px;background:var(--panel-2);object-fit:cover}.layer-row .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.layer-row .badge{font-size:12.5px;color:var(--muted)}.adjust-bar{border-top:1.25px solid var(--border)}.mask-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:25;display:none;mix-blend-mode:screen}.property-empty{color:var(--muted);text-align:center;padding:62.5px 12.5px}.slider-row{margin:12.5px 0}.slider-row label{display:flex;justify-content:space-between;color:var(--muted);font-size:13.75px;margin-bottom:6.25px}.slider-row input{width:100%}.curve-box{height:150px;border:1.25px solid var(--border);border-radius:var(--radius);background:var(--panel-2);margin-bottom:12.5px}.preset-grid{display:grid;grid-template-columns:1fr 1fr;gap:7.5px}.preset-btn{border:1.25px solid var(--border);background:var(--panel);border-radius:var(--radius);padding:10px;font-size:13.75px}.preset-btn:hover{background:var(--hover)}.modal-backdrop{position:fixed;inset:0;background:rgba(15,20,30,.38);display:none;align-items:center;justify-content:center;z-index:100;padding:25px}.modal-backdrop.open{display:flex}.modal{width:min(650px,100%);max-height:90vh;overflow:auto;background:var(--panel);border:1.25px solid var(--border);border-radius:17.5px;padding:22.5px}.modal h2{font-size:20px;font-weight:500;margin:0 0 17.5px}.modal-row{margin-bottom:15px}.modal-row label{display:block;font-size:15px;color:var(--muted);margin-bottom:6.25px}.modal-row input,.modal-row textarea,.modal-row select{width:100%;border:1.25px solid var(--border);border-radius:var(--radius);background:var(--panel);padding:10px}.modal-row textarea{min-height:137.5px;resize:vertical}.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.toast{position:fixed;left:50%;bottom:32.5px;transform:translateX(-50%) translateY(25px);background:#202124;color:#fff;padding:12.5px 20px;border-radius:11.25px;opacity:0;pointer-events:none;transition:.2s;z-index:200;font-size:15px}.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}.drop-overlay{position:fixed;inset:0;background:rgba(57,118,216,.12);border:3.75px dashed var(--blue);display:none;place-items:center;z-index:90;font-size:22.5px;color:var(--blue)}.drop-overlay.show{display:grid}.hidden{display:none!important}.small{font-size:13.75px;color:var(--muted)}.divider{width:1.25px;height:25px;background:var(--border);margin:0 3.75px}.preset-category{padding:12.5px 10px;border-bottom:1.25px solid var(--border);color:var(--muted);font-size:13.75px}.preset-item{padding:11.25px 12.5px;border-radius:var(--radius);cursor:pointer}.preset-item:hover{background:var(--hover)}
@@ -20,17 +21,25 @@
 <style id="workbenchStyles">
 :root {
   color-scheme: light;
-  --bg: #dfe1e4;
-  --panel: #f4f5f6;
-  --panel-2: #e9ebee;
-  --text: #252a32;
-  --muted: #747b86;
-  --border: #cdd1d7;
-  --hover: #e4e7ec;
-  --active: #d9dee6;
-  --blue: #376ecc;
-  --blue-soft: #e3ebf9;
-  --radius: 3.75px;
+  /* 12C · 柔彩胶囊。画布周围用浅灰，面板保留纯白。 */
+  --bg: #eff0f3;
+  --panel: #fff;
+  --panel-2: #f4f4fd;
+  --text: #262743;
+  --muted: #666980;
+  --border: #e4e4f2;
+  --hover: #f1f0ff;
+  --active: #e3e0ff;
+  --blue: #6157d7;
+  --blue-soft: #eeebff;
+  --ink: #5145b7;
+  --icons: #454767;
+  --edge: #dddff0;
+  --action: linear-gradient(130deg, #2869cc, #4677dc);
+  --ai: linear-gradient(115deg, #7450d9, #6256dc);
+  --lift: 0 2px 3px #29214f08;
+  --pill: 999px;
+  --radius: 9px;
   --font: "Segoe UI", "Microsoft YaHei", sans-serif;
   --workbench-button-height: 34px;
   --workbench-button-gap: 6px;
@@ -52,7 +61,7 @@ html, body { font-size: 15px; }
   align-items: center;
   gap: 27.5px;
   padding: 0 15px;
-  background: #f9fafb;
+  background: var(--panel);
   border-bottom: 1.25px solid var(--border);
   min-width: 0;
 }
@@ -70,17 +79,17 @@ html, body { font-size: 15px; }
   border-bottom: 1.25px solid var(--border);
 }
 .document-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.75px; }
-.btn { min-height: 33.75px; padding: 5px 11.25px; border-radius: 3.75px; font-size: 13.75px; }
+.btn { min-height: 33.75px; padding: 5px 11.25px; border-radius: var(--pill); font-size: 13.75px; }
 .btn.icon { min-width: 33.75px; padding: 5px 7.5px; }
-.btn.selected { border-color: var(--blue); background: var(--blue-soft); color: #2455a5; }
-.btn.primary { background: var(--blue); color: #fff; }
+.btn.selected { border-color: var(--blue); background: var(--blue-soft); color: var(--ink); }
+.btn.primary { background: var(--action); border-color: transparent; color: #fff; }
 .project-actions { flex-wrap: wrap; }
 .save-status { font-size: 12.5px; max-width: 225px; }
 .sidebar { grid-area: tools; width: auto; background: var(--panel); }
 
 
 .tab { border-radius: 0; padding: 8.75px 15px; font-size: 13.75px; }
-.tab.selected { background: var(--panel); border-color: var(--border); border-bottom-color: var(--panel); color: #2455a5; }
+.tab.selected { background: var(--panel); border-color: var(--border); border-bottom-color: var(--panel); color: var(--ink); }
 
 .side-content { padding: 8.75px 6.25px; }
 
@@ -95,7 +104,7 @@ html, body { font-size: 15px; }
   list-style: none;
   cursor: pointer;
   font-size: 13.75px;
-  color: #555e6b;
+  color: var(--icons);
 }
 .preset-category::-webkit-details-marker { display: none; }
 .preset-category::before {
@@ -118,7 +127,7 @@ html, body { font-size: 15px; }
 .view-tabs { gap: 0; }
 .view-tabs .tab { min-width: 90px; border-top: 0; border-bottom: 0; }
 .view-tabs .tab.selected { border-right-color: var(--border); box-shadow: inset 0 2.5px var(--blue); }
-.canvas-area { padding: 35px; background: #dfe1e4; }
+.canvas-area { padding: 35px; background: var(--bg); }
 .canvas-corner-actions {
   position: absolute;
   z-index: 40;
@@ -141,45 +150,45 @@ html, body { font-size: 15px; }
   place-items: center;
   padding: 0;
   border-radius: 7px;
-  color: #465166;
-  background: #f8f9fb;
+  color: var(--icons);
+  background: var(--panel);
   flex: none;
   width: var(--workbench-button-height);
   height: var(--workbench-button-height);
   min-height: var(--workbench-button-height);
 }
 .workbench-icon-button svg { display: block; width: 19px; height: 19px; }
-.settings-icon { display: block; width: 19px; height: 19px; margin-inline: -2px; color: #465166; }
+.settings-icon { display: block; width: 19px; height: 19px; margin-inline: -2px; color: var(--icons); }
 .workbench-icon-button.borderless { border: 0; background: transparent; }
 .workbench-icon-button:hover:not(:disabled):not(.selected) { color: #293750; }
-.workbench-icon-button:hover:not(.borderless):not(:disabled):not(.selected) { background: #fff; border-color: #aab3c0; }
+.workbench-icon-button:hover:not(.borderless):not(:disabled):not(.selected) { background: #fff; border-color: #c6bffe; }
 .workbench-icon-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .clip-toggle { margin-left: auto; }
 .generation-status { min-height: 40px; font-weight: 600; }
 .generation-status[data-status="running"] { color: #694700; background: #fff0b8; border-color: #d9b558; }
 .generation-status[data-status="failed"] { color: #922635; background: #fce5e8; border-color: #dc9ca6; }
-.generation-status[data-status="unconfirmed"] { color: #2455a5; background: var(--blue-soft); border-color: #9fb8e5; }
+.generation-status[data-status="unconfirmed"] { color: var(--ink); background: var(--blue-soft); border-color: #9fb8e5; }
 .generation-status[data-status="succeeded"] { color: #1d6038; background: #e1f4e8; border-color: #9ac7ac; }
 .generation-task + .generation-task { border-top: 1.25px solid var(--border); margin-top: 15px; padding-top: 15px; }
 .generation-task .section-title { margin-top: 0; gap: 15px; }
 .generation-task p { margin: 7.5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .generation-task .generation-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .generation-task-error { color: #922635; }
-.generation-task-pending { color: #2455a5; }
+.generation-task-pending { color: var(--ink); }
 .generation-request { margin-top: 12.5px; }
 .generation-request pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7.5px 0; padding: 10px; background: var(--panel-2); font: inherit; }
 .generation-references { display: flex; flex-wrap: wrap; gap: 7.5px; }
 .generation-references img { width: 75px; height: 75px; object-fit: contain; border: 1.25px solid var(--border); background: var(--panel-2); }
 .compare-icon-pane { fill-opacity: .10; }
 .canvas-compare.selected .compare-icon-pane { fill-opacity: .20; }
-.stage { border: 0; box-shadow: 0 1.25px 10px #222b3a25, 0 0 0 1.25px #0000000d; }
+.stage { border: 0; box-shadow: 0 4px 22px #242a3319, 0 1px 3px #242a3314; }
 .stage.result-mode { background-color: #fff; background-size: 20px 20px; }
-.empty-state { width: min(587.5px, 94%); padding: 52.5px 30px; border: 1.25px dashed #b5bbc5; border-radius: 5px; background: #eceef1; }
+.empty-state { width: min(587.5px, 94%); padding: 52.5px 30px; border: 1.25px dashed #c5c5de; border-radius: 14px; background: var(--panel); }
 .empty-state h1 { margin-bottom: 15px; font-size: 22.5px; font-weight: 500; }
 .empty-state p { font-size: 13.75px; line-height: 1.8; }
 .empty-actions { gap: 7.5px; }
 .empty-actions .btn { padding: 7.5px 17.5px; }
-.canvas-status { display: flex; align-items: center; justify-content: space-between; gap: 12.5px; min-height: 37.5px; padding: 0 10px; flex: none; background: #f0f1f3; border-top: 1.25px solid var(--border); }
+.canvas-status { display: flex; align-items: center; justify-content: space-between; gap: 12.5px; min-height: 37.5px; padding: 0 10px; flex: none; background: var(--panel); border-top: 1.25px solid var(--border); }
 .canvas-status .zoom-group { display: flex; gap: 3.75px; flex-wrap: nowrap; }
 .canvas-status .btn { min-height: 28.75px; padding: 2.5px 7.5px; background: transparent; border-color: transparent; }
 .canvas-status .btn:hover { border-color: var(--border); background: var(--hover); }
@@ -196,7 +205,7 @@ html, body { font-size: 15px; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #f8f9fb;
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 7px;
   box-shadow: 0 6px 18px #25304526;
@@ -207,7 +216,7 @@ html, body { font-size: 15px; }
 .project-history-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: 12px; }
 .project-history-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 4px; background: transparent; text-align: left; font-size: 12.5px; }
 .project-history-entry:hover:not(:disabled) { background: var(--hover); }
-.project-history-entry[aria-current="step"] { color: #2455a5; background: var(--blue-soft); }
+.project-history-entry[aria-current="step"] { color: var(--ink); background: var(--blue-soft); }
 .project-history-entry span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-history-entry time { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .right { grid-area: panels; position: static; width: auto; min-width: 0; box-shadow: none; background: var(--panel); }
@@ -243,13 +252,13 @@ html, body { font-size: 15px; }
 .batch-job[data-status=uncertain],.batch-job[data-status=error] { border-color:#dcb491; }
 .batch-job[data-status=uncertain] .batch-status,.batch-job[data-status=error] .batch-status { color:#9a4a0b; }
 .batch-job .batch-field { margin:7px 0; }
-.panel-head { min-height: 41.25px; margin: 0 -13.75px 15px; padding: 0 13.75px; border-bottom: 1.25px solid var(--border); background: #eceef1; }
+.panel-head { min-height: 41.25px; margin: 0 -13.75px 15px; padding: 0 13.75px; border-bottom: 1.25px solid var(--border); background: var(--panel); }
 .panel-title { font-size: 13.75px; font-weight: 600; }
 .panel-meta { font-size: 12.5px; }
 .layer-summary { margin-bottom: 15px; gap: 10px; font-size: 13.75px; }
-.layer-thumb { width: 42.5px; height: 42.5px; border-radius: 2.5px; }
+.layer-thumb { width: 42.5px; height: 42.5px; border-radius: var(--radius); }
 .field-grid { gap: 7.5px; }
-.field { padding: 6.25px 8.75px; background: #fafbfc; border-color: #d7dae0; border-radius: 2.5px; }
+.field { padding: 6.25px 8.75px; background: #fafaff; border-color: var(--edge); border-radius: 2.5px; }
 .field label { font-size: 12.5px; }
 .field input { font-size: 13.75px; font-variant-numeric: tabular-nums; }
 .image-properties-summary { min-width: 0; margin-bottom: 12.5px; }
@@ -260,16 +269,16 @@ html, body { font-size: 15px; }
 .image-property-title { margin: 0 0 10px; font-size: 13.75px; font-weight: 600; }
 .transform-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7.5px 12.5px; }
 .transform-field { display: grid; grid-template-columns: 2em minmax(0, 1fr); align-items: center; gap: 7.5px; min-width: 0; font-size: 13.75px; }
-.transform-field > span:first-child { color: #515a67; }
-.transform-value { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 31.25px; padding: 0 7.5px; border: 1.25px solid #d7dae0; border-radius: 2.5px; background: #fafbfc; }
-.transform-value:focus-within { border-color: var(--blue); box-shadow: 0 0 0 1.25px var(--blue-soft); }
+.transform-field { color: var(--icons); }
+.transform-value { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 31.25px; padding: 0 7.5px; border: 1.25px solid #dcdfee; border-radius: var(--pill); background: linear-gradient(to left, #eceefb 0 32px, #dbdef0 32px 33px, #fff 33px); box-shadow: 0 1px 2px #303e6510; }
+.transform-value:focus-within { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-soft); }
 .transform-value input { width: 100%; min-width: 0; padding: 2.5px 0; border: 0; background: transparent; font-size: 15px; font-variant-numeric: tabular-nums; }
 .transform-value input:focus-visible { box-shadow: none; }
-.transform-unit { flex: none; color: #596372; font-size: 12.5px; }
+.transform-unit { flex: none; color: #6052c2; font-size: 12.5px; }
 .transform-mirrors { display: flex; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .image-property-section + .image-property-section { margin-top: 10px; }
 .prop-name-input { display: block; width: 100%; min-width: 0; padding: 1.25px 4px; border: 1.25px solid transparent; border-radius: 2.5px; background: transparent; font-size: 13.75px; font-weight: 600; color: inherit; }
-.prop-name-input:hover { border-color: #d7dae0; background: #fafbfc; }
+.prop-name-input:hover { border-color: var(--edge); background: #fafaff; }
 .prop-name-input:focus { border-color: var(--blue); background: #fff; box-shadow: none; }
 .image-properties-name:has(.prop-name-input) { overflow: visible; text-overflow: clip; }
 .image-property-inline { display: flex; align-items: center; gap: 10px; }
@@ -291,17 +300,17 @@ html, body { font-size: 15px; }
 .image-generation-history .section-title { margin-top: 0; }
 .version-actions { display: flex; flex-wrap: wrap; gap: 7.5px; margin-top: 12.5px; }
 input[type=number], input[type=text], textarea, select { color: var(--text); }
-input[type=range] { accent-color: #657b9c; cursor: pointer; }
+input[type=range] { accent-color: var(--blue); cursor: pointer; }
 .slider-row { margin: 12.5px 0; }
 .slider-row label { font-size: 12.5px; margin-bottom: 5px; }
-.slider-row label span:last-child { color: #3e4959; font-variant-numeric: tabular-nums; }
+.slider-row label span:last-child { color: var(--icons); font-variant-numeric: tabular-nums; }
 .slider-row input { height: 17.5px; margin: 0; }
 .section-title { margin: 15px 0 10px; font-size: 13.75px; }
 .small { font-size: 12.5px; }
 .property-tabs { display: flex; gap: 0; margin: 0 0 12.5px; border-bottom: 1.25px solid var(--border); }
 .property-tabs .tab { padding: 7.5px 17.5px; }
 .property-tabs .tab.selected { border-top: 2.5px solid var(--blue); padding-top: 6.25px; }
-.generation-prompt textarea { border: 1.25px solid var(--border); border-radius: 2.5px; background: #fafbfc; padding: 8.75px; }
+.generation-prompt textarea { border: 1.25px solid var(--border); border-radius: 2.5px; background: #fafaff; padding: 8.75px; }
 .property-empty { padding: 55px 12.5px; font-size: 13.75px; }
 .version-card { border-radius: 2.5px; }
 .version-card img { border-radius: 1.25px; }
@@ -309,38 +318,38 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .layer-panel > .panel-head { min-height: 45px; margin: 0 -10px 3.75px; padding: 0 10px; gap: 7.5px; }
 .layer-actions { align-items: center; gap: var(--workbench-button-gap); }
 .layer-list { margin: 0 -3.75px; }
-.layer-row { min-height: 48.75px; margin: 0; padding: 6.25px 5px; gap: 5px; border-radius: 1.25px; font-size: 13.75px; border-bottom-color: #e2e4e8; }
-.layer-row.selected { background: #dfe7f3; border-color: #c4d0e2; }
-.layer-row .mini-thumb { width: 35px; height: 35px; border-radius: 1.25px; }
-.layer-row .eye, .layer-row .group-disclosure { height: 28.75px; border-radius: 5px; color: #465166; }
+.layer-row { min-height: 48.75px; margin: 0; padding: 6.25px 5px; gap: 5px; border-radius: var(--radius); font-size: 13.75px; border-bottom-color: transparent; }
+.layer-row.selected { background: #e8e5ff; border-color: #d7d2ff; border-radius: var(--pill); }
+.layer-row .mini-thumb { width: 35px; height: 35px; border-radius: var(--radius); }
+.layer-row .eye, .layer-row .group-disclosure { height: 28.75px; border-radius: 5px; color: var(--icons); }
 .layer-row .eye { width: 22.5px; }
-.layer-row .eye[aria-pressed="false"] { color: #686f7d; }
+.layer-row .eye[aria-pressed="false"] { color: var(--muted); }
 .layer-row .eye:hover, .layer-row .group-disclosure:hover { color: #293750; }
 .layer-row .eye:focus-visible, .layer-row .group-disclosure:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .layer-eye-icon { display: block; width: 20px; height: 20px; }
-.layer-group-controls { display: flex; align-items: center; flex: none; color: #465166; }
+.layer-group-controls { display: flex; align-items: center; flex: none; color: var(--icons); }
 .layer-row .group-disclosure { width: 20px; }
 .layer-group-chevron { display: block; width: 18px; height: 18px; }
 .group-disclosure[aria-expanded="true"] .layer-group-chevron { transform: rotate(90deg); }
-.layer-folder-icon { display: block; width: 22px; height: 22px; color: #465166; }
+.layer-folder-icon { display: block; width: 22px; height: 22px; color: var(--icons); }
 .layer-folder-thumb { display: grid; place-items: center; }
 .layer-row.drop-inside { background: var(--blue-soft); border-color: var(--blue); }
 .layer-list.drop-root-end { box-shadow: inset 0 -2px var(--blue); }
 .layer-row .mini-thumb { -webkit-user-drag: none; }
 .layer-row .badge { font-size: 11.25px; }
 .adjust-bar { display: flex; align-items: center; flex-wrap: wrap; padding-top: 8.75px; margin-top: 6.25px; }
-.curve-box { height: auto; border-radius: 2.5px; background: #fafbfc; }
+.curve-box { height: auto; border-radius: 2.5px; background: #fafaff; }
 .preset-btn { border-radius: 2.5px; padding: 7.5px; }
-.float-toolbar { border-radius: 3.75px; padding: 3.75px; box-shadow: 0 3.75px 17.5px #14243d24; }
+.float-toolbar { border-radius: var(--pill); padding: 3.75px; background: #fafaffee; backdrop-filter: blur(16px); border-color: white; box-shadow: 0 4px 20px #1b14502a; }
 .modal-backdrop { background: #1c23324d; }
-.modal { border-radius: 6.25px; padding: 22.5px; box-shadow: 0 15px 62.5px #141d3333; }
+.modal { border-radius: 16px; padding: 22.5px; box-shadow: 0 15px 55px #211f482b; }
 .modal h2 { font-size: 17.5px; font-weight: 600; padding-bottom: 15px; border-bottom: 1.25px solid var(--border); }
-.modal-row input, .modal-row textarea, .modal-row select { background: #fafbfc; border-radius: 3.75px; }
-.auth-status, .tool-file-item { border-radius: 3.75px; }
-.tool-preview-wrap { border-radius: 3.75px; background: #dfe1e4; }
+.modal-row input, .modal-row textarea, .modal-row select { background: #fafaff; border-radius: 3.75px; }
+.auth-status, .tool-file-item { border-radius: var(--radius); }
+.tool-preview-wrap { border-radius: var(--radius); background: var(--bg); }
 .tool-controls { gap: 11.25px; }
-.tool-field input[type=number], .tool-field input[type=color], .tool-field select, .tool-input { border-radius: 3.75px; background: #fafbfc; }
-.toast { border-radius: 5px; }
+.tool-field input[type=number], .tool-field input[type=color], .tool-field select, .tool-input { border-radius: 3.75px; background: #fafaff; }
+.toast { border-radius: var(--pill); background: var(--text); }
 @media (max-width: 1375px) {
   .app { --workspace-columns: 180px minmax(0, 1fr) 345px; }
   .workbench-header { gap: 17.5px; }
@@ -393,7 +402,7 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .bounds-overlay { position: absolute; inset: 0; pointer-events: none; }
 .layer-outline { position: absolute; inset: 0; transform-origin: center; pointer-events: none; }
 .layer-outline-frame { position: absolute; border: 1.25px solid var(--blue); pointer-events: none; }
-.outline-name { position: absolute; height: 22.5px; line-height: 22.5px; padding: 0 6.25px; border-radius: 2.5px; background: #2455a5; color: #fff; font-size: 13.75px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.outline-name { position: absolute; height: 22.5px; line-height: 22.5px; padding: 0 6.25px; border-radius: var(--pill); background: var(--blue); color: #fff; font-size: 13.75px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage.compare-original #layerStack,
 .stage.compare-original #boxLayer,
 .stage.compare-original #maskOverlay,
@@ -421,13 +430,13 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .split-options input { margin: 0; accent-color: var(--blue); }
 .float-toolbar { width: max-content; max-width: calc(100% - 10px); flex-wrap: wrap; }
 
-.sidebar-heading { display: flex; align-items: center; min-height: 41.25px; padding: 0 15px; background: #eceef1; border-bottom: 1.25px solid var(--border); font-size: 13.75px; font-weight: 600; }
+.sidebar-heading { display: flex; align-items: center; min-height: 41.25px; padding: 0 15px; background: var(--panel); border-bottom: 1.25px solid var(--border); font-size: 13.75px; font-weight: 600; }
 .reference-attachments { border: 1.25px dashed var(--border); border-radius: 3.75px; padding: 12.5px; }
 .reference-attachments.dragging { border-color: var(--blue); background: var(--blue-soft); }
 .reference-add { display: flex; align-items: center; gap: 12.5px; flex-wrap: wrap; }
 .reference-list { display: grid; grid-template-columns: repeat(auto-fill,minmax(100px,1fr)); gap: 10px; max-height: 262.5px; overflow: auto; }
 .reference-list:not(:empty) { margin-top: 12.5px; }
-.reference-card { position: relative; min-width: 0; margin: 0; padding: 5px; border: 1.25px solid var(--border); background: #fafbfc; border-radius: 3.75px; }
+.reference-card { position: relative; min-width: 0; margin: 0; padding: 5px; border: 1.25px solid var(--border); background: #fafaff; border-radius: 3.75px; }
 .reference-card img { display: block; width: 100%; height: 95px; object-fit: contain; background: var(--panel-2); }
 .reference-card figcaption { padding-top: 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; color: var(--muted); }
 .reference-remove { position: absolute; right: 2.5px; top: 2.5px; width: 25px; height: 25px; padding: 0; border: 1.25px solid var(--border); border-radius: 3.75px; background: var(--panel); line-height: 20px; }
@@ -464,6 +473,16 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .version-card.current::before { content: ''; position: absolute; left: 10px; top: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 2px var(--panel); pointer-events: none; }
 .version-delete { position: absolute; top: 2px; right: 2px; width: 19px; height: 19px; padding: 0; display: grid; place-items: center; border: 1.25px solid var(--border); border-radius: 50%; background: var(--panel); color: var(--muted); font-size: 13px; line-height: 1; cursor: pointer; }
 .version-delete:hover { color: #fff; background: #c94a4a; border-color: #c94a4a; }
+/* Annotation overlay (Konva) */
+.stage.annotating #boxLayer, .stage.annotating #floatToolbar, .stage.annotating #selectionRect, .stage.annotating #maskOverlay { visibility: hidden !important; }
+.stage.annotating { cursor: crosshair; }
+.annotation-target { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 8px; }
+.annotation-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7.5px; }
+.annotation-tools .btn.selected { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+.annotation-colors { display: flex; align-items: center; flex-wrap: wrap; gap: 7.5px; }
+.annotation-swatch { width: 27.5px; height: 27.5px; padding: 0; border: 1.25px solid var(--border); border-radius: 5px; }
+.annotation-swatch.selected { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-soft); }
+#annoColor { width: 37.5px; height: 27.5px; padding: 0; border: 1.25px solid var(--border); border-radius: 5px; background: var(--panel); }
 /* Preset management: add / edit presets */
 .sidebar-heading { justify-content: space-between; gap: var(--workbench-button-gap); }
 .sidebar-heading > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -477,7 +496,7 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
   height: var(--workbench-button-height);
   min-height: var(--workbench-button-height);
   padding: 0 10px;
-  border-radius: 4px;
+  border-radius: var(--pill);
   font-size: 13.75px;
   font-weight: 400;
   line-height: 1.2;
@@ -510,7 +529,7 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .app:is([data-workspace="batch"],[data-workspace="outfit"]) > :is(.workbench-options, .sidebar, .main, .right) { display: none; }
 .batch-workspace { grid-area: batch; display: none; min-width: 0; min-height: 0; }
 .app[data-workspace="batch"] > #batchWorkspace, .app[data-workspace="outfit"] > #outfitWorkspace { display: block; }
-.app[data-workspace="outfit"] #outfitBtn, .app[data-workspace="batch"] #batchRetouchBtn, .app[data-workspace="edit"] #editWorkspaceBtn { color:var(--blue); background:var(--blue-soft); border-color:var(--blue); }
+.app[data-workspace="outfit"] #outfitBtn, .app[data-workspace="batch"] #batchRetouchBtn, .app[data-workspace="edit"] #editWorkspaceBtn { color:#fff; background:#6055d4; border-color:transparent; box-shadow:0 2px 5px #5352aa30; }
 #outfitWorkspace .batch-field { gap:4px; }
 #outfitWorkspace input, #outfitWorkspace textarea { width:100%; min-width:0; }
 #outfitWorkspace .batch-thumb { flex:none; }
@@ -530,25 +549,25 @@ input[type=range] { accent-color: #657b9c; cursor: pointer; }
 .batch-pending { border-right: 1.25px solid var(--border); }
 .batch-pending > .side-footer { flex: none; }
 .batch-tasks { border-left: 1.25px solid var(--border); }
-.batch-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 47.5px; flex: none; padding: 6px 12px; background: #eceef1; border-bottom: 1.25px solid var(--border); }
+.batch-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 47.5px; flex: none; padding: 6px 12px; background: var(--panel); border-bottom: 1.25px solid var(--border); }
 .batch-col-head h2 { margin: 0; font-size: 13.75px; font-weight: 600; white-space: nowrap; }
 .batch-col-meta { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .batch-pending-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 8px; }
-.batch-drop { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 86px; padding: 12px; border: 1.25px dashed #b5bbc5; border-radius: 5px; background: #eceef1; color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; user-select: none; }
-.batch-drop:hover, .batch-drop.drag-over, .batch-drop:focus-visible { border-color: var(--blue); background: var(--blue-soft); color: #2455a5; }
+.batch-drop { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 86px; padding: 12px; border: 1.25px dashed #c5c5de; border-radius: 14px; background: var(--panel); color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; user-select: none; }
+.batch-drop:hover, .batch-drop.drag-over, .batch-drop:focus-visible { border-color: var(--blue); background: var(--blue-soft); color: var(--ink); }
 .batch-drop[hidden] { display: none; }
 .batch-drop-plus { font-size: 20px; line-height: 1; font-weight: 300; }
 .batch-thumbs { display: flex; flex-direction: column; gap: 6px; }
 .batch-thumbs:empty { display: none; }
-.batch-thumb { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 5px; border: 1.25px solid var(--border); border-radius: 3.75px; background: #fafbfc; text-align: left; }
-button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
-.batch-thumb.active { border-color: var(--blue); background: var(--blue-soft); }
+.batch-thumb { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 5px; border: 1.25px solid var(--border); border-radius: 3.75px; background: #fafaff; text-align: left; }
+button.batch-thumb:hover { border-color: #c6bffe; background: #fff; }
+.batch-thumb.active { border-color: #c6bffe; background: #e8e5ff; }
 .batch-thumb img, .batch-thumb-ph { flex: none; width: 46px; height: 46px; object-fit: cover; border-radius: 2.5px; background: var(--panel-2); display: block; }
 .batch-thumb-ph { display: grid; place-items: center; color: var(--muted); font-size: 11px; }
 .batch-thumb-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .batch-thumb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text); }
 .batch-thumb-status { justify-self: start; padding: 0 6px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 11px; line-height: 18px; white-space: nowrap; }
-.batch-thumb[data-status="ready"] .batch-thumb-status { background: var(--blue-soft); color: #2455a5; }
+.batch-thumb[data-status="ready"] .batch-thumb-status { background: var(--blue-soft); color: var(--ink); }
 .batch-thumb[data-status="done"] .batch-thumb-status { background: #e1f4e8; color: #1d6038; }
 .batch-thumb[data-status="locating"] .batch-thumb-status, .batch-thumb[data-status="working"] .batch-thumb-status { background: #fff0b8; color: #694700; }
 .batch-thumb[data-status="uncertain"] .batch-thumb-status, .batch-thumb[data-status="error"] .batch-thumb-status { background: #fdecd8; color: #9a4a0b; }
@@ -556,29 +575,29 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 .batch-thumb-remove { flex: none; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; }
 .batch-thumb-remove:hover { background: var(--active); color: #b03030; }
 .batch-pending-empty { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; text-align: center; }
-.batch-compare { background: #dfe1e4; }
+.batch-compare { background: var(--bg); }
 .batch-pane-status { flex: none; }
 .batch-compare-panes { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25px; background: var(--border); }
-.batch-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #dfe1e4; }
-.batch-pane-head { display: flex; align-items: center; gap: 8px; min-height: 47.5px; flex: none; padding: 6px 12px; background: #eceef1; border-bottom: 1.25px solid var(--border); font-size: 12.5px; }
+.batch-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.batch-pane-head { display: flex; align-items: center; gap: 8px; min-height: 47.5px; flex: none; padding: 6px 12px; background: var(--panel); border-bottom: 1.25px solid var(--border); font-size: 12.5px; }
 .batch-pane-title { flex: none; font-size: 13.75px; font-weight: 600; color: var(--text); }
 .batch-pane-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .batch-pane-change { flex: none; height: var(--workbench-button-height); min-height: var(--workbench-button-height); padding: 0 10px; font-size: 12.5px; }
 .batch-pane-change[hidden] { display: none; }
-.batch-pane-head [data-stack="open"] { color:#2455a5; background:var(--blue-soft); white-space:nowrap; }
+.batch-pane-head [data-stack="open"] { color:var(--ink); background:var(--blue-soft); white-space:nowrap; }
 .batch-pane-head [data-stack="open"]:hover { border-color:var(--blue); }
-.batch-pane-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #dfe1e4; cursor: grab; touch-action: none; user-select: none; }
+.batch-pane-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); cursor: grab; touch-action: none; user-select: none; }
 .batch-pane-view.dragging { cursor: grabbing; }
 .batch-pane-view.drag-over { outline: 2px dashed var(--blue); outline-offset: -4px; }
-.batch-pane-img { position: absolute; left: 50%; top: 50%; display: block; max-width: none; max-height: none; transform-origin: center center; will-change: transform; -webkit-user-drag: none; pointer-events: none; box-shadow: 0 1.25px 10px #222b3a25, 0 0 0 1.25px #0000000d; }
+.batch-pane-img { position: absolute; left: 50%; top: 50%; display: block; max-width: none; max-height: none; transform-origin: center center; will-change: transform; -webkit-user-drag: none; pointer-events: none; box-shadow: 0 4px 22px #242a3319, 0 1px 3px #242a3314; }
 .batch-pane-img[hidden] { display: none; }
 .batch-pane-img.show-checker { background-color: #fff; background-image: conic-gradient(#e9ebef 25%, #fff 0 50%, #e9ebef 0 75%, #fff 0); background-size: 30px 30px; }
-.batch-pane-empty { position: absolute; inset: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; border: 1.25px dashed #b5bbc5; border-radius: 5px; background: #eceef1; color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; }
+.batch-pane-empty { position: absolute; inset: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; border: 1.25px dashed #c5c5de; border-radius: 14px; background: var(--panel); color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; cursor: pointer; }
 .batch-pane-empty[hidden] { display: none; }
-.batch-pane-view:hover .batch-pane-empty, .batch-pane-view.drag-over .batch-pane-empty { border-color: var(--blue); background: var(--blue-soft); color: #2455a5; }
+.batch-pane-view:hover .batch-pane-empty, .batch-pane-view.drag-over .batch-pane-empty { border-color: var(--blue); background: var(--blue-soft); color: var(--ink); }
 .batch-pane-view.is-locked { cursor: default; }
 .batch-pane-view.is-locked .batch-pane-empty { cursor: default; }
-.batch-preview { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: #dfe1e4; }
+.batch-preview { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--bg); }
 .batch-preview[hidden], .batch-preview [hidden], .batch-shell .workbench-options [hidden] { display: none; }
 .pair-stack .batch-pane-head { flex-wrap: wrap; }
 .batch-preview .batch-pane-head .btn { padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
@@ -589,26 +608,26 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 #batchReviewMessage:empty { display: none; }
 .batch-task-body { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 10px; align-content: start; padding: 10px 12px 14px; }
 .batch-stage { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
-.batch-stage[data-state="off"] { background: #fafbfc; }
+.batch-stage[data-state="off"] { background: #fafaff; }
 .batch-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .batch-stage-head h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13.75px; font-weight: 600; }
 .batch-step { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--panel-2); color: var(--muted); font-size: 11px; font-weight: 600; }
-.batch-stage[data-state="on"] .batch-step, .batch-stage[data-state="done"] .batch-step { background: var(--blue-soft); color: #2455a5; }
+.batch-stage[data-state="on"] .batch-step, .batch-stage[data-state="done"] .batch-step { background: var(--blue-soft); color: var(--ink); }
 .batch-stage[data-state="done"] .batch-step { background: #e1f4e8; color: #1d6038; }
 .batch-stage-badge { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
-.batch-stage[data-state="on"] .batch-stage-badge { background: var(--blue-soft); color: #2455a5; }
+.batch-stage[data-state="on"] .batch-stage-badge { background: var(--blue-soft); color: var(--ink); }
 .batch-stage[data-state="done"] .batch-stage-badge { background: #e1f4e8; color: #1d6038; }
 .batch-stage .tool-row-buttons { display: flex; flex-wrap: wrap; gap: var(--workbench-button-gap); }
 .batch-stage .batch-field { gap: 4px; font-size: 12.5px; }
-.batch-stage .batch-field input, .batch-stage .batch-field textarea { border: 1.25px solid #d7dae0; border-radius: 2.5px; padding: 6px 7.5px; background: #fafbfc; font-size: 13.75px; }
+.batch-stage .batch-field input, .batch-stage .batch-field textarea { border: 1.25px solid var(--edge); border-radius: 2.5px; padding: 6px 7.5px; background: #fafaff; font-size: 13.75px; }
 .batch-stage .batch-field input:focus, .batch-stage .batch-field textarea:focus { border-color: var(--blue); }
 .batch-stage .batch-skill-confirmed { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .batch-stage .batch-skill-confirmed p { margin: 0; }
-.batch-stage .batch-rule { border-radius: 3.75px; background: #fafbfc; }
+.batch-stage .batch-rule { border-radius: 3.75px; background: #fafaff; }
 .batch-stage .batch-rule .batch-file-grid { gap: 7px; }
 .batch-job-card { padding: 9px; border-radius: 3.75px; }
 .batch-history { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 7px; font-size: 12.5px; }
-.batch-history summary { cursor: pointer; color: #2455a5; }
+.batch-history summary { cursor: pointer; color: var(--ink); }
 .batch-history .tool-row-buttons { align-items: center; margin-top: 5px; }
 .batch-history .btn { min-height: 28px; padding: 3px 6px; font-size: 12.5px; }
 #batchReviewVersion, #batchSkillHistory { max-width: 100%; min-width: 0; padding: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; }
@@ -682,6 +701,163 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
   .batch-thumb { width:200px; }
   .batch-col-head { flex-wrap:wrap; }
 }
+
+/* 12C · 共用控件。仅为单行控件使用胶囊形，保留预览图与多行文本的可视区域。 */
+.btn:where(:not(.borderless, .generation-status, .selected, .primary, .icon)) {
+  border-color: var(--edge);
+  box-shadow: var(--lift);
+}
+.btn:where(:not(.borderless, .generation-status, .selected, .primary, .icon)):enabled:hover {
+  background: var(--hover);
+  border-color: #c9c6ea;
+}
+.btn:not(.borderless):enabled:active { box-shadow: inset 0 1px 3px #29214f21; }
+#analyzeBtn, #runPrompt, #floatToolbar [data-float="prompt"],
+:is(#analyzedSplitForm, #customSplitForm, #manualSplitForm, .batch-workspace) .btn.primary {
+  color: white;
+  background: var(--ai);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 #ffffff36, 0 1px 3px #3e3c9d20;
+}
+.btn.primary:enabled:hover, #floatToolbar [data-float="prompt"]:hover { filter: brightness(.94); }
+.btn.primary:enabled:active, #floatToolbar [data-float="prompt"]:active { filter: brightness(.88); }
+:is(.segmented, .tool-row-buttons, .workbench-button-row) .btn.selected, .preset-btn.selected {
+  color: var(--ink);
+  background: var(--blue-soft);
+  border-color: #c6bffe;
+}
+:is(button, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+input:is([type=checkbox], [type=radio]) { accent-color: var(--blue); }
+:is(.modal-row, .tool-field, .batch-field) input:not([type=range], [type=color], [type=checkbox], [type=radio]),
+.modal-row select, .tool-field select, .tool-input:not(textarea),
+.batch-stage .batch-field input, #batchReviewVersion, #batchSkillHistory {
+  background-color: var(--panel);
+  border-radius: var(--pill);
+  border-color: var(--edge);
+}
+.modal-row textarea, .batch-stage .batch-field textarea, .generation-prompt textarea, textarea.tool-input {
+  border-color: var(--edge);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.modal-row :is(input, textarea, select):focus, .batch-field :is(input, textarea):focus {
+  border-color: var(--blue);
+}
+.modal .recent-project, .project-history-entry, .version-card, .reference-card, .field, .curve-box {
+  border-radius: var(--radius);
+}
+.modal .recent-project { background: var(--panel-2); }
+.modal .recent-project:hover { background: var(--hover); }
+.preset-btn, .preset-category, .reference-remove, .layer-icon-btn { border-radius: var(--pill); }
+
+/* 顶栏的分段底色只覆盖三个工作区按钮，设置键独立。 */
+.header-end { position: relative; }
+.header-end::before {
+  content: "";
+  position: absolute;
+  inset: -2px calc(var(--workbench-button-height) + var(--workbench-button-gap) - 2px) -2px -3px;
+  background: #e7e8f7;
+  border-radius: var(--pill);
+  pointer-events: none;
+}
+.header-end > .btn { z-index: 1; }
+.header-end > .btn,
+#floatToolbar .btn:not([data-float="prompt"]), .canvas-status .zoom-group > .btn:not(.selected) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--icons);
+}
+.header-end > .btn:enabled:hover, #floatToolbar .btn:not([data-float="prompt"]):hover,
+.canvas-status .zoom-group > .btn:enabled:hover { background: var(--hover); }
+.document-name, .preset-item { color: var(--icons); }
+.save-status.dirty { color: #95551a; }
+.preset-group, .preset-category { border-color: transparent; }
+.checker { background-image: conic-gradient(#e4e7ec 25%, #fbfaff 0 50%, #e4e7ec 0 75%, #fbfaff 0); }
+.preset-category::before { color: var(--muted); border-radius: 1px; }
+.preset-group[open] .preset-category { color: var(--ink); background: #e3e0ff; }
+.preset-group[open] .preset-category::before { color: var(--ink); }
+.preset-group[open] .preset-item { position: relative; }
+.preset-group[open] .preset-item::before {
+  content: "";
+  position: absolute;
+  inset: 7% auto 7% 3px;
+  width: 1px;
+  background: #cecbf1;
+  pointer-events: none;
+}
+.canvas-view-actions > .btn.workbench-icon-button:not(.selected) {
+  border-radius: 50%;
+  background: #f9f8ff;
+  color: #5d5493;
+  border-color: #00000006;
+  box-shadow: 0 1px 2px #1823350c, 0 2px 8px #1823350a;
+}
+.canvas-view-actions > .btn.workbench-icon-button.selected { border-radius: 50%; }
+.canvas-view-actions > .btn.workbench-icon-button:disabled { color: #a9acc8; opacity: 1; }
+.canvas-status .zoom-group #fitBtn { background: var(--panel-2); color: var(--ink); }
+#editMask.btn {
+  color: #5146ad;
+  border-color: transparent;
+  background: #ebe9ff;
+  box-shadow: none;
+}
+#floatToolbar .btn[data-float="duplicate"] { color: var(--text); }
+#floatToolbar .btn[data-float="local"] { background: #edebff; color: #5549b8; }
+#floatToolbar .btn[data-float="local"]:hover, #editMask.btn:enabled:hover { background: #dedaff; }
+.transform-value input:focus-visible { outline: none; }
+.layer-panel, .adjust-bar, .side-footer { background: var(--panel); }
+.layer-panel > .panel-head { background: transparent; }
+.layer-row.selected .name { color: #3c3394; }
+.layer-row.selected .eye { color: var(--ink); }
+.layer-row.selected .mini-thumb { box-shadow: 0 0 0 1px white, 0 0 0 2px var(--blue); }
+.layer-row .badge {
+  color: #615799;
+  background: #eeecfa;
+  border-radius: var(--pill);
+  box-shadow: 0 0 0 3px #eeecfa;
+}
+/* 图标随调整图层的类型变化，与图层名称和排序无关。 */
+.layer-row .mini-thumb[data-adjustment] {
+  border-radius: 50%;
+  border-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 22px 22px;
+}
+.layer-row .mini-thumb[data-adjustment="adjust"] {
+  color: transparent;
+  background-color: #ffefd7;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ae6710' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2M12 20v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5'/%3E%3C/svg%3E");
+}
+.layer-row .mini-thumb[data-adjustment="curves"] {
+  color: transparent;
+  background-color: #e7e2ff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236553ca' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v18h18M6 17C16 17 10 6 20 5M10.5 10.5h3v3h-3Z'/%3E%3C/svg%3E");
+}
+.layer-row .mini-thumb[data-adjustment="filter"] {
+  color: transparent;
+  background-color: #def5ee;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2324806b' stroke-width='1.7'%3E%3Ccircle cx='12' cy='8' r='5'/%3E%3Ccircle cx='8' cy='15' r='5'/%3E%3Ccircle cx='16' cy='15' r='5'/%3E%3C/svg%3E");
+}
+
+/* 两个批量工作区共用的任务卡、上传区及对比画布。 */
+.batch-stage, .batch-job-card, .batch-job, .batch-thumb, .batch-stage .batch-rule,
+.batch-drop, .batch-pane-empty, .batch-rule, #batchReviewMessage { border-radius: var(--radius); }
+.batch-thumb img, .batch-thumb-ph { border-radius: 7px; }
+.batch-thumb-remove { border-radius: 50%; }
+.batch-stage[data-state="on"] { border-color: #d7d2ff; }
+input[type=file]::file-selector-button {
+  color: var(--ink);
+  background: var(--blue-soft);
+  border-color: transparent;
+  border-radius: var(--pill);
+  cursor: pointer;
+}
+input[type=file]:enabled::file-selector-button:hover { background: var(--active); }
 </style>
 </head>
 <body>
@@ -830,12 +1006,13 @@ button.batch-thumb:hover { border-color: #aab3c0; background: #fff; }
 <script src="batch-panel.js"></script>
 <script src="batch-outfit.js"></script>
 <script src="outfit-panel.js"></script>
+<script src="annotation.js"></script>
 <script>
 'use strict';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const uid=p=>p+'_'+Math.random().toString(36).slice(2,9);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const state={lastPointer:null,originalSrc:null,originalName:'',width:0,height:0,analyzed:false,analysisLayerId:null,exploded:false,view:'result',compareOriginal:false,elements:[],selectedElements:new Set(),layers:[],selectedLayers:new Set(),collapsedGroups:new Set(),history:[],zoom:null,panX:0,panY:0,mode:null,historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskBrushOpacity:1,maskBrushFeather:6,maskTool:'paint',references:[]};
+const state={lastPointer:null,originalSrc:null,originalName:'',width:0,height:0,analyzed:false,analysisLayerId:null,exploded:false,view:'result',compareOriginal:false,elements:[],selectedElements:new Set(),layers:[],selectedLayers:new Set(),collapsedGroups:new Set(),history:[],zoom:null,panX:0,panY:0,mode:null,historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskBrushOpacity:1,maskBrushFeather:6,maskTool:'paint',references:[],annotationTool:'select',annotationColor:'#ff3b30',annotationStroke:4};
 const DEFAULT_PRESET_GROUPS=[['一键美颜',['自然美颜','深度精修','磨皮嫩肤','瘦脸小 V 脸','明眸大眼','美白牙齿','祛痘祛斑','去黑眼圈']],['妆容',['清透裸妆','韩系水光妆','欧美浓妆','复古港风妆','优雅新娘妆']],['发型发色',['浪漫长卷发','利落短发','黑长直','亚麻金染发','蜜糖棕染发','樱花粉染发','雾霾蓝染发']],['表情神态',['自然微笑','开怀大笑','闭眼救星','深情看镜头','俏皮眨眼','高冷酷脸','温柔眼神','元气满满']],['光影布光',['伦卓朗布光','蝴蝶光','戏剧分割光','霓虹双色光','窗边自然光','烛光暖调','剪影逆光','水波光影','树影斑驳','月光冷调']],['镜头光影',['85mm 人像虚化','电影宽幕','移轴微缩','微距特写','超广角透视','长焦压缩','无人机航拍','手机夜景模式','黄金时刻逆光','徕卡经典色','大师街拍黑白','舞台演唱会光']],['修复增强',['画质增强','逆光修复','路人消除','AI 扩图']]];
 const PRESET_STORE_KEY='aiphoto_presets_v1';
 function buildDefaultPresetGroups(){const prompts=window.EditingTools?.presets||{};return DEFAULT_PRESET_GROUPS.map(([name,items],gi)=>({id:'group_'+gi,name,presets:items.map((item,pi)=>({id:'preset_'+gi+'_'+pi,name:item,prompt:prompts[item]||''}))}))}
@@ -1076,12 +1253,91 @@ function openPresetEditor(presetId=null){
   };
   nameInput.focus()
 }
+const ANNOTATION_PRESET_COLORS=['#ff3b30','#3976d8','#2f8f5b','#f5a623','#ffffff','#202124'];
+function syncAnnotationView(){
+  if(!window.AIPhotoAnnotation)return;
+  if(!state.originalSrc){AIPhotoAnnotation.setEnabled(false);return}
+  const scale=Number.isFinite(state.zoom)?state.zoom:currentViewScale();
+  AIPhotoAnnotation.setSize(state.width,state.height,scale);
+  AIPhotoAnnotation.setEnabled(state.mode==='annotation');
+  AIPhotoAnnotation.setTool(state.annotationTool);
+  AIPhotoAnnotation.setStyle({color:state.annotationColor,strokeWidth:state.annotationStroke});
+}
+function startAnnotation(){
+  if(!state.originalSrc)return;
+  if(state.mode==='manual-split')stopManualSplit();
+  if(state.mode==='mask-paint'){state.maskLayerId=null;renderMaskOverlay()}
+  state.mode='annotation';state.compareOriginal=false;state.localSelection=null;
+  $('#selectionRect').style.display='none';
+  $('#stage').classList.add('annotating');
+  captureHistory();
+  syncAnnotationView();
+  renderToolbar();renderProperties();
+}
+function stopAnnotation(){
+  if(state.mode!=='annotation')return;
+  state.mode=null;
+  $('#stage').classList.remove('annotating');
+  syncAnnotationView();
+  renderToolbar();renderProperties();
+}
+function annotationChanged(){
+  addHistory('标注');
+  captureHistory();
+  markDirty();
+  if(state.mode==='annotation'){const meta=$('#properties .panel-meta');if(meta)meta.textContent=(AIPhotoAnnotation.count()||0)+' 个'}
+}
+function mountAnnotation(){
+  if(!window.AIPhotoAnnotation)return;
+  AIPhotoAnnotation.mount({stageEl:$('#stage'),width:Math.max(1,state.width||1),height:Math.max(1,state.height||1),scale:1,onChange:annotationChanged});
+  AIPhotoAnnotation.setTool(state.annotationTool);
+  AIPhotoAnnotation.setStyle({color:state.annotationColor,strokeWidth:state.annotationStroke});
+}
+function setAnnotationStyle(style){
+  if(style.color)state.annotationColor=style.color;
+  if(Number(style.strokeWidth)>0)state.annotationStroke=Number(style.strokeWidth);
+  AIPhotoAnnotation.setStyle(style);
+  renderAnnotationProps();
+}
+function renderAnnotationProps(){
+  const box=$('#properties');
+  const target=selectedImageLayer();
+  const tools=[['select','选择'],['line','直线'],['rect','矩形'],['ellipse','椭圆'],['arrow','箭头'],['freehand','画笔']];
+  box.innerHTML='<div class="panel-head"><span class="panel-title">标注</span><span class="panel-meta">'+(AIPhotoAnnotation.count()||0)+' 个</span></div>'
+    +'<div class="annotation-target">标注对象：'+escapeHtml(target?target.name:'未选中图层')+'</div>'
+    +'<div class="annotation-tools">'+tools.map(([id,label])=>'<button type="button" class="btn'+(state.annotationTool===id?' selected':'')+'" data-anno-tool="'+id+'">'+label+'</button>').join('')+'</div>'
+    +'<div class="section-title"><span>颜色</span></div>'
+    +'<div class="annotation-colors">'+ANNOTATION_PRESET_COLORS.map(c=>'<button type="button" class="annotation-swatch'+(state.annotationColor.toLowerCase()===c?' selected':'')+'" data-anno-color="'+c+'" style="background:'+c+'" aria-label="标注颜色 '+c+'"></button>').join('')
+    +'<input type="color" id="annoColor" value="'+escapeHtml(state.annotationColor)+'" aria-label="自定义标注颜色"></div>'
+    +'<div class="slider-row"><label><span>线宽</span><span id="annoStrokeLabel">'+state.annotationStroke+'</span></label><input type="range" id="annoStroke" min="1" max="20" step="1" value="'+state.annotationStroke+'"></div>'
+    +'<div class="adjust-bar workbench-button-row"><button class="btn" id="annoUndo">撤销</button><button class="btn" id="annoDelete">删除选中</button><button class="btn" id="annoClear">清空</button><button class="btn" id="annoExit">退出</button></div>';
+  $$('[data-anno-tool]').forEach(btn=>btn.onclick=()=>{
+    state.annotationTool=btn.dataset.annoTool;
+    AIPhotoAnnotation.setTool(state.annotationTool);
+    renderAnnotationProps();
+  });
+  $$('[data-anno-color]').forEach(btn=>btn.onclick=()=>setAnnotationStyle({color:btn.dataset.annoColor}));
+  $('#annoColor').oninput=e=>{
+    state.annotationColor=e.target.value;
+    AIPhotoAnnotation.setStyle({color:state.annotationColor});
+    $$('[data-anno-color]').forEach(b=>b.classList.toggle('selected',b.dataset.annoColor.toLowerCase()===state.annotationColor.toLowerCase()));
+  };
+  $('#annoStroke').oninput=e=>{
+    state.annotationStroke=Number(e.target.value);
+    $('#annoStrokeLabel').textContent=state.annotationStroke;
+    AIPhotoAnnotation.setStyle({strokeWidth:state.annotationStroke});
+  };
+  $('#annoUndo').onclick=()=>AIPhotoAnnotation.undo();
+  $('#annoDelete').onclick=()=>AIPhotoAnnotation.deleteSelected();
+  $('#annoClear').onclick=()=>AIPhotoAnnotation.clear();
+  $('#annoExit').onclick=stopAnnotation;
+}
 function renderToolbar(){
   $('#documentName').textContent=state.originalName||'未命名项目';
   $('#documentInfo').textContent=state.originalSrc?state.width+' × '+state.height+' px':'';
   const actions=$('#contextActions'),compare=$('#compareBtn');
   const manual=state.mode==='manual-split';
-  compare.disabled=!state.originalSrc||manual;
+  compare.disabled=!state.originalSrc||manual||state.mode==='annotation';
   compare.classList.toggle('selected',!!state.compareOriginal);
   compare.setAttribute('aria-pressed',String(!!state.compareOriginal));
   compare.title=state.compareOriginal?'返回当前编辑状态':'对比原图';
@@ -1090,13 +1346,15 @@ function renderToolbar(){
   actions.innerHTML=(state.analyzed?'<button class="btn" id="analyzeBtn">重新分析</button>':'<button class="btn primary" id="analyzeBtn">AI 分析</button>')
     +'<button class="btn" id="customAnalysisBtn">自定义分析</button>'
     +'<button class="btn" id="manualSplitBtn" aria-pressed="'+manual+'">框选拆分</button>'
-    +(state.analyzed?'<button class="btn" id="explodeBtn">图层爆炸</button>':'');
+    +(state.analyzed?'<button class="btn" id="explodeBtn">图层爆炸</button>':'')
+    +'<button class="btn'+(state.mode==='annotation'?' selected':'')+'" id="annotateBtn">标注</button>';
   $('#analyzeBtn').onclick=()=>{if(manual)stopManualSplit();analyzeImage()};
   $('#customAnalysisBtn').onclick=()=>{if(manual)stopManualSplit();openCustomAnalysis()};
   const manualButton=$('#manualSplitBtn');
   manualButton.classList.toggle('selected',manual);
   manualButton.onclick=()=>manual?stopManualSplit():startManualSplit();
-  if(state.analyzed)$('#explodeBtn').onclick=()=>{if(manual)stopManualSplit();explodeLayers()}
+  if(state.analyzed)$('#explodeBtn').onclick=()=>{if(manual)stopManualSplit();explodeLayers()};
+  $('#annotateBtn').onclick=()=>state.mode==='annotation'?stopAnnotation():startAnnotation();
 }
 function toggleOriginalComparison(){
   if(!state.originalSrc)return;
@@ -1262,7 +1520,7 @@ function renderStage(){
   stage.classList.toggle('result-mode',!state.compareOriginal);
   $('#originalImg').src=manual?manualSplitSource?.src||state.originalSrc:state.originalSrc;
   $('#originalImg').style.display=showOriginal?'block':'none';
-  renderLayerStack();fitStage()
+  renderLayerStack();fitStage();syncAnnotationView()
 }
 function currentViewScale(){const area=$('#canvasArea');if(!area||!state.width||!state.height)return 1;return Math.max(.01,Math.min((area.clientWidth-70)/state.width,(area.clientHeight-70)/state.height))}
 function positionStage(){
@@ -1274,6 +1532,7 @@ function positionStage(){
   const wrap=$('#stageWrap'),stage=$('#stage');
   wrap.style.width=width+'px';stage.style.width='100%';stage.style.height=height+'px';
   wrap.style.left=left+'px';wrap.style.top=top+'px';
+  if(window.AIPhotoAnnotation)AIPhotoAnnotation.syncView(scale);
   return {scale,width,height,left,top}
 }
 function fitStage(){
@@ -1750,7 +2009,7 @@ function renderLayers(){
     const selected=state.selectedLayers.has(l.id);
     const group=l.type==='group',expanded=group&&!state.collapsedGroups.has(l.id);
     const thumb=group?layerGroupControls(l,expanded):l.type==='image'?
-      '<img class="mini-thumb" src="'+l.src+'">':'<span class="mini-thumb" style="display:grid;place-items:center">∿</span>';
+      '<img class="mini-thumb" src="'+l.src+'">':'<span class="mini-thumb" data-adjustment="'+escapeHtml(l.adjustment)+'" style="display:grid;place-items:center">∿</span>';
     let html=`<div class="layer-row ${selected?'selected':''} ${l.type==='group'?'group-row':''}" data-layer="${l.id}" data-depth="${depth}" style="padding-left:${10+depth*20}px">${layerVisibilityButton(l)}${thumb}<span class="name"><span class="rename-label" title="双击重命名">${escapeHtml(l.name)}</span></span>${l.type==='adjustment'?'<span class="badge">'+(l.clip?'剪切':'全局')+'</span>':''}</div>`;
     if(expanded&&l.children)html+=l.children.map(c=>row(c,depth+1)).join('');
     return html
@@ -1964,6 +2223,7 @@ function bindTransformActions(l){
   })
 }
 function renderProperties(){
+  if(state.mode==='annotation'){renderAnnotationProps();return}
   if(state.mode==='mask-paint'&&(state.selectedLayers.size!==1||!state.selectedLayers.has(state.maskLayerId)||!flattenLayers().some(l=>l.id===state.maskLayerId&&isLayerVisible(l)))){
     state.mode=null;state.maskLayerId=null;renderMaskOverlay()
   }
@@ -2213,6 +2473,7 @@ async function ensureMaskCanvas(l){
   return c
 }
 async function startMaskPaint(l){
+  if(state.mode==='annotation')stopAnnotation();
   if(maskStrokeSession&&maskStrokeSession.layer!==l)cancelMaskStrokeSession();
   if(!isLayerVisible(l)){toast('请先显示该图层');return}
   const imageLayer=l.type==='image';
@@ -2550,15 +2811,16 @@ function historySnapshot(){
     ...state.projectFields,originalSrc:state.originalSrc,originalName:state.originalName,width:state.width,height:state.height,
     analyzed:state.analyzed,analysisLayerId:state.analysisLayerId,exploded:state.exploded,view:'result',elements:state.elements,
     layers:state.layers,zoom:state.zoom,references:state.references,batch:state.batch||undefined,
+    annotations:window.AIPhotoAnnotation?AIPhotoAnnotation.serialize():null,
     extensions:state.projectExtensions||{}
   })
 }
 function projectModel(project){
   const {
     originalSrc,originalName,width,height,analyzed,analysisLayerId,exploded,view,elements,layers,zoom,references,
-    history,panX,panY,collapsedGroups,selectedLayerIds,compareOriginal,batch,extensions,...projectFields
+    annotations,history,panX,panY,collapsedGroups,selectedLayerIds,compareOriginal,batch,extensions,...projectFields
   }=project;
-  return {originalSrc,originalName,width,height,analyzed,analysisLayerId,exploded,view,elements,layers,zoom,references,projectFields}
+  return {originalSrc,originalName,width,height,analyzed,analysisLayerId,exploded,view,elements,layers,zoom,references,annotations,projectFields}
 }
 function captureHistory(){if(!pendingHistorySnapshot)pendingHistorySnapshot=historySnapshot()}
 function addHistory(label){
@@ -2596,6 +2858,7 @@ function restoreHistorySnapshot(snapshot){
       }else layer._maskVersion=(layer._maskVersion||0)+1
     }
   }
+  if(window.AIPhotoAnnotation)AIPhotoAnnotation.load(restored.annotations);
   renderAll();
   if(state.mode==='mask-paint'){renderMaskOverlay();updateBrushCursor(state.lastPointer)}
   markDirty()
@@ -2679,7 +2942,7 @@ function bindHistoryCapture(){
 async function handleFiles(files){const imgs=[...files].filter(f=>f.type.startsWith('image/'));if(!imgs.length)return;captureHistory();let first=!state.originalSrc;for(const file of imgs){const src=await readFile(file);const img=await loadImage(src);if(first){state.originalSrc=src;state.originalName=file.name;state.width=img.naturalWidth;state.height=img.naturalHeight;state.layers=[];state.elements=[];state.analyzed=false;state.analysisLayerId=null;state.exploded=false;state.view='result';state.compareOriginal=false;state.zoom=null;state.panX=0;state.panY=0;first=false}const isSource=state.layers.length===0&&src===state.originalSrc;const maxW=state.width*.6,maxH=state.height*.6;const s=Math.min(maxW/img.naturalWidth,maxH/img.naturalHeight,1);const w=img.naturalWidth*s,h=img.naturalHeight*s;const layer={id:uid('layer'),name:file.name.replace(/\.[^.]+$/,''),type:'image',src,naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,sourceImage:isSource,x:isSource?0:(state.width-w)/2,y:isSource?0:(state.height-h)/2,scale:1,scaleX:1,scaleY:1,rotation:0,flipX:false,flipY:false,opacity:1,visible:true,locked:false,versions:[{src,label:'导入版本',time:Date.now()}]};state.layers.unshift(layer);state.selectedLayers=new Set([layer.id])}addHistory('导入 '+imgs.length+' 张图片');renderAll();toast('已导入 '+imgs.length+' 张图片')}
 function readFile(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file)})}
 const _imgCache=new Map();function loadImage(src){const hit=_imgCache.get(src);if(hit){if(hit.complete&&hit.naturalWidth)return Promise.resolve(hit);return new Promise((res,rej)=>{hit.addEventListener('load',()=>res(hit),{once:true});hit.addEventListener('error',()=>rej(new Error('image load failed')),{once:true})})}const i=new Image();_imgCache.set(src,i);return new Promise((res,rej)=>{i.onload=()=>res(i);i.onerror=()=>{_imgCache.delete(src);rej(new Error('image load failed'))};i.src=src})}
-function renderAll(){renderToolbar();renderStage();renderBoxes();renderLayers();renderProperties();renderHistory();renderMaskOverlay();updateApiStatus();$('#saveProjectTop').disabled=!hasProject();if(!hasProject())updateSaveStatus('','尚无项目');else if(state.dirty)updateSaveStatus('dirty','未保存')}
+function renderAll(){renderToolbar();renderStage();renderBoxes();renderLayers();renderProperties();renderHistory();renderMaskOverlay();syncAnnotationView();updateApiStatus();$('#saveProjectTop').disabled=!hasProject();if(!hasProject())updateSaveStatus('','尚无项目');else if(state.dirty)updateSaveStatus('dirty','未保存')}
 function apiErrorMessage(status,data,fallback){const raw=data?.error?.message||data?.error||data?.message;const text=typeof raw==='string'?raw:raw?JSON.stringify(raw):'';if(status===401&&/api\.responses\.write|insufficient permissions|missing scopes/i.test(text))return 'OpenAI 鉴权失败：当前 API Key 缺少 api.responses.write 权限。请在 OpenAI 后台为受限 Key 添加该权限，或改用账号授权。';if(status===401)return 'OpenAI 鉴权失败：API Key 无效、已过期，或无权访问当前项目/模型。';if(status===403)return 'OpenAI 拒绝访问：当前账号或 API Key 没有使用该模型/项目的权限。';if(status===429)return 'OpenAI 请求过于频繁或额度不足，请稍后重试并检查账户额度。';return fallback+(text?'：'+text:'')}
 async function localServiceRequest(path,body={},signal){
   const desktop=window.AIPhotoDesktop;
@@ -3385,7 +3648,7 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
     const body=asyncGrsai?{
       model:payload.model,prompt:payload.prompt,images:payload.image,
       aspectRatio:payload.aspectRatio||sourceAspectRatio||'auto',imageSize:outputImageSize,replyType:'async'
-    }:payload;
+    }:payload.markup?{...payload,images:payload.image,image:undefined}:payload;
     const response=await fetch(config.imageUrl,{
       method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body),signal:submitSignal
     });
@@ -3761,6 +4024,7 @@ async function runCustomSplit(source,prompts,multiple,config,options){
 }
 let manualSplitSource=null;
 async function startManualSplit(){
+  if(state.mode==='annotation')stopAnnotation();
   const source=splitSource();
   if(!source.originalSrc)return;
   try{await prepareSplitSource(source)}
@@ -3867,7 +4131,7 @@ function makeImageLayer(name,src){return {id:uid('layer'),name,type:'image',src,
 function startLocalSelection(){const layer=flattenLayers().find(l=>state.selectedLayers.has(l.id)&&l.type==='image');if(!layer){toast('请先选择一个图像图层');return}state.mode='local-select';state.view='result';state.compareOriginal=false;renderAll();toast('在画布上拖出需要重新生成的区域')}
 function bindReferenceImages(){
   const root=$('#referenceAttachments'),input=$('#modalRefs'),list=$('#referenceList');
-  const controller=new AbortController(),entries=[];
+  const controller=new AbortController(),entries=[];let markupPng=null;
   let disposed=false,busy=false,dragDepth=0;
   const render=()=>{
     list.innerHTML=entries.map((entry,index)=>'<figure class="reference-card"><img draggable="false" src="'+entry.url+'" alt="'+escapeHtml(entry.file.name)+'"><figcaption title="'+escapeHtml(entry.file.name)+'">'+escapeHtml(entry.file.name)+'</figcaption><button type="button" class="reference-remove" data-remove-reference="'+index+'" aria-label="移除参考图 '+escapeHtml(entry.file.name)+'" '+(busy?'disabled':'')+'>×</button></figure>').join('');
@@ -3916,9 +4180,30 @@ function bindReferenceImages(){
   };
   return {
     getEntries:()=>entries.map(({file,clipboardTime})=>({file,clipboardTime})),
+    addFiles,
+    setMarkup:value=>{markupPng=value},
+    getMarkup:()=>markupPng,
     isActive:()=>!disposed,
     setBusy:value=>{busy=value;root.querySelectorAll('button,input').forEach(control=>control.disabled=value)}
   }
+}
+function dataUrlToFile(dataUrl,name){
+  const [header,encoded]=String(dataUrl).split(',');
+  const mime=/data:([^;]+)/.exec(header||'')?.[1]||'image/png';
+  const binary=atob(encoded||''),bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  return new File([bytes],name,{type:mime})
+}
+function annotationMarkupMode(){
+  const config=loadConfig();
+  return !!config.imageModel&&/gpt-image-2\.(5|6)/i.test(config.imageModel)&&!isGrsaiGenerateUrl(config.imageUrl||'')
+}
+async function annotationCompositeBase(layer){
+  if(layer&&layer.type==='image'&&layer.src){
+    const preview=layerPreviewVersion(layer);
+    return layerCanvas(layer,null,{source:preview?preview.src:layer.src,imageMask:false})
+  }
+  return state.originalSrc
 }
 function rememberReferences(entries,images){
   if(!images.length)return [];
@@ -3945,9 +4230,32 @@ async function openPromptModal(layer,localBox,elementContext=null,presetPrompt='
         +'<option value="none"'+selected('none')+'>不上传背景</option></select></div>';
     }
   }
-  openModal(`<h2>${title}</h2><div class="modal-row"><label>作用对象</label><input value="${escapeHtml(name)}" readonly></div><div class="modal-row"><label for="promptText">生成提示词</label><textarea id="promptText"></textarea></div>${backgroundChoiceHtml}<div class="modal-row"><label>参考图</label><div class="reference-attachments" id="referenceAttachments"><div class="reference-add"><button type="button" class="btn" id="chooseRefs">添加图片</button><span class="small">拖入图片或 Ctrl+V 粘贴</span></div><input type="file" id="modalRefs" accept="image/*" multiple hidden><div class="reference-list" id="referenceList"></div></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="runPrompt">生成</button></div>`);
+  openModal(`<h2>${title}</h2><div class="modal-row"><label>作用对象</label><input value="${escapeHtml(name)}" readonly></div><div class="modal-row"><label for="promptText">生成提示词</label><textarea id="promptText"></textarea></div>${backgroundChoiceHtml}<div class="modal-row"><label>参考图</label><div class="reference-attachments" id="referenceAttachments"><div class="reference-add"><button type="button" class="btn" id="chooseRefs">添加图片</button><button type="button" class="btn" id="addAnnotationRef">使用标注图</button><span class="small">拖入图片或 Ctrl+V 粘贴</span></div><input type="file" id="modalRefs" accept="image/*" multiple hidden><div class="reference-list" id="referenceList"></div></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="runPrompt">生成</button></div>`);
   if(presetPrompt){const promptInput=$('#promptText');promptInput.value=presetPrompt;promptInput.focus();promptInput.setSelectionRange(presetPrompt.length,presetPrompt.length)}
   const attachments=bindReferenceImages(),runButton=$('#runPrompt');
+  const addAnnotation=$('#addAnnotationRef');
+  if(addAnnotation){
+    addAnnotation.disabled=!layer||!window.AIPhotoAnnotation?.hasContent();
+    addAnnotation.onclick=async()=>{
+      if(!window.AIPhotoAnnotation?.hasContent())return;
+      try{
+        const first=!localBox?await loadImage(layer.src).catch(()=>null):null;
+        const canMarkup=annotationMarkupMode()&&first&&first.naturalWidth===state.width&&first.naturalHeight===state.height;
+        if(canMarkup){
+          const transparent=AIPhotoAnnotation.toTransparentPng();
+          if(!transparent)throw new Error('标注层为空');
+          attachments.setMarkup(transparent);
+          toast('已附加标注叠加层（markup）');
+        }else{
+          const composite=await AIPhotoAnnotation.toCompositePng(await annotationCompositeBase(layer));
+          if(!composite)throw new Error('标注图生成失败');
+          attachments.addFiles([dataUrlToFile(composite,'标注图.png')]);
+          attachments.setMarkup(null);
+          toast('已添加标注参考图');
+        }
+      }catch(error){toast('标注图生成失败：'+error.message)}
+    }
+  }
   const session=projectSession;
   runButton.onclick=async()=>{
     const prompt=$('#promptText').value,entries=attachments.getEntries();
@@ -3961,8 +4269,9 @@ async function openPromptModal(layer,localBox,elementContext=null,presetPrompt='
     }
     if(!attachments.isActive()||session!==projectSession)return;
     const referenceIds=rememberReferences(entries,images);
+    const markup=attachments.getMarkup();
     closeModal();
-    if(layer)await regenerateLayer(layer,localBox,prompt,images,referenceIds,null,backgroundChoice);
+    if(layer)await regenerateLayer(layer,localBox,prompt,images,referenceIds,null,backgroundChoice,null,markup);
     else if(elementContext?.length){
       try{await generateElementContext(elementContext,prompt,images,referenceIds);if(session===projectSession)toast('已按选中元素生成图层')}
       catch(e){toast('生成失败：'+e.message)}
@@ -3980,7 +4289,7 @@ function openPreset(presetId){
   if(!prompt){toast('预设“'+found.preset.name+'”尚未配置提示词');return}
   openPromptModal(layer,null,null,prompt)
 }
-async function regenerateLayer(layer,box,prompt,references=[],referenceIds=[],resume=null,backgroundChoice=null){
+async function regenerateLayer(layer,box,prompt,references=[],referenceIds=[],resume=null,backgroundChoice=null,markup=null){
   if(!layer)return;
   const config=loadConfig(),session=projectSession;
   if(!config.imageUrl||!config.imageKey){toast('请先在 API 设置中配置 Banana 3 生图接口');openSettings();return}
@@ -4003,12 +4312,12 @@ async function regenerateLayer(layer,box,prompt,references=[],referenceIds=[],re
     const retry=resuming?null:async()=>{
       if(session!==projectSession)throw new Error('当前项目已切换，无法重试');
       if(findLayerLocation(layer.id)?.layer!==layer)throw new Error('原图层已不存在，无法重试');
-      return regenerateLayer(layer,box,prompt,references,referenceIds,null,backgroundChoice);
+      return regenerateLayer(layer,box,prompt,references,referenceIds,null,backgroundChoice,markup);
     };
     const {src,info,image,localEdit}=await withGenerationTask(effectiveBox?'局部生成':'AI 生成',task=>{
       currentTask=task;
       if(resuming)task.pendingId=resumeId;
-      return requestRegenerate(layer,effectivePrompt,references,task,resumeTaskId,backgroundChoice,localPlan)
+      return requestRegenerate(layer,effectivePrompt,references,task,resumeTaskId,backgroundChoice,localPlan,markup)
     },{retry});
     if(session!==projectSession||findLayerLocation(layer.id)?.layer!==layer)return;
     if(localPlan&&localEdit?.maskSrc){
@@ -4157,7 +4466,7 @@ async function buildLocalGenerationPlan(layer,box){
   for(let i=3;i<data.length;i+=4)if(data[i]<255){cropHasTransparency=true;break}
   return {...crop,sourceWidth:sw,sourceHeight:sh,sourceImage,cropCanvas,cropSrc:cropCanvas.toDataURL('image/png'),cropHasTransparency};
 }
-async function requestRegenerate(layer,prompt,references,task,resumeTaskId,backgroundChoice=null,localPlan=null){
+async function requestRegenerate(layer,prompt,references,task,resumeTaskId,backgroundChoice=null,localPlan=null,markup=null){
   const config=loadConfig();
   try{
     const editable=!isBackgroundLayer(layer)&&!isSourceLayer(layer)&&layer.batchRole!=='background';
@@ -4193,6 +4502,14 @@ async function requestRegenerate(layer,prompt,references,task,resumeTaskId,backg
       };
       if(splitLayer){payload.background='transparent';payload.output_format='png'}
       if(localPlan)payload.aspectRatio=localPlan.ratioLabel;
+      if(markup&&/gpt-image-2\.(5|6)/i.test(payload.model||'')&&!isGrsaiGenerateUrl(config.imageUrl||'')){
+        const first=await loadImage(payload.image[0]).catch(()=>null);
+        if(first&&first.naturalWidth===state.width&&first.naturalHeight===state.height){
+          payload.markup={image_url:markup};
+          delete payload.mask;delete payload.input_fidelity;
+          payload.prompt+='\n按图上的标注位置修改，并在结果中去掉所有标注标记。';
+        }
+      }
       const result=await generateImageWithTask(config,payload,task,layer.name,resumeTaskId?{resumeTaskId}:undefined);
       if(localPlan){
         if(splitLayer&&localPlan.cropHasTransparency){
@@ -5244,6 +5561,7 @@ function applyProject(p,savedAt,metadata={},directory=null){
     historyPreview:null,historyPreviewLayerId:null,localSelection:null,maskLayerId:null,maskBrush:24,maskBrushOpacity:1,maskBrushFeather:6,maskTool:'paint',mode:null,
     compareOriginal:!!p.compareOriginal,dirty:false,revision:0
   });
+  if(window.AIPhotoAnnotation)AIPhotoAnnotation.load(p.annotations);
   generationTasks=generationTasks.filter(task=>task.owner!=='edit');
   pendingGenerationRuns=new Set();
   pendingGenerations=pendingGenerationEntries(metadata?.pendingGenerations);
@@ -5544,7 +5862,7 @@ function bindEditShortcuts(){
     }
   })
 }
-function bindUI(){$('#chooseImages').onclick=()=>$('#fileInput').click();$('#chooseFolder').onclick=()=>$('#folderInput').click();$('#fileInput').onchange=e=>handleFiles(e.target.files);$('#folderInput').onchange=e=>handleFiles(e.target.files);$('#newLayerBtn').onclick=()=>openModal(`<h2>新建图层</h2><div class="preset-grid"><button class="preset-btn" id="blankLayer">空白图层</button><button class="preset-btn" id="uploadLayer">上传图片</button></div><div class="modal-actions"><button class="btn" data-close>取消</button></div>`);$('#newGroupBtn').onclick=newGroup;$('#ungroupBtn').onclick=ungroupSelectedLayers;$('#mergeLayersBtn').onclick=()=>mergeSelectedLayers();$('#deleteSelectedBtn').onclick=deleteSelectedLayers;$('#settingsBtn').onclick=openSettings;$('#exportMenu').onclick=openExportMenu;$$('[data-adjust]').forEach(b=>b.onclick=()=>addAdjustment(b.dataset.adjust));$('#zoomIn').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current+.1,.05,8);fitStage()};$('#zoomOut').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current-.1,.05,8);fitStage()};$('#fitBtn').onclick=()=>{state.zoom=null;resetStagePan();fitStage()};$('#actualSizeBtn').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#zoomLabel').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#checkerBtn').onclick=()=>{$('#stage').classList.toggle('result-mode');toast('已切换透明背景显示')};$('#modalBackdrop').onclick=e=>{if(e.target===$('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(state.mode==='manual-split'){stopManualSplit();return}state.selectedElements.clear();state.selectedLayers.clear();state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderBoxes();renderLayers();renderProperties()}else if((e.key==='Delete'||e.key==='Backspace')&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop').classList.contains('open')&&generationWorkspace()==='edit'&&state.selectedLayers.size){e.preventDefault();[...state.selectedLayers].forEach(deleteLayer)}});let dragDepth=0;const batchWorkspaceActive=()=>generationWorkspace()!=='edit';document.addEventListener('dragenter',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth++;$('#dropOverlay').classList.add('show')});document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('dragleave',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth--;if(dragDepth<=0)$('#dropOverlay').classList.remove('show')});document.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#dropOverlay').classList.remove('show');if(batchWorkspaceActive())return;handleFiles(e.dataTransfer.files)});window.addEventListener('resize',()=>{if(batchWorkspaceActive())return;fitStage()});bindModalDynamic();bindCanvas()}
+function bindUI(){$('#chooseImages').onclick=()=>$('#fileInput').click();$('#chooseFolder').onclick=()=>$('#folderInput').click();$('#fileInput').onchange=e=>handleFiles(e.target.files);$('#folderInput').onchange=e=>handleFiles(e.target.files);$('#newLayerBtn').onclick=()=>openModal(`<h2>新建图层</h2><div class="preset-grid"><button class="preset-btn" id="blankLayer">空白图层</button><button class="preset-btn" id="uploadLayer">上传图片</button></div><div class="modal-actions"><button class="btn" data-close>取消</button></div>`);$('#newGroupBtn').onclick=newGroup;$('#ungroupBtn').onclick=ungroupSelectedLayers;$('#mergeLayersBtn').onclick=()=>mergeSelectedLayers();$('#deleteSelectedBtn').onclick=deleteSelectedLayers;$('#settingsBtn').onclick=openSettings;$('#exportMenu').onclick=openExportMenu;$$('[data-adjust]').forEach(b=>b.onclick=()=>addAdjustment(b.dataset.adjust));$('#zoomIn').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current+.1,.05,8);fitStage()};$('#zoomOut').onclick=()=>{const current=Number.isFinite(state.zoom)?state.zoom:currentViewScale();state.zoom=clamp(current-.1,.05,8);fitStage()};$('#fitBtn').onclick=()=>{state.zoom=null;resetStagePan();fitStage()};$('#actualSizeBtn').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#zoomLabel').onclick=()=>{state.zoom=1;resetStagePan();fitStage()};$('#checkerBtn').onclick=()=>{$('#stage').classList.toggle('result-mode');toast('已切换透明背景显示')};$('#modalBackdrop').onclick=e=>{if(e.target===$('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();if(state.mode==='annotation'){stopAnnotation();return}if(state.mode==='manual-split'){stopManualSplit();return}state.selectedElements.clear();state.selectedLayers.clear();state.mode=null;state.maskLayerId=null;renderMaskOverlay();renderBoxes();renderLayers();renderProperties()}else if((e.key==='Delete'||e.key==='Backspace')&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop').classList.contains('open')&&generationWorkspace()==='edit'){if(state.mode==='annotation'){e.preventDefault();AIPhotoAnnotation.deleteSelected();return}if(state.selectedLayers.size){e.preventDefault();[...state.selectedLayers].forEach(deleteLayer)}}});let dragDepth=0;const batchWorkspaceActive=()=>generationWorkspace()!=='edit';document.addEventListener('dragenter',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth++;$('#dropOverlay').classList.add('show')});document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('dragleave',e=>{if(batchWorkspaceActive())return;e.preventDefault();dragDepth--;if(dragDepth<=0)$('#dropOverlay').classList.remove('show')});document.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('#dropOverlay').classList.remove('show');if(batchWorkspaceActive())return;handleFiles(e.dataTransfer.files)});window.addEventListener('resize',()=>{if(batchWorkspaceActive())return;fitStage()});bindModalDynamic();bindCanvas()}
 function bindModalDynamic(){document.addEventListener('click',e=>{if(e.target.id==='blankLayer'){closeModal();newBlankLayer()}if(e.target.id==='uploadLayer'){closeModal();$('#layerImageInput').click()}if(e.target.id==='expMerge'){}if(e.target.id==='exportMenu'){openExportMenu()}});$('#layerImageInput').onchange=async e=>{await handleFiles(e.target.files);e.target.value=''};const observer=new MutationObserver(()=>{const b=$('#exportMenu');if(b&&!b._bound){b._bound=true;b.onclick=openExportMenu}});observer.observe($('#contextActions'),{childList:true})}
 function selectedMovableLayers(){
   const targets=[];
@@ -5567,7 +5885,7 @@ function bindCanvas(){
   });
   stage.addEventListener('pointerleave',()=>{if(!drag){state.lastPointer=null;hideBrushCursor();updateElementHover(-1,-1)}});
   stage.addEventListener('pointermove',e=>{
-    if(spacePan||!state.originalSrc||state.compareOriginal||e.target.closest('#floatToolbar'))return;
+    if(spacePan||!state.originalSrc||state.compareOriginal||state.mode==='annotation'||e.target.closest('#floatToolbar'))return;
     const point=position(e);
     if(state.mode==='mask-paint'){state.lastPointer=point;updateBrushCursor(point)}
     if(drag?.type==='mask'){
@@ -5609,7 +5927,7 @@ function bindCanvas(){
     state.lastPointer=point;updateElementHover(point.x,point.y)
   });
   stage.addEventListener('pointerdown',e=>{
-    if(spacePan||e.button!==0||!state.originalSrc||state.compareOriginal||e.target.closest('#floatToolbar'))return;
+    if(spacePan||e.button!==0||!state.originalSrc||state.compareOriginal||state.mode==='annotation'||e.target.closest('#floatToolbar'))return;
     const point=position(e);
     if(state.mode==='mask-paint'){
       const layer=flattenLayers().find(l=>l.id===state.maskLayerId);
@@ -5743,7 +6061,7 @@ function bindCanvas(){
       Promise.resolve(AIPhotoBatchPanel.open()).catch(fail)
     }catch(error){fail(error)}
   };
-  applyBatchSchedulerConfig();bindSave();bindUI();bindHistoryCapture();bindEditShortcuts();$('#addPresetBtn').onclick=()=>openPresetEditor();renderSide();renderAll();
+  applyBatchSchedulerConfig();mountAnnotation();bindSave();bindUI();bindHistoryCapture();bindEditShortcuts();$('#addPresetBtn').onclick=()=>openPresetEditor();renderSide();renderAll();
   $('#apiStatus').onclick=()=>window.AIPhotoDesktop?window.open('https://chatgpt.com/settings/usage'):refreshGptQuota({force:true});
   refreshGptQuota();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshGptQuota()});

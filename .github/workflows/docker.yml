@@ -62,7 +62,7 @@ jobs:
             docker logs "$container"
             exit 1
           fi
-          for asset in batch-workbench.js batch-retouch.js project-storage.js png-metadata.js vendor/jszip.min.js; do
+          for asset in batch-workbench.js batch-retouch.js project-storage.js png-metadata.js annotation.js vendor/jszip.min.js vendor/konva.min.js; do
             grep -F "$asset" /tmp/aiphoto-index.html >/dev/null
             curl -fsS "http://127.0.0.1:8766/$asset" >/dev/null
           done

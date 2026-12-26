@@ -16,6 +16,13 @@
       "sha256": "a7e41c610e289c457f7f03e61ea9340a9e2d9aeba571b3ab64c5202a1bac779c",
       "size": 1010862,
       "target": "ag-psd.js"
+    },
+    "konva": {
+      "version": "10.14.0",
+      "url": "https://cdn.jsdelivr.net/npm/konva@10.14.0/konva.min.js",
+      "sha256": "e5d23c1d944b30795d309ef557691f7f6d35391946610154193c1ab994f6f49b",
+      "size": 197225,
+      "target": "konva.min.js"
     }
   },
   "targets": {

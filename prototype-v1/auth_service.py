@@ -59,6 +59,7 @@ PUBLIC_SCRIPT = re.compile(r"(?:vendor/)?[A-Za-z0-9][A-Za-z0-9._-]*\.js\Z")
 LOCAL_VENDORS = {
     "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js": "vendor/jszip.min.js",
     "https://cdn.jsdelivr.net/npm/ag-psd@34.2.6/dist/bundle.js": "vendor/ag-psd.js",
+    "https://cdn.jsdelivr.net/npm/konva@10.14.0/konva.min.js": "vendor/konva.min.js",
 }
 
 
