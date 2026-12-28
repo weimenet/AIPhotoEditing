@@ -246,12 +246,14 @@ async function exerciseAspectRegistration(){
   // Grsai 请求体：原图 3:4 时显式写 3:4，已有指定画幅不被覆盖。
   const src=mk(30,40);src.getContext('2d').fillRect(0,0,30,40);
   const source=src.toDataURL('image/png');
-  let sent='',explicit='';
+  let sent='',explicit='',tier='';
   const originalFetch=window.fetch;
   window.fetch=(url,options)=>{
     if(String(url)==='https://grsaiapi.com/v1/api/generate'){
       const body=JSON.parse(options.body);
-      if(body.prompt==='显式画幅测试')sent=body.aspectRatio;else if(body.prompt==='覆盖画幅测试')explicit=body.aspectRatio;
+      if(body.prompt==='显式画幅测试')sent=body.aspectRatio;
+      else if(body.prompt==='覆盖画幅测试')explicit=body.aspectRatio;
+      else if(body.prompt==='档位覆盖测试')tier=body.imageSize;
       return Promise.resolve(Response.json({status:'success',results:[{b64_json:source.split(',')[1]}]}))
     }
     return originalFetch(url,options)
@@ -259,9 +261,10 @@ async function exerciseAspectRegistration(){
   try{
     const config={imageUrl:'https://grsaiapi.com/v1/api/generate',imageKey:'k',imageModel:'nano-banana-3',serviceUrl:'http://127.0.0.1:9'};
     await postImageGeneration(config,{model:config.imageModel,image:[source],prompt:'显式画幅测试'},{model:config.imageModel});
-    await postImageGeneration(config,{model:config.imageModel,image:[source],prompt:'覆盖画幅测试',aspectRatio:'4:3'},{model:config.imageModel})
+    await postImageGeneration(config,{model:config.imageModel,image:[source],prompt:'覆盖画幅测试',aspectRatio:'4:3'},{model:config.imageModel});
+    await postImageGeneration(config,{model:config.imageModel,image:[source],prompt:'档位覆盖测试'},{model:config.imageModel},1,{imageSize:'4K'})
   }finally{window.fetch=originalFetch}
-  return {aligned,alignedNoBox,rejected,rejectedCandidate,rejectedMessage,sent,explicit,
+  return {aligned,alignedNoBox,rejected,rejectedCandidate,rejectedMessage,sent,explicit,tier,
     width:boxed?.width,height:boxed?.height,
     ratios:[grsaiAspectRatio(3024,4032),grsaiAspectRatio(2316,3088),grsaiAspectRatio(1600,1200),grsaiAspectRatio(100,300)],
     baseBounds,boxed:bounds(boxed||base)};
@@ -1488,6 +1491,199 @@ async function exerciseOutfitParallel() {
     recoverRemote:recover.remote?.id||null};
 }
 
+async function exerciseOutfitSizeAndRegroup(){
+  const api=AIPhotoOutfit,core=AIPhotoBatchEdit,host=$('#outfitWorkspace');
+  const dir=(root,name)=>root.getDirectoryHandle(name,{create:true});
+  const root=await dir(folderRoot,'档位与整组重生成'),a=await dir(root,'A'),b=await dir(root,'B');
+  const canvas=mk(100,120),ctx=canvas.getContext('2d');
+  ctx.fillStyle='#377';ctx.fillRect(0,0,100,120);
+  ctx.fillStyle='#a43';ctx.fillRect(20,10,60,85);
+  const png=await core.canvasBlob(canvas);
+  await putProjectFile(a,'参考上衣.png',png);
+  await putProjectFile(b,'底图一.png',png);
+  await putProjectFile(b,'底图二.png',png);
+  const until=async(test,timeout=12000)=>{
+    const end=Date.now()+timeout;
+    while(Date.now()<end){if(await test())return true;await new Promise(resolve=>setTimeout(resolve,25))}
+    return false;
+  };
+  const manifestOf=async store=>JSON.parse(await (await projectFileHandle(store,'批次.json')).getFile().then(file=>file.text()));
+  const jpegSize=async blob=>{
+    const img=await core.loadImage(await readFile(blob));
+    return [img.naturalWidth,img.naturalHeight].join('x');
+  };
+  const s1=api.outputSize(100,120,'1K'),s2=api.outputSize(100,120,'2K'),s4=api.outputSize(100,120,'4K');
+  const helperOk=api.imageSizes.join()==='1K,2K,4K'&&api.cleanSize('auto')===''&&
+    [s1.w,s1.h].join('x')==='853x1024'&&[s2.w,s2.h].join('x')==='1707x2048'&&
+    [s4.w,s4.h].join('x')==='3413x4096';
+  const requests=[],bodies=[],originalFetch=window.fetch,originalConfig=loadConfig;
+  const originalAnalyze=window.AIPhotoDesktop?.analyzeWithChatGpt,originalDifference=AIPhotoBatchSubject.subjectDifference;
+  let diffCalls=0;
+  AIPhotoBatchSubject.subjectDifference=(...args)=>{diffCalls++;return originalDifference(...args)};
+  if(window.AIPhotoDesktop)window.AIPhotoDesktop.analyzeWithChatGpt=async(kind,payload)=>({
+    result:payload.stage==='locate'?
+      (payload.prompt.includes('只审查，图1原底图')?{warning:''}:{subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false}):
+      {description:'红色上衣',proportions:'',insufficient:false}
+  });
+  const apiUrl='https://grsai.dakka.com.cn/v1/api/generate';
+  const resultUrl='https://grsai.dakka.com.cn/v1/api/result?';
+  const out=mk(100,120),paint=out.getContext('2d');
+  paint.drawImage(canvas,0,0);
+  paint.fillStyle='#347';paint.fillRect(27,18,40,45);
+  const generatedBase64=out.toDataURL('image/png').split(',')[1];
+  loadConfig=()=>({analysisMode:'local',imageUrl:apiUrl,imageKey:'test-key',imageModel:'nano-banana-3',
+    serviceUrl:'http://127.0.0.1:9',backgroundGeneration:false});
+  window.fetch=(url,options)=>{
+    const text=String(url);
+    if(text.endsWith('/api/batch-analyze')){
+      const body=JSON.parse(options.body);
+      const result=body.stage==='locate'?
+        (body.prompt.includes('只审查，图1原底图')?{warning:''}:{subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false}):
+        {description:'红色上衣',proportions:'',insufficient:false};
+      return Promise.resolve(Response.json({result}));
+    }
+    if(text===apiUrl){
+      const body=JSON.parse(options.body);
+      requests.push(body.imageSize);bodies.push(body);
+      return Promise.resolve(Response.json({id:'size-task',status:'queued'}));
+    }
+    if(text.startsWith(resultUrl))return Promise.resolve(Response.json({id:'size-task',status:'succeeded',results:[{b64_json:generatedBase64}]}));
+    return originalFetch(url,options);
+  };
+  try{
+  await host.ondrop({preventDefault(){},stopPropagation(){},dataTransfer:{items:[{getAsFileSystemHandle:async()=>root}]}});
+  const uiSizes=[...host.querySelectorAll('[data-action="size"]')].map(b=>b.textContent.trim());
+  const sizeUi=uiSizes.join()==='1K,2K,4K'&&!host.querySelector('[data-action="size"].selected')&&
+    host.textContent.includes('生成档位 · 回贴原图')&&!!host.querySelector('[data-action="regroup"]');
+  const pick=size=>host.querySelector('[data-action="size"][data-size="'+size+'"]').click();
+  pick('1K');
+  const [selected]=await api.scan(root);
+  const stored1k=selected.data.imageSize==='1K'&&!!host.querySelector('[data-action="size"][data-size="1K"].selected')&&
+    (await manifestOf(selected.store)).imageSize==='1K';
+  pick('1K');
+  const [cleared]=await api.scan(root);
+  const toggleOff=cleared.data.imageSize===''&&!host.querySelector('[data-action="size"].selected')&&
+    (await manifestOf(cleared.store)).imageSize===''&&host.textContent.includes('生成档位 · 回贴原图');
+  pick('1K');
+  const [p]=await api.scan(root);
+  // 整图生成必须保留模型返回的原始高分辨率成片，不再先缩回底图尺寸
+  let nativeOk=false;
+  try{
+    const big=mk(400,480),bctx=big.getContext('2d');
+    bctx.fillStyle='#357';bctx.fillRect(0,0,400,480);
+    bctx.fillStyle='#d94';bctx.fillRect(52,68,36,44);
+    const bigSrc=big.toDataURL('image/png'),bigImage=await core.loadImage(bigSrc);
+    const nativePatch=await core.makePatch(canvas,{key:'outfit',method:'generate',prompt:'',
+      polygon:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}]},{
+      fullFrame:true,imageSize:'2K',
+      generate:async()=>({src:bigSrc,image:bigImage,info:{model:'模拟'},prompt:'高清重建测试'})
+    });
+    nativeOk=nativePatch.mask===null&&nativePatch.output.width===400&&nativePatch.output.height===480&&
+      nativePatch.nativeSize?.width===400&&nativePatch.nativeSize?.height===480&&
+      !!nativePatch.fullFrame&&nativePatch.rawSize.width===400&&nativePatch.rawSize.height===480;
+  }catch(error){nativeOk=String(error)}
+  await api.controller({}).run([p]);
+  if(p.data.jobs.some(j=>j.status!=='done'))return {helperOk,sizeUi,toggleOff,stored1k,nativeOk,firstOk:false,regroupOk:false,
+    requests:requests.join(),debug:{error:p.error,analysis:p.data.analysis,jobs:p.data.jobs.map(j=>({name:j.name,status:j.status,error:j.error}))}};
+  const firstJob=p.data.jobs[0],secondJob=p.data.jobs[1];
+  const c1=await (await projectFileHandle(p.c,firstJob.output)).getFile();
+  const c2=await (await projectFileHandle(p.c,secondJob.output)).getFile();
+  const snap1=await readProjectFolder(await (await p.store.getDirectoryHandle('工程')).getDirectoryHandle(firstJob.resultId));
+  const outLayer=snap1.project.layers.find(layer=>layer.batchRole==='result');
+  const noMask1k=!outLayer.mask&&outLayer.versions.at(-1)?.label==='整图版本'&&diffCalls===0;
+  const firstOk=requests.join()==='1K,1K'&&p.data.jobs.every(j=>j.status==='done'&&j.imageSize==='1K'&&j.version===1)&&
+    bodies.slice(0,2).length===2&&bodies.slice(0,2).every(b=>b.prompt.includes('高清重建')&&b.prompt.includes('1K'))&&
+    await jpegSize(c1)==='853x1024'&&await jpegSize(c2)==='853x1024'&&
+    snap1.project.width===853&&snap1.project.height===1024&&
+    outLayer.naturalWidth===853&&outLayer.naturalHeight===1024&&noMask1k;
+  await AIPhotoOutfitPanel.load(root);
+  pick('2K');
+  const beforeRegroup=requests.length;
+  host.querySelector('[data-action="regroup"]').click();
+  await until(()=>!!$('#confirmRegroupBtn'));
+  const confirmText=$('#modal').textContent.includes('该组全部 2 张底图')&&$('#modal').textContent.includes('2K');
+  $('#confirmRegroupBtn').click();
+  const done=await until(async()=>{
+    try{
+      const [scan]=await api.scan(root);
+      return scan.data.jobs.every(j=>j.status==='done'&&j.version===2);
+    }catch{return false}
+  });
+  const [reloaded]=await api.scan(root);
+  const r1=reloaded.data.jobs[0],r2=reloaded.data.jobs[1];
+  const c1v2=await (await projectFileHandle(reloaded.c,r1.output)).getFile();
+  const c2v2=await (await projectFileHandle(reloaded.c,r2.output)).getFile();
+  const oldC=await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(reloaded.c,firstJob.output))&&
+    await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(reloaded.c,secondJob.output));
+  const snap2=await readProjectFolder(await (await reloaded.store.getDirectoryHandle('工程')).getDirectoryHandle(r1.resultId));
+  const snap2Result=snap2.project.layers.find(layer=>layer.batchRole==='result');
+  const noMask2k=!snap2Result.mask&&snap2Result.versions.at(-1)?.label==='整图版本'&&diffCalls===0;
+  const regroupOk=done&&confirmText&&requests.slice(beforeRegroup).join()==='2K,2K'&&noMask2k&&
+    reloaded.data.imageSize==='2K'&&!!host.querySelector('[data-action="size"][data-size="2K"].selected')&&
+    r1.version===2&&r2.version===2&&r1.imageSize==='2K'&&r2.imageSize==='2K'&&
+    r1.history.length===1&&r1.history[0].imageSize==='1K'&&r1.history[0].output===firstJob.output&&
+    r1.output==='AI-'+r1.name.replace(/\.png$/,'')+'--v2.jpg'&&
+    r2.output==='AI-'+r2.name.replace(/\.png$/,'')+'--v2.jpg'&&
+    await jpegSize(c1v2)==='1707x2048'&&await jpegSize(c2v2)==='1707x2048'&&
+    snap2.project.width===1707&&snap2.project.height===2048&&oldC&&
+    (await manifestOf(reloaded.store)).imageSize==='2K';
+  const beforeRedraw=requests.length,bodiesBefore=bodies.length;
+  host.querySelector('[data-action="regroup"]').click();
+  await until(()=>!!$('#regroupPrompt'));
+  $('#regroupPrompt').value='把整张图改成黑白电影风格';
+  $('#confirmRegroupBtn').click();
+  const redrawDone=await until(async()=>{
+    try{
+      const [scan]=await api.scan(root);
+      return scan.data.jobs.every(j=>j.status==='done'&&j.version===3);
+    }catch{return false}
+  });
+  const redrawBodies=bodies.slice(bodiesBefore);
+  const [afterRedraw]=await api.scan(root);
+  const v3=await (await projectFileHandle(afterRedraw.c,afterRedraw.data.jobs[0].output)).getFile();
+  const redrawSnap=await readProjectFolder(await (await afterRedraw.store.getDirectoryHandle('工程')).getDirectoryHandle(afterRedraw.data.jobs[0].resultId));
+  const redrawResult=redrawSnap.project.layers.find(layer=>layer.batchRole==='result');
+  const noMaskRedraw=!redrawResult.mask&&redrawResult.versions.at(-1)?.label==='整图版本'&&diffCalls===0;
+  const redrawOk=redrawDone&&requests.slice(beforeRedraw).join()==='2K,2K'&&noMaskRedraw&&redrawBodies.length===2&&
+    redrawBodies.every(b=>b.prompt.includes('把整张图改成黑白电影风格')&&
+      !b.prompt.includes('图1是唯一编辑底图')&&b.prompt.includes('高清重建')&&
+      b.images.length===1&&b.imageSize==='2K')&&
+    await jpegSize(v3)==='1707x2048'&&afterRedraw.data.jobs.every(j=>j.imageSize==='2K');
+  // 取消档位后默认回贴原图：不弹档位选择窗，保持原图尺寸，不显示整图重绘提示词
+  pick('2K');
+  const [noSize]=await api.scan(root);
+  const toggledOff2=noSize.data.imageSize===''&&(await manifestOf(noSize.store)).imageSize===''&&
+    host.textContent.includes('生成档位 · 回贴原图');
+  const beforePaste=requests.length;
+  host.querySelector('[data-action="regroup"]').click();
+  await until(()=>!!$('#confirmRegroupBtn'));
+  const pasteUi=$('#modal h2').textContent==='批量重新生成该组图片'&&
+    $('#modal').textContent.includes('回贴到原图')&&!$('#regroupPrompt');
+  $('#confirmRegroupBtn').click();
+  const pasteDone=await until(async()=>{
+    try{
+      const [scan]=await api.scan(root);
+      return scan.data.jobs.every(j=>j.status==='done'&&j.version===4);
+    }catch{return false}
+  });
+  const [pasted]=await api.scan(root);
+  const pasteC=await (await projectFileHandle(pasted.c,pasted.data.jobs[0].output)).getFile();
+  const pasteSnap=await readProjectFolder(await (await pasted.store.getDirectoryHandle('工程')).getDirectoryHandle(pasted.data.jobs[0].resultId));
+  const pasteResult=pasteSnap.project.layers.find(layer=>layer.batchRole==='result');
+  const pasteMaskOk=pasteResult.mask?.startsWith('data:image/png;base64,')&&
+    pasteResult.versions.at(-1)?.label==='回贴版本'&&diffCalls===2;
+  const pasteBackOk=pasteUi&&pasteDone&&requests.slice(beforePaste).join()==='1K,1K'&&pasteMaskOk&&
+    pasted.data.jobs.every(j=>j.imageSize===''&&j.version===4&&j.history.length===3&&j.history[2].imageSize==='2K')&&
+    await jpegSize(pasteC)==='100x120'&&pasteSnap.project.width===100&&pasteSnap.project.height===120;
+  return {helperOk,nativeOk,sizeUi,toggleOff,stored1k,firstOk,noMask1k,noMask2k,noMaskRedraw,pasteMaskOk,
+    regroupOk,redrawOk,toggledOff2,pasteBackOk,diffCalls,requests:requests.join()};
+  }finally{
+    window.fetch=originalFetch;loadConfig=originalConfig;
+    AIPhotoBatchSubject.subjectDifference=originalDifference;
+    if(window.AIPhotoDesktop&&originalAnalyze)window.AIPhotoDesktop.analyzeWithChatGpt=originalAnalyze;
+  }
+}
+
 async function exerciseOutfitBusyUi() {
   const api=AIPhotoOutfit,core=AIPhotoBatchEdit,host=$('#outfitWorkspace');
   const dir=(root,name)=>root.getDirectoryHandle(name,{create:true});
@@ -1502,6 +1698,7 @@ async function exerciseOutfitBusyUi() {
   for(const [i,name] of names.entries())await putProjectFile(b,name,await make(['#456','#567','#678','#789'][i]));
   const [source]=await api.scan(root);
   source.data.analysis='并行界面分析';
+  source.data.imageSize='1K';
   const target={subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false,v:2};
   for(const item of source.data.jobs)item.target={...target};
   const named=Object.fromEntries(source.data.jobs.map(item=>[item.name,item]));
@@ -1547,7 +1744,7 @@ async function exerciseOutfitBusyUi() {
     const initialLabel=host.querySelector('[data-action="single"]')?.textContent.trim();
     host.querySelector('[data-action="single"]').click();
     const started=await until(()=>!!host.querySelector('.workspace-task-actions [data-action="pause"]')&&
-      host.querySelector('[data-job].active')?.dataset.status==='替换穿搭');
+      host.querySelector('[data-job].active')?.dataset.status==='整图生成');
     const activeButtonDisabled=host.querySelector('[data-action="single"]').disabled;
     clickJob('界面审查.png');
     const reviewLabel=host.querySelector('[data-job].active .batch-thumb-status').textContent;
@@ -1720,6 +1917,96 @@ async function exercisePortableStorage() {
     count,assetRefs:manifest.assetRefs.length,manifestContainsNoImageData:!JSON.stringify(manifest).includes('data:image/'),
     fullRoundTrip,legacyOk,draftOk,failureNotBlank,retriedSameFolder,diskOk,unknownRetained,zipOk,showsMissingScript
   };
+}
+
+async function exerciseSingleUpscale(){
+  if(generationWorkspace()!=='edit')await AIPhotoBatchPanel.close();
+  await newProject();
+  localStorage.removeItem('aiphoto_upscale_size');
+  const base=mk(80,60),ctx=base.getContext('2d');
+  ctx.fillStyle='#446688';ctx.fillRect(0,0,80,60);ctx.fillStyle='#cc8844';ctx.fillRect(10,10,26,30);
+  await handleFiles([new File([await AIPhotoBatchEdit.canvasBlob(base)],'单图超分.png',{type:'image/png'})]);
+  const beforeSrc=state.originalSrc;
+  const overlay=mk(80,60),octx=overlay.getContext('2d');
+  octx.fillStyle='#22aa44';octx.fillRect(0,0,80,60);
+  const top=makeImageLayer('顶层绿色',overlay.toDataURL('image/png'));
+  Object.assign(top,{naturalWidth:80,naturalHeight:60});
+  state.layers.unshift(top);state.selectedLayers=new Set([top.id]);renderAll();
+  const buttonExists=!!$('#upscaleBtn')&&$('#upscaleBtn').textContent.trim()==='整图超分';
+  const calls=[],originalGenerate=generateImageWithTask,originalConfig=loadConfig;
+  loadConfig=()=>({imageUrl:'https://grsaiapi.com/v1/api/generate',imageKey:'upscale-test-key',imageModel:'nano-banana-3',serviceUrl:'http://127.0.0.1:9'});
+  try{
+    generateImageWithTask=async(config,payload,task,target,options)=>{
+      calls.push({size:options?.imageSize,model:payload.model,prompt:payload.prompt,images:payload.image,target});
+      task.requests?.push({target,model:payload.model,prompt:payload.prompt,references:[]});
+      const out=mk(160,120),oc=out.getContext('2d');oc.fillStyle='#88aacc';oc.fillRect(0,0,160,120);
+      const src=out.toDataURL('image/png');
+      return {src,info:{model:payload.model,prompt:payload.prompt,time:new Date().toISOString()},image:await loadImage(src)};
+    };
+    $('#upscaleBtn').click();
+    const modalTitle=$('#modal h2')?.textContent;
+    const sizeButtons=$$('[data-upscale-size]').map(b=>b.dataset.upscaleSize).join(',');
+    const noDefault=!$$('[data-upscale-size]').some(b=>b.classList.contains('selected'))&&
+      $('#upscaleMode').textContent==='回贴原图';
+    // 未选档位直接提交：默认回贴到原图，画布尺寸与原图不变，新增带蒙版的回贴图层
+    $('#runUpscale').click();
+    for(let i=0;i<120&&state.layers.length<3;i++)await new Promise(resolve=>setTimeout(resolve,25));
+    const pasteSent=calls[0];
+    const pasteBackOk=pasteSent&&pasteSent.size===undefined&&
+      state.width===80&&state.height===60&&state.originalSrc===beforeSrc&&state.layers.length===3&&
+      state.layers[0].name==='回贴原图'&&state.layers[0].mask?.startsWith('data:image/png;base64,')&&
+      state.layers[0].naturalWidth===80&&state.layers[0].naturalHeight===60;
+    undoHistory();
+    const pasteUndoOk=state.width===80&&state.height===60&&state.layers.length===2&&state.originalSrc===beforeSrc;
+    $('#upscaleBtn').click();
+    $('[data-upscale-size="2K"]').click();
+    const remembered2k=localStorage.getItem('aiphoto_upscale_size')==='2K'&&
+      $('#upscaleMode').textContent==='整图生成';
+    $('#runUpscale').click();
+    for(let i=0;i<120&&state.width!==2048;i++)await new Promise(resolve=>setTimeout(resolve,25));
+    const sent=calls[1];
+    const sourcePixel=sent?await loadImage(sent.images[0]).then(img=>{
+      const c=mk(img.naturalWidth,img.naturalHeight),x=c.getContext('2d');x.drawImage(img,0,0);
+      return [...x.getImageData(40,30,1,1).data]
+    }):[];
+    const sourceOk=sourcePixel[0]===0x22&&sourcePixel[1]===0xaa&&sourcePixel[2]===0x44;
+    const applied=state.width===2048&&state.height===1536&&state.layers.length===1&&
+      state.layers[0].type==='image'&&state.layers[0].naturalWidth===2048&&state.layers[0].naturalHeight===1536&&
+      !state.layers[0].mask&&state.layers[0].versions[0].label==='整图生成 2K'&&!state.analyzed&&state.elements.length===0&&
+      $('#documentInfo').textContent==='2048 × 1536 px';
+    const sizeOk=sent?.size==='2K'&&sent.prompt.includes('2K')&&sent.prompt.includes('Upscale')&&
+      sent.model==='nano-banana-3'&&sent.images.length===1&&calls.length===2;
+    undoHistory();
+    const undoOk=state.width===80&&state.height===60&&state.layers.length===2&&state.originalSrc===beforeSrc;
+    $('#upscaleBtn').click();
+    const rememberedUi=!!$('[data-upscale-size="2K"].selected');
+    $('[data-upscale-size="1K"]').click();
+    $('#upscalePrompt').value='把整张图改成夜晚城市';
+    $('#runUpscale').click();
+    for(let i=0;i<120&&state.width!==1024;i++)await new Promise(resolve=>setTimeout(resolve,25));
+    const redrawSent=calls[2];
+    const redrawOk=redrawSent?.size==='1K'&&redrawSent.prompt.includes('把整张图改成夜晚城市')&&
+      redrawSent.prompt.includes('保持图1的宽高比')&&!redrawSent.prompt.includes('Upscale this image')&&
+      state.width===1024&&state.height===768&&state.layers.length===1&&!state.layers[0].mask&&
+      state.layers[0].versions[0].label==='整图重绘 1K';
+    undoHistory();
+    // 再次点击已选档位可取消选择并恢复回贴原图模式
+    $('#upscaleBtn').click();
+    $('[data-upscale-size="1K"]').click();
+    const toggleOff=localStorage.getItem('aiphoto_upscale_size')===null&&
+      !$$('[data-upscale-size]').some(b=>b.classList.contains('selected'))&&
+      $('#upscaleMode').textContent==='回贴原图'&&$('#runUpscale').textContent==='开始回贴原图';
+    $('[data-upscale-size="4K"]').click();
+    $('[data-upscale-size="4K"]').click();
+    const toggleOff4k=localStorage.getItem('aiphoto_upscale_size')===null&&
+      !$$('[data-upscale-size]').some(b=>b.classList.contains('selected'));
+    closeModal();
+    return {buttonExists,modalTitle,sizeButtons,noDefault,pasteBackOk,pasteUndoOk,remembered2k,sourceOk,applied,
+      sizeOk,undoOk,rememberedUi,redrawOk,toggleOff,toggleOff4k,calls:calls.length};
+  }finally{
+    generateImageWithTask=originalGenerate;loadConfig=originalConfig;closeModal();
+    localStorage.removeItem('aiphoto_upscale_size');
+  }
 }
 
 async function exerciseSingleGenerationRetry(){
@@ -3014,8 +3301,8 @@ async function main() {
       '生成画幅与原图不符时，按原主体内容缩放定位回原画布（有/无定位框），而不是直接拉伸',aspect);
     check(aspect.rejected&&aspect.rejectedCandidate,
       '画幅配准无可靠匹配时仍拒绝并保留候选',aspect);
-    check(aspect.ratios.join(',')==='3:4,3:4,4:3,'&&aspect.sent==='3:4'&&aspect.explicit==='4:3',
-      'Grsai 生图按原图显式携带 3:4 等画幅参数，已有显式画幅不被覆盖',aspect);
+    check(aspect.ratios.join(',')==='3:4,3:4,4:3,'&&aspect.sent==='3:4'&&aspect.explicit==='4:3'&&aspect.tier==='4K',
+      'Grsai 生图按原图显式携带 3:4 等画幅参数，已有显式画幅与主动指定的 4K 档位不被覆盖',aspect);
     const schedule = await cdp.evaluate('('+exerciseBatchScheduler.toString()+')()');
     check(schedule.initial==='t1,t2'&&schedule.afterTick1==='t1,t2,t3'&&schedule.afterTick2==='t1,t2,t3,t4'&&
       schedule.capped==='t1,t2,t3,t4'&&schedule.waitingBefore===3&&schedule.priorityBlocked&&
@@ -3075,6 +3362,20 @@ async function main() {
     check(outfit.mixedFace&&outfit.faceRules,'换装按人脸参考匹配身份，底图控制光影和肤质，审查正确区分人脸与穿搭参考',outfit);
     check(outfit.historyRollback,'换装重新生成保留历史版本，界面可查看旧成片并回退；回退复制旧工程与成片为新的当前版本并另存 C，不调用生图',outfit);
     check(outfit.noRestore,'恢复阴影入口与控制器已移除，不再生成或修改地面阴影图层',outfit);
+    const sizeAndRegroup=await cdp.evaluate('('+exerciseOutfitSizeAndRegroup.toString()+')()');
+    check(sizeAndRegroup.helperOk&&sizeAndRegroup.sizeUi&&sizeAndRegroup.stored1k&&sizeAndRegroup.toggleOff&&
+      sizeAndRegroup.firstOk&&sizeAndRegroup.regroupOk,
+      '批量换装主动选择并记住 1K/2K/4K 档位，再次点击可取消；请求档位与审查图/工程/C 输出像素同步生效；批量重新生成该组保留历史并另存新版本',
+      sizeAndRegroup);
+    check(sizeAndRegroup.redrawOk,
+      '批量换装选择档位后可填写整图重绘提示词，按提示词整图重绘该组并保留档位像素输出',sizeAndRegroup);
+    check(sizeAndRegroup.toggledOff2&&sizeAndRegroup.pasteBackOk,
+      '批量换装取消生成档位后默认回贴原图：不弹档位选择窗，保持原图尺寸输出且隐藏整图重绘提示词',sizeAndRegroup);
+    check(sizeAndRegroup.nativeOk&&sizeAndRegroup.firstOk&&sizeAndRegroup.redrawOk,
+      '批量换装整图生成保留模型原始高分辨率成片并附带高清重建提示词，输出不再经“缩回底图再放大”的模糊链路',sizeAndRegroup);
+    check(sizeAndRegroup.noMask1k&&sizeAndRegroup.noMask2k&&sizeAndRegroup.noMaskRedraw&&
+      sizeAndRegroup.pasteMaskOk&&sizeAndRegroup.diffCalls===2,
+      '整图生成不计算差异蒙版，结果层无 mask 且标记为整图版本；回贴原图仍生成差异蒙版',sizeAndRegroup);
     for(const width of [1440,1319,1024,860,740,390]){
       await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:894,deviceScaleFactor:1,mobile:false});
       const frames=await cdp.evaluate(`(async()=>{
@@ -3195,6 +3496,15 @@ async function main() {
       '合并选中图层会在最上方新建透明画布栅格合并层，保留并隐藏原图层，合并结果包含蒙版、不透明度与正确上下遮挡顺序',mergeSelected);
     check(mergeSelected.undoOk&&mergeSelected.redoOk,
       '合并选中图层支持撤销恢复原图层显隐和状态，并可重做回新合并层',mergeSelected);
+
+    const upscale=await cdp.evaluate('('+exerciseSingleUpscale.toString()+')()');
+    check(upscale.buttonExists&&upscale.modalTitle==='整图生成'&&upscale.sizeButtons==='1K,2K,4K'&&
+      upscale.noDefault&&upscale.pasteBackOk&&upscale.pasteUndoOk&&upscale.remembered2k,
+    '单图编辑「整图超分」未选档位时默认回贴原图：保持原画布尺寸，按差异蒙版新增回贴图层且可撤销',upscale);
+    check(upscale.sourceOk&&upscale.sizeOk&&upscale.applied&&upscale.undoOk&&upscale.rememberedUi,
+      '选择档位后默认整图生成：提交当前合成画面与所选 imageSize，按目标长边等比替换当前项目，撤销可恢复原画面且档位选择保持',upscale);
+    check(upscale.redrawOk&&upscale.toggleOff&&upscale.toggleOff4k,
+      '选择档位并填写提示词后按提示词整图重绘；再次点击已选档位可取消并恢复回贴原图模式',upscale);
 
     const errorsA = consoleErrors(cdp);
     check(errorsA.length === 0, 'Phase A 控制台无异常', errorsA.slice(0, 5));

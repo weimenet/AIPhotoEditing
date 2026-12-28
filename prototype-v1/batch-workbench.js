@@ -66,7 +66,7 @@
     }
   }
 
-  async function generateEdit({edit,source,width,height,outline,references=[]}, label, onTask, resumeTaskId, origin='') {
+  async function generateEdit({edit,source,width,height,outline,references=[],imageSize}, label, onTask, resumeTaskId, origin='') {
     const config=loadConfig();
     if(!config.imageUrl||!config.imageKey)throw new Error('请先在 API 设置配置生图接口');
     const prompt=edit.taskPrompt||[
@@ -79,7 +79,7 @@
     ].filter(Boolean).join('\n');
     const payload={model:config.imageModel||'nano-banana-3',image:[source,...references],prompt};
     return withGenerationTask(label,async task=>{
-      const [result]=await generateImagesWithTask(config,payload,task,label,1,{onTask,resumeTaskId});
+      const [result]=await generateImagesWithTask(config,payload,task,label,1,{onTask,resumeTaskId,imageSize});
       return {...result,prompt}
     },{owner:edit.outfit?'outfit':'batch',origin});
   }

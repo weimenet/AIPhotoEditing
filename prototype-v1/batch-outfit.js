@@ -5,6 +5,16 @@
   const format='aiphoto-outfit-v2',legacyFormat='aiphoto-outfit-v1',manifest='批次.json',detail='自动识别穿搭细节';
   const assetsFolder='主体素材',projectFolder='工程',reviewFolder='审查图',outputFolder='C',legacyReviewFolder='审查 JPG';
   const storePrefix='换装-';
+  const imageSizes=['1K','2K','4K'],sizeEdges={'1K':1024,'2K':2048,'4K':4096};
+  const cleanSize=value=>imageSizes.includes(value)?value:'';
+  function outputSize(w,h,imageSize){
+    const edge=sizeEdges[imageSize];
+    if(!edge)return {w,h};
+    const scale=edge/Math.max(w,h);
+    return {w:Math.max(1,Math.round(w*scale)),h:Math.max(1,Math.round(h*scale))};
+  }
+  // 高分辨率档位必须真正重建细节，否则模型容易给出低清画面再被等比放大，结果发虚。
+  const hiresDetailPrompt=size=>'高清重建要求：按 '+size+' 目标分辨率重新渲染真实细节，逐处重建发丝、五官轮廓、皮肤纹理、衣物面料与纹路、配饰、背景纹理和清晰锐利的轮廓边缘；整体通透干净，避免模糊、发虚、涂抹感、锯齿、噪点、马赛克和过度压缩痕迹，不要用低清画面简单放大填充。';
   const byName=(a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true});
   const faceReference=text=>/脸|面部|五官/.test(text)&&
     !/(?:保留|保持|(?:不|不要|无需|别)(?:换|改|参考|替换|更换))(?:原图|底图|原有|原)?(?:人脸|脸|面部|五官)|(?:人脸|脸|面部|五官)(?:不换|不改|保持原样)/.test(text);
@@ -174,16 +184,16 @@
   const versionOf=j=>Number.isInteger(j?.version)&&j.version>0?j.version:1;
   const nextVersion=j=>Math.max(versionOf(j),...(j.history||[]).map(entry=>Number.isInteger(entry.version)?entry.version:0))+1;
   const archiveEntry=j=>({version:versionOf(j),resultId:j.resultId,result:j.result,output:j.output,
-    warnings:[...(j.warnings||[])],finishedAt:j.finishedAt||null,approved:!!j.approved});
+    warnings:[...(j.warnings||[])],finishedAt:j.finishedAt||null,approved:!!j.approved,imageSize:j.imageSize||''});
   function archiveJob(j){
     if(!(j.resultId&&j.result))return false;
     j.history=[...(j.history||[]),archiveEntry(j)];
     j.version=nextVersion(j);
     return true;
   }
-  function fresh(item){return {...item,status:'pending',created:Date.now(),assets:{},version:1,history:[]}}
+  function fresh(item){return {...item,status:'pending',created:Date.now(),assets:{},version:1,history:[],imageSize:''}}
   function resetJob(j,extra={}){
-    Object.assign(j,{status:'pending',error:'',warnings:[],candidate:null,edit:null,assets:{},result:null,resultId:null,output:null,approved:false,...extra});
+    Object.assign(j,{status:'pending',error:'',warnings:[],candidate:null,edit:null,assets:{},result:null,resultId:null,output:null,approved:false,imageSize:'',...extra});
     delete j.remote;
   }
   function invalidate(p,reanalyze=true){
@@ -238,7 +248,7 @@
       if(['review','done','error'].includes(status))delete job.autoResume;
       return {...job,history,version:versionOf(job),resultId,result,output:status==='done'?output:null,approved:status==='done',status};
     });
-    const next={...saved,format,jobs};
+    const next={...saved,format,imageSize:cleanSize(saved.imageSize),jobs};
     if(saved.work&&typeof saved.work==='object'&&typeof saved.work.name==='string'&&typeof saved.work.sig==='string')
       next.work={name:saved.work.name,sig:saved.work.sig};
     else delete next.work;
@@ -557,7 +567,7 @@
       return typeof result?.warning==='string'?result.warning:'未取得有效审查结果，请人工复核';
     }catch(error){return '未完成自动审查，请人工复核：'+error.message}
   }
-  async function deliver(p,j,src,scene,layer,analyze,w,h){
+  async function deliver(p,j,src,scene,layer,analyze,w,h,imageSize=''){
     const warning=await inspect(p,j,src,scene,analyze);
     const {blob,warnings}=await core.exportReview(scene,src);
     // 分配 resultId、写工程/审查图与 C 输出必须在同一把清单锁内完成，避免并行任务撞名覆盖。
@@ -574,7 +584,7 @@
       await putProjectFile(reviews,resultId+'.jpg',blob);
       if(warning)warnings.unshift(warning);
       Object.assign(j,{resultId,result:reviewFolder+'/'+resultId+'.jpg',output:null,approved:false,
-        status:'done',warnings,error:'',candidate:null,assets:{},edit:null,finishedAt:Date.now()});
+        status:'done',warnings,error:'',candidate:null,assets:{},edit:null,finishedAt:Date.now(),imageSize});
       // 批量流程跑完即自动输出到 C，审查告警只作为完成标记保留，不再等待人工通过。
       await exportApproved(p,j,blob);
     });
@@ -605,7 +615,7 @@
     await putProjectFile(reviews,resultId+'.jpg',reviewBlob);
     Object.assign(j,{resultId,result:reviewFolder+'/'+resultId+'.jpg',warnings:[...(entry.warnings||[])],
       error:'',candidate:null,finishedAt:entry.finishedAt||Date.now(),assets:{},edit:null,
-      approved:false,output:null,status:'done'});
+      approved:false,output:null,status:'done',imageSize:entry.imageSize||''});
     await exportApproved(p,j,reviewBlob);
     return resultId;
   }
@@ -618,7 +628,7 @@
       const image=await core.loadImage(src),canvas=core.createCanvas(image.naturalWidth,image.naturalHeight);
       canvas.getContext('2d').drawImage(image,0,0);return canvas;
     }
-    async function render(p,j){
+    async function render(p,j,{redrawPrompt=''}={}){
       const src=await work.loadAsset(p.b,j.name),image=await core.loadImage(src);
       const w=image.naturalWidth,h=image.naturalHeight;
       const phase=value=>{j.status=value;j.error='';update()};
@@ -631,23 +641,30 @@
       const group={...j.target,outfit:instructions(p.data,j.target)};
       const scene=core.createCanvas(w,h);scene.getContext('2d').drawImage(image,0,0);
       const box=Array.isArray(j.target?.box)&&j.target.box.length===4?j.target.box:[0,0,1000,1000];
-      // 差异蒙版只围绕主体定位框及外侧过渡带搜索，不把远处整片背景的变化纳入修改。
-      const polygon=[{x:box[0]/1000,y:box[1]/1000},{x:box[2]/1000,y:box[1]/1000},
+      const imageSize=cleanSize(p.data.imageSize);
+      // 未选档位默认回贴到原图：差异蒙版只围绕主体定位框及外侧过渡带搜索，保持原图尺寸。
+      // 选中档位默认整图生成：放开为整张画布，按所选档位长边输出；自定义提示词可覆盖重绘内容。
+      const fullImage=Boolean(imageSize);
+      const redraw=fullImage?String(redrawPrompt||'').trim():'';
+      const polygon=fullImage?[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}]:
+        [{x:box[0]/1000,y:box[1]/1000},{x:box[2]/1000,y:box[1]/1000},
         {x:box[2]/1000,y:box[3]/1000},{x:box[0]/1000,y:box[3]/1000}];
-      const edit={...group,key:'outfit',label:'换装结果',method:'generate',polygon,prompt:'',step:'direct'};
-      const taskPrompt=subject.promptFor(edit,'direct',false);
+      const stage=redraw?'整图重绘':fullImage?'整图生成':'替换穿搭';
+      const edit={...group,key:'outfit',label:fullImage?stage:'换装结果',method:'generate',polygon,prompt:'',step:'direct'};
+      const taskPrompt=redraw?redraw+'\n保持图1的宽高比、画幅与构图，输出 '+imageSize+' 分辨率的完整不透明成片，不要添加文字、边框、水印或拼图。\n'+hiresDetailPrompt(imageSize):
+        subject.promptFor(edit,'direct',false)+(fullImage?'\n输出 '+imageSize+' 分辨率的完整不透明成片。\n'+hiresDetailPrompt(imageSize):'');
       edit.taskPrompt=taskPrompt;
       const resume=j.remote?.step==='direct'?j.remote:null;
       if(j.remote&&!resume)delete j.remote;
       j.assets={};j.edit=null;
-      phase('替换穿搭');
-      const references=await Promise.all(p.data.refs.map(r=>imageAt(p.a,r.name,2304)));
+      phase(stage);
+      const references=redraw?[]:await Promise.all(p.data.refs.map(r=>imageAt(p.a,r.name,2304)));
       let patch;
       try{
         patch=await core.makePatch(scene,edit,{
-          references:resume?[]:references,
-          generate:request=>generate(request,j.name+' · 替换穿搭',async task=>{
-            j.remote={...task,step:'direct',taskPrompt};await persist(p);
+          references:resume?[]:references,imageSize,fullFrame:fullImage,
+          generate:request=>generate(request,j.name+' · '+stage,async task=>{
+            j.remote={...task,step:'direct',taskPrompt,imageSize};await persist(p);
           },resume,p.path)
         });
       }catch(error){
@@ -661,11 +678,47 @@
         throw error;
       }
       delete j.remote;
-      const layer=core.patchLayer(patch,edit,w,h,'outfit-result-'+crypto.randomUUID());
-      layer.batchRole='result';
-      await core.applyPatch(scene,layer);
-      phase('检查并保存');
-      await deliver(p,j,src,scene,layer,analyze,w,h);
+      const size=outputSize(w,h,imageSize);
+      const drawScaled=(source,canvas)=>{
+        const ctx=canvas.getContext('2d');
+        ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+        ctx.drawImage(source,0,0,size.w,size.h);
+        return canvas;
+      };
+      let finalScene=scene,finalSrc=src,finalLayer;
+      if(fullImage){
+        // 整图生成：直接把模型原始高分辨率成片缩放到目标档位尺寸，不再经过“缩回底图再放大”的模糊链路。
+        const scaledOutput=drawScaled(patch.output,core.createCanvas(size.w,size.h));
+        const scaledInput=drawScaled(image,core.createCanvas(size.w,size.h));
+        finalLayer=core.patchLayer({...patch,crop:{x:0,y:0,width:size.w,height:size.h},input:scaledInput,output:scaledOutput},
+          edit,size.w,size.h,'outfit-result-'+crypto.randomUUID());
+        finalLayer.batchRole='result';
+        finalScene=scaledOutput;
+        finalSrc=scaledInput.toDataURL('image/jpeg',.94);
+        phase('检查并保存');
+      }else{
+        const layer=core.patchLayer(patch,edit,w,h,'outfit-result-'+crypto.randomUUID());
+        layer.batchRole='result';
+        await core.applyPatch(scene,layer);
+        phase('检查并保存');
+        finalLayer=layer;
+        if(size.w!==w||size.h!==h){
+          finalScene=drawScaled(scene,core.createCanvas(size.w,size.h));
+          const base=drawScaled(image,core.createCanvas(size.w,size.h));
+          finalSrc=base.toDataURL('image/jpeg',.94);
+          const result=drawScaled(await core.loadImage(layer.src),core.createCanvas(size.w,size.h));
+          const resultSrc=result.toDataURL('image/png');
+          // 回贴原图的差异蒙版需随成片一起等比缩放。
+          const scaledMask=layer.mask?
+            drawScaled(await core.loadImage(layer.mask),core.createCanvas(size.w,size.h)).toDataURL('image/png'):null;
+          finalLayer={...layer,src:resultSrc,...(scaledMask?{mask:scaledMask}:{}),
+            naturalWidth:size.w,naturalHeight:size.h,x:0,y:0,scale:1,scaleX:1,scaleY:1,
+            batchCrop:{x:0,y:0,width:size.w,height:size.h},
+            versions:layer.versions.map((entry,i)=>i===layer.versions.length-1?
+              {...entry,src:resultSrc,naturalWidth:size.w,naturalHeight:size.h}:entry)};
+        }
+      }
+      await deliver(p,j,finalSrc,finalScene,finalLayer,analyze,size.w,size.h,imageSize);
     }
     async function save(p){
       if(!p||p.issue)throw Error('请先加载有效的换装工程');
@@ -690,7 +743,7 @@
         return resultId;
       });
     }
-    async function run(projects,{only,analysisOnly=false,redo=false,priority=false}={}){
+    async function run(projects,{only,analysisOnly=false,redo=false,redoAll=false,priority=false,redrawPrompt=''}={}){
       if(analysisOnly&&activeRuns)return;
       if(only&&projects.some(p=>isWorking(p,only)))return;
       if(activeRuns&&!analysisOnly&&projects.some(p=>!p.data.analysis.trim()))return;
@@ -710,7 +763,7 @@
       try{
         for(const p of projects){
           if(paused)break;
-          if(!ready(p)||(!only&&!analysisOnly&&p.data.jobs.every(j=>j.status==='done'||j.status==='review')))continue;
+          if(!ready(p)||(!only&&!analysisOnly&&!redoAll&&p.data.jobs.every(j=>j.status==='done'||j.status==='review')))continue;
           try{
             p.error='';
             if(!p.data.analysis.trim()||analysisOnly){
@@ -719,10 +772,17 @@
               await persist(p);p.phase='';update();
             }
             if(analysisOnly||paused)continue;
-            if(redo&&only){
+            if((redo||redoAll)&&only){
               archiveJob(only);
               resetJob(only,{assets:{},edit:null});
               delete only.remote;
+            }
+            if(redoAll&&!only){
+              for(const item of p.data.jobs){
+                if(item.status==='done'||item.status==='review')archiveJob(item);
+                resetJob(item,{assets:{},edit:null});
+                delete item.remote;
+              }
             }
             if(only){
               const key=jobToken(p,only);
@@ -732,7 +792,7 @@
             }else{
               for(const item of p.data.jobs){
                 const key=jobToken(p,item);
-                if(item.status!=='done'&&item.status!=='review'&&!jobRuns.has(key)){
+                if(item.status!=='done'&&item.status!=='review'&&!jobRuns.has(key)&&!activeJobs.has(key)){
                   jobRuns.set(key,runId);
                   item.autoResume=true;
                 }
@@ -757,7 +817,7 @@
             if(jobRuns.get(key)!==runId||activeJobs.has(key))return;
             activeJobs.add(key);update();
             try{
-              await render(p,j);
+              await render(p,j,{redrawPrompt});
               if(j.status==='review'||j.status==='done')delete j.autoResume;
             }
             catch(error){
@@ -782,7 +842,19 @@
         update();
       }
     }
-    return {run,pause(){paused=true;core.tickScheduler();update()},save,approve,rollback,isWorking,
+    async function setSize(p,size){
+      if(!p||p.issue)throw Error('请先加载有效的换装工程');
+      if(activeRuns)throw Error('正在生成，完成后再修改生成档位');
+      const value=cleanSize(size);
+      trackProject(p);
+      if(p.data.imageSize!==value){
+        p.data.imageSize=value;p.dirty=true;
+        await persist(p);
+      }
+      update();
+      return value;
+    }
+    return {run,pause(){paused=true;core.tickScheduler();update()},save,approve,rollback,setSize,isWorking,
       get busy(){return activeRuns>0},get paused(){return paused}};
   }
   async function sameBytes(file,blob){
@@ -866,5 +938,6 @@
       return updated;
     });
   }
-  globalThis.AIPhotoOutfit={scan,ready,purposes,detail,infer,scope:scopeOf,controller,invalidate,syncReview};
+  globalThis.AIPhotoOutfit={scan,ready,purposes,detail,infer,scope:scopeOf,controller,invalidate,syncReview,
+    imageSizes,cleanSize,outputSize};
 }());

@@ -173,28 +173,38 @@
       bbox:{x:left,y:top,width:right-left+1,height:bottom-top+1}};
   }
 
-  async function makePatch(base, edit, {generate,references=[]}) {
+  async function makePatch(base, edit, {generate,references=[],imageSize,fullFrame=false}) {
     const {width,height} = sizeOf(base);
     if (edit.method==='generate') {
       // 生成阶段发送完整原图（不裁切、不按紧轮廓限制），由模型按语义部位和动机自由修改。
       const source = base.toDataURL('image/jpeg',.94);
-      const result = await generate({edit, source, width, height, outline: edit.outline||edit.polygon, references});
+      const result = await generate({edit, source, width, height, outline: edit.outline||edit.polygon, references, imageSize});
       const info = result.info, prompt = result.prompt||edit.taskPrompt||edit.prompt, raw = result.src, rawSize = sizeOf(result.image);
-      // 直接使用完整成片生成一个结果图层，不再拆分或拼合主体、背景层。
-      const generated = AIPhotoBatchSubject.normalizeDirect(result, base, width, height);
-      let diff;
-      try{diff=changeMask(base, generated, edit, width, height)}
-      catch(error){throw Object.assign(error,{candidate:result})}
-      // 保留完整的模型成片作为上层新生成图片，由完整画布尺寸的局部差异蒙版只显示新生成内容。
-      // 蒙版完全在本地由像素差异生成，不再调用生图。
+      // fullFrame（整图生成）直接保留模型返回的原始高分辨率成片，不缩回底图尺寸；
+      // 也不计算差异蒙版。回贴原图仍由本地像素差异生成完整画布尺寸蒙版。
+      let generated, diff = null;
+      if (fullFrame) {
+        const img = result.image;
+        const mismatch = Math.abs(Math.log((img.naturalWidth/img.naturalHeight)/(width/height)));
+        if (mismatch > .08) throw Object.assign(new Error('生成画幅与原图不符'), {candidate: result});
+        generated = createCanvas(img.naturalWidth, img.naturalHeight);
+        generated.getContext('2d').drawImage(img, 0, 0);
+        rawSize.width = img.naturalWidth; rawSize.height = img.naturalHeight;
+      } else {
+        generated = AIPhotoBatchSubject.normalizeDirect(result, base, width, height);
+        try{diff=changeMask(base, generated, edit, width, height)}
+        catch(error){throw Object.assign(error,{candidate:result})}
+      }
       const crop = {x:0,y:0,width,height};
       const input = createCanvas(width,height), ictx = input.getContext('2d');
       ictx.drawImage(base,0,0,width,height);
-      const output = createCanvas(width,height), octx = output.getContext('2d');
-      octx.drawImage(generated,0,0,width,height);
-      const mask = diff.mask;
-      const warning = diff.warning;
-      return {crop, input, output, mask, raw, rawSize, info, prompt, warning};
+      const outW = fullFrame ? generated.width : width, outH = fullFrame ? generated.height : height;
+      const output = createCanvas(outW,outH), octx = output.getContext('2d');
+      octx.drawImage(generated,0,0,outW,outH);
+      const mask = diff?diff.mask:null;
+      const warning = diff?.warning||'';
+      return {crop, input, output, mask, raw, rawSize, info, prompt, warning,
+        ...(fullFrame?{fullFrame:true,nativeSize:{width:outW,height:outH}}:{})};
     }
     const polygons=edit.polygons||[edit.polygon];
     const crops=polygons.map(points=>regionCrop(points,width,height,false));
@@ -220,12 +230,12 @@
       naturalWidth:rawSize.width,naturalHeight:rawSize.height
     });
     versions.push({
-      src:result,label:edit.method==='generate'?'回贴版本':'调色版本',time,generationPrompt:prompt,generationInfo:info,
+      src:result,label:edit.method==='generate'?(mask?'回贴版本':'整图版本'):'调色版本',time,generationPrompt:prompt,generationInfo:info,
       naturalWidth:crop.width,naturalHeight:crop.height,
       ...(edit.method==='generate'?{}:{batchColor:{lightness:edit.lightness,a:edit.a,b:edit.b,targetColor:edit.targetColor}})
     });
     return {
-      id, name:edit.label, type:'image', src:result, mask:mask.toDataURL('image/png'),
+      id, name:edit.label, type:'image', src:result, ...(mask?{mask:mask.toDataURL('image/png')}:{}),
       naturalWidth:crop.width,naturalHeight:crop.height,
       x:crop.x+crop.width/2-width/2, y:crop.y+crop.height/2-height/2,
       scale,scaleX:1,scaleY:crop.height/height/scale, rotation:0,opacity:1,visible:true,locked:false,
@@ -237,10 +247,13 @@
   async function applyPatch(destination, layer) {
     const {x,y,width,height} = layer.batchCrop;
     const patch = createCanvas(width,height), ctx = patch.getContext('2d');
-    const [image,mask] = await Promise.all([loadImage(layer.src),loadImage(layer.mask)]);
+    const image=await loadImage(layer.src);
     ctx.drawImage(image,0,0,width,height);
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.drawImage(mask,0,0,width,height);
+    if(layer.mask){
+      const mask=await loadImage(layer.mask);
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.drawImage(mask,0,0,width,height);
+    }
     destination.getContext('2d').drawImage(patch,x,y);
   }
 

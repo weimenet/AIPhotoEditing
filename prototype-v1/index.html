@@ -646,6 +646,7 @@ button.batch-thumb:hover { border-color: #c6bffe; background: #fff; }
 .batch-thumb[data-project][aria-expanded=true]::before { transform:rotate(90deg); }
 #outfitWorkspace [data-job] { margin-left:12px; width:calc(100% - 12px); }
 #outfitWorkspace .batch-stage h3 { display:flex; align-items:center; gap:7px; }
+#outfitWorkspace .outfit-sizes { align-items:center; }
 #batchReviewVersion { flex:0 1 auto; min-width:75px; }
 .batch-compare { position:relative; container-type:inline-size; }
 .batch-compare > .canvas-generation-status { top:auto; bottom:calc(var(--workspace-foot) + 12px); }
@@ -1347,7 +1348,8 @@ function renderToolbar(){
     +'<button class="btn" id="customAnalysisBtn">自定义分析</button>'
     +'<button class="btn" id="manualSplitBtn" aria-pressed="'+manual+'">框选拆分</button>'
     +(state.analyzed?'<button class="btn" id="explodeBtn">图层爆炸</button>':'')
-    +'<button class="btn'+(state.mode==='annotation'?' selected':'')+'" id="annotateBtn">标注</button>';
+    +'<button class="btn'+(state.mode==='annotation'?' selected':'')+'" id="annotateBtn">标注</button>'
+    +'<button class="btn" id="upscaleBtn">整图超分</button>';
   $('#analyzeBtn').onclick=()=>{if(manual)stopManualSplit();analyzeImage()};
   $('#customAnalysisBtn').onclick=()=>{if(manual)stopManualSplit();openCustomAnalysis()};
   const manualButton=$('#manualSplitBtn');
@@ -1355,6 +1357,7 @@ function renderToolbar(){
   manualButton.onclick=()=>manual?stopManualSplit():startManualSplit();
   if(state.analyzed)$('#explodeBtn').onclick=()=>{if(manual)stopManualSplit();explodeLayers()};
   $('#annotateBtn').onclick=()=>state.mode==='annotation'?stopAnnotation():startAnnotation();
+  $('#upscaleBtn').onclick=openUpscaleModal;
 }
 function toggleOriginalComparison(){
   if(!state.originalSrc)return;
@@ -3625,7 +3628,7 @@ async function postBackgroundImageGeneration(config,payload,request,expectedCoun
     sourceWidth,sourceHeight,time:new Date().toISOString(),prompt:payload.prompt};
   return {data,info}
 }
-async function postImageGeneration(config,payload,request,expectedCount=1,{onTask,resumeTaskId}={}){
+async function postImageGeneration(config,payload,request,expectedCount=1,{onTask,resumeTaskId,imageSize}={}){
   if(/\/responses\/?$/i.test(config.imageUrl))throw new Error('当前生图地址是 /v1/responses 文本接口。请在 API 设置中配置 Banana 3 生图地址。');
   const asyncGrsai=isGrsaiGenerateUrl(config.imageUrl);
   let outputImageSize='1K',sourceWidth=null,sourceHeight=null,sourceAspectRatio='';
@@ -3638,6 +3641,7 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
       sourceAspectRatio=grsaiAspectRatio(sourceWidth,sourceHeight)
     }catch(e){}
   }
+  if(['1K','2K','4K'].includes(imageSize))outputImageSize=imageSize;
   if(asyncGrsai&&resumeTaskId?.background)
     return postBackgroundImageGeneration(config,payload,request,expectedCount,{onTask,resumeTaskId,outputImageSize,sourceWidth,sourceHeight});
   if(asyncGrsai&&!resumeTaskId&&await backgroundGenerationReady(config))
@@ -4546,6 +4550,129 @@ async function requestRegenerate(layer,prompt,references,task,resumeTaskId,backg
     clearModelCache('image',config.imageUrl||'');
     localServiceRequest('/api/image-models',{url:config.imageUrl||'',reset:true}).catch(()=>{});
     throw e
+  }
+}
+const UPSCALE_EDGES={'1K':1024,'2K':2048,'4K':4096};
+function savedUpscaleSize(){const value=localStorage.getItem('aiphoto_upscale_size');return UPSCALE_EDGES[value]?value:''}
+function rememberUpscaleSize(size){if(UPSCALE_EDGES[size])localStorage.setItem('aiphoto_upscale_size',size);else localStorage.removeItem('aiphoto_upscale_size')}
+function upscalePrompt(size){return `Upscale this image to ${size} resolution. Strictly preserve the exact composition, framing, aspect ratio, subject, clothing, colors, lighting, shadows, background and any text. Do not add, remove, move or reinterpret any element, and do not add borders or watermarks. Only increase pixel resolution and restore fine detail and sharpness.`}
+function redrawFramePrompt(size){return `保持图1的宽高比、画幅与构图，输出 ${size} 分辨率的完整不透明成片，不要添加文字、边框、水印或拼图。`}
+function pasteBackPrompt(){return '图1是唯一编辑底图。严格保持原图的构图、画幅、人物身份、内容、颜色、光影与文字，仅精细修复细节，不要添加、删除、移动或重新解释任何元素，不要添加边框或水印。输出与图1相同画幅的完整不透明成片。'}
+async function normalizeUpscaleResult(src,image,size){
+  const edge=UPSCALE_EDGES[size],w=image?.naturalWidth||0,h=image?.naturalHeight||0;
+  if(!edge||!w||!h)return {src,width:w,height:h};
+  const scale=edge/Math.max(w,h),targetW=Math.max(1,Math.round(w*scale)),targetH=Math.max(1,Math.round(h*scale));
+  if(w===targetW&&h===targetH)return {src,width:w,height:h};
+  const c=mk(targetW,targetH),ctx=c.getContext('2d');
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ctx.drawImage(image,0,0,targetW,targetH);
+  return {src:c.toDataURL('image/png'),width:targetW,height:targetH}
+}
+function openUpscaleModal(){
+  if(!state.originalSrc){toast('请先导入图片');return}
+  if(state.mode==='mask-paint'){toast('请先完成蒙版编辑');return}
+  if(state.mode==='manual-split')stopManualSplit();
+  if(state.mode==='annotation')stopAnnotation();
+  let chosen=savedUpscaleSize();
+  openModal(`<h2>整图生成</h2>
+    <div class="modal-row"><label>当前尺寸</label><div class="small">${state.width} × ${state.height} px</div></div>
+    <div class="modal-row"><label>生成方式</label><div class="small" id="upscaleMode">${chosen?'整图生成':'回贴原图'}</div></div>
+    <div class="modal-row"><label>生成档位</label><div class="segmented" role="group" aria-label="生成档位">${Object.keys(UPSCALE_EDGES).map(value=>`<button type="button" class="btn ${value===chosen?'selected':''}" data-upscale-size="${value}" aria-pressed="${value===chosen}" title="${value===chosen?'再次点击取消档位':'选择 '+value+' 整图生成'}">${value}</button>`).join('')}</div></div>
+    <div class="modal-row"><label for="upscalePrompt" id="upscalePromptLabel">${chosen?'整图重绘提示词（可选，留空按原画面整图生成）':'回贴提示词（可选，留空保持原画面）'}</label><textarea id="upscalePrompt" placeholder="${chosen?'描述整张图要重绘的内容，留空仅提升分辨率':'描述要修改的内容，留空仅回贴优化细节'}"></textarea></div>
+    <div class="modal-actions"><button type="button" class="btn" data-close>取消</button><button type="button" class="btn primary" id="runUpscale">${chosen?'开始整图生成':'开始回贴原图'}</button></div>`);
+  const sync=()=>{
+    $$('[data-upscale-size]').forEach(item=>{
+      const active=item.dataset.upscaleSize===chosen;
+      item.classList.toggle('selected',active);
+      item.setAttribute('aria-pressed',String(active));
+      item.title=active?'再次点击取消档位':'选择 '+item.dataset.upscaleSize+' 整图生成';
+    });
+    $('#upscaleMode').textContent=chosen?'整图生成':'回贴原图';
+    $('#upscalePromptLabel').textContent=chosen?'整图重绘提示词（可选，留空按原画面整图生成）':'回贴提示词（可选，留空保持原画面）';
+    $('#upscalePrompt').placeholder=chosen?'描述整张图要重绘的内容，留空仅提升分辨率':'描述要修改的内容，留空仅回贴优化细节';
+    $('#runUpscale').textContent=chosen?'开始整图生成':'开始回贴原图';
+    rememberUpscaleSize(chosen);
+  };
+  $$('[data-upscale-size]').forEach(button=>button.onclick=()=>{
+    chosen=chosen===button.dataset.upscaleSize?'':button.dataset.upscaleSize;
+    sync()
+  });
+  $('#runUpscale').onclick=()=>{
+    const prompt=$('#upscalePrompt')?.value||'';
+    closeModal();
+    upscaleCurrentImage(chosen,prompt)
+  }
+}
+async function upscaleCurrentImage(size,customPrompt=''){
+  if(!UPSCALE_EDGES[size])return pasteBackCurrentImage(customPrompt);
+  if(!state.originalSrc)return;
+  const config=loadConfig(),session=projectSession;
+  if(!config.imageUrl||!config.imageKey){toast('请先在 API 设置中配置 Banana 3 生图接口');openSettings();return}
+  const promptText=String(customPrompt||'').trim();
+  const prompt=promptText?promptText+'\n'+redrawFramePrompt(size):upscalePrompt(size);
+  const label=(promptText?'整图重绘':'整图生成')+' · '+size;
+  toast(promptText?'正在整图重绘…':'正在整图生成…');
+  try{
+    const source=await composeProjectCanvas();
+    const payload={model:config.imageModel||'nano-banana-3',image:[source.toDataURL('image/jpeg',.95)],prompt};
+    const {src,info,image}=await withGenerationTask(label,task=>
+      generateImageWithTask(config,payload,task,state.originalName||'当前图片',{imageSize:size}),
+      {owner:'edit',retry:()=>upscaleCurrentImage(size,promptText)});
+    if(session!==projectSession)return;
+    const output=await normalizeUpscaleResult(src,image,size);
+    captureHistory();
+    const name=(state.originalName||'未命名项目').replace(/\.[^.]+$/,'')||'未命名项目';
+    const layer={id:uid('layer'),name,type:'image',src:output.src,naturalWidth:output.width,naturalHeight:output.height,
+      sourceImage:true,x:0,y:0,scale:1,scaleX:1,scaleY:1,rotation:0,flipX:false,flipY:false,opacity:1,visible:true,locked:false,
+      versions:[{src:output.src,label:(promptText?'整图重绘 ':'整图生成 ')+size,time:Date.now(),generationInfo:info,generationPrompt:info.prompt}]};
+    state.originalSrc=output.src;state.originalName=name;state.width=output.width;state.height=output.height;
+    state.layers=[layer];state.elements=[];state.analyzed=false;state.analysisLayerId=null;state.exploded=false;
+    state.view='result';state.compareOriginal=false;state.zoom=null;state.panX=0;state.panY=0;
+    state.selectedLayers=new Set([layer.id]);state.selectedElements.clear();
+    state.historyPreview=null;state.historyPreviewLayerId=null;state.localSelection=null;state.mode=null;state.maskLayerId=null;
+    state.references=[];
+    window.AIPhotoAnnotation?.load(null);
+    addHistory(label);renderAll();
+    toast('已生成至 '+output.width+' × '+output.height+' px')
+  }catch(error){
+    if(session!==projectSession)return;
+    toast('生成失败：'+(error?.message||error))
+  }
+}
+async function pasteBackCurrentImage(customPrompt=''){
+  if(!state.originalSrc)return;
+  const config=loadConfig(),session=projectSession;
+  if(!config.imageUrl||!config.imageKey){toast('请先在 API 设置中配置 Banana 3 生图接口');openSettings();return}
+  const promptText=String(customPrompt||'').trim();
+  const prompt=promptText?promptText+'\n'+pasteBackPrompt():pasteBackPrompt();
+  const label='回贴原图'+(promptText?' · 修改':'');
+  toast('正在生成并回贴到原图…');
+  try{
+    const source=await composeProjectCanvas(),w=source.width,h=source.height;
+    const payload={model:config.imageModel||'nano-banana-3',image:[source.toDataURL('image/jpeg',.95)],prompt};
+    const {src,info,image}=await withGenerationTask(label,task=>
+      generateImageWithTask(config,payload,task,state.originalName||'当前图片',{}),
+      {owner:'edit',retry:()=>pasteBackCurrentImage(promptText)});
+    if(session!==projectSession)return;
+    const generated=AIPhotoBatchSubject.normalizeDirect({src,image},source,w,h);
+    const diff=AIPhotoBatchSubject.subjectDifference(source,generated,
+      [{polygon:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}]}],w,h);
+    const mask=AIPhotoBatchSubject.maskCanvas(diff.alpha,w,h).toDataURL('image/png');
+    const resultSrc=generated.toDataURL('image/png');
+    captureHistory();
+    const layer=makeImageLayer('回贴原图',resultSrc);
+    Object.assign(layer,{naturalWidth:w,naturalHeight:h,mask,maskFeather:0,
+      generationInfo:info,generationPrompt:info.prompt});
+    Object.assign(layer.versions[0],{label:'回贴原图',time:Date.now(),generationInfo:info,generationPrompt:info.prompt,
+      mask,maskFeather:0,naturalWidth:w,naturalHeight:h});
+    state.layers.unshift(layer);
+    state.selectedLayers=new Set([layer.id]);state.selectedElements.clear();
+    state.historyPreview=null;state.historyPreviewLayerId=null;state.view='result';state.compareOriginal=false;
+    addHistory(label);renderAll();
+    toast('已生成并回贴到原图'+(diff.warning?' · '+diff.warning:''))
+  }catch(error){
+    if(session!==projectSession)return;
+    toast('生成失败：'+(error?.message||error))
   }
 }
 // 合成当前图层下方所有可见图层：保留组可见性/不透明度、图层变换、蒙版和调整层效果。

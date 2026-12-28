@@ -89,7 +89,7 @@
     return `<details class="batch-history"><summary>生成历史（${versions.length}）</summary>
       ${versions.slice().reverse().map(version=>{
         const index=version.index,no=version.current?versionOfJob(j):(Number.isInteger(version.version)?version.version:index+1);
-        return `<div class="tool-row-buttons"><span>V${esc(no)}${version.current?' · 当前':''}${version.output?' · '+esc(version.output):''}</span>
+        return `<div class="tool-row-buttons"><span>V${esc(no)}${version.current?' · 当前':''}${version.imageSize?' · '+esc(version.imageSize):''}${version.output?' · '+esc(version.output):''}</span>
           <button type="button" class="btn" data-history-preview="${index}">查看</button>
           ${version.current?'':`<button type="button" class="btn" data-action="rollback" data-history="${index}" ${disabled?'disabled':''}>回退到此版本</button>`}
         </div>`;
@@ -141,9 +141,13 @@
         <span class="small">${j?.version?'V'+esc(versionOfJob(j))+' · ':''}${esc(p.phase||labels[j?.status]||j?.status)}${j?.output?' · '+esc(j.output):''}</span>
         <span class="batch-error">${esc([p.error,j?.error,...(j?.warnings||[])].filter(Boolean).join(' · '))}</span>
         ${j?.status==='unconfirmed'?'<span class="small">已停止等待，服务端结果尚未确认。点击「继续查询此图」会沿用保存的任务 ID，不会重新生成。</span>':''}
+        <div class="tool-row-buttons outfit-sizes" role="group" aria-label="生成档位"><span class="small">生成档位 · ${p.data.imageSize?'整图生成':'回贴原图'}</span>
+          ${api.imageSizes.map(size=>`<button type="button" class="btn ${p.data.imageSize===size?'selected':''}" data-action="size" data-size="${size}" aria-pressed="${p.data.imageSize===size}" title="${p.data.imageSize===size?'再次点击取消档位':'选择 '+size+' 整图生成'}" ${disabled(off||!api.ready(p))}>${size}</button>`).join('')}
+        </div>
         ${historyHtml(j,jobOff||!api.ready(p))}
         ${j?.resultId?button('open','单图修改',jobOff||!api.ready(p)):''}
         ${button('single',j?.result||j?.output?'重新生成此图':j?.status==='unconfirmed'?'继续查询此图':j?.error?'重试此图':'仅生成此图',jobOff||!api.ready(p))}
+        ${button('regroup','批量重新生成该组',jobOff||!api.ready(p)||!p.data.jobs.length)}
       </section>`;
     right.querySelectorAll('[data-ref] img').forEach((img,i)=>thumbnail(img,p.a,data.refs[i].name));
     host.querySelector('.workspace-task-actions').innerHTML=queue.busy?
@@ -163,10 +167,11 @@
     const uses=api.purposes(p.data.refs);
     host.querySelectorAll('[data-use]').forEach((input,i)=>input.placeholder=uses[i]||'请填写用途');
     host.querySelector('#outfitHint').textContent=api.ready(p)?'':'请为未明确用途的图片填写标注';
-    for(const key of ['learn','single','open']){
+    for(const key of ['learn','single','open','regroup']){
       const el=host.querySelector('[data-action="'+key+'"]');
       if(el)el.disabled=loading||!api.ready(p)||(key==='learn'?queue.busy:queue.isWorking(p,job()));
     }
+    host.querySelectorAll('[data-action="size"]').forEach(el=>el.disabled=loading||!api.ready(p));
     host.querySelector('[data-project="'+pi+'"] .batch-thumb-status').textContent=status(p);
   }
   async function ensureProjectRoot(){
@@ -209,7 +214,19 @@
       hi=-1;
     }finally{loading=false;render()}
   }
-  // 不用 window.confirm：浏览器可能屏蔽原生对话框并静默返回 false，导致回退按钮点了没反应。
+  // 不用 window.confirm：浏览器可能屏蔽原生对话框并静默返回 false，导致按钮点了没反应。
+  function confirmRegroup(count,size){
+    return new Promise(resolve=>{
+      openModal(`<h2>批量重新生成该组图片</h2><p>${size?
+        `将按 ${esc(size)} 档位整图生成该组全部 ${count} 张底图，旧版本保留在生成历史中，新成片另存到 C。是否继续？`:
+        `将回贴到原图重新生成该组全部 ${count} 张底图，保持原图尺寸，旧版本保留在生成历史中，新成片另存到 C。是否继续？`}</p>`+
+        (size?`<div class="modal-row"><label for="regroupPrompt">整图重绘提示词（可选，留空按原换装规则整图生成）</label><textarea id="regroupPrompt" placeholder="填写后按提示词整图重绘该组全部底图"></textarea></div>`:'')+
+        `<div class="modal-actions"><button type="button" class="btn" id="cancelRegroupBtn">取消</button>`+
+        `<button type="button" class="btn primary" id="confirmRegroupBtn">开始重新生成</button></div>`);
+      $('#cancelRegroupBtn').onclick=()=>{closeModal();resolve({ok:false})};
+      $('#confirmRegroupBtn').onclick=()=>{closeModal();resolve({ok:true,prompt:size?($('#regroupPrompt')?.value||''):''})};
+    });
+  }
   function confirmRollback(no){
     return new Promise(resolve=>{
       openModal(`<h2>回退到旧版本 V${esc(no)}</h2><p>将旧版本的成片与工程另存为当前版本并输出到 C，是否继续？</p>`+
@@ -256,6 +273,20 @@
       const link={batchId:p.data.id,store:p.store.name,resultId:j.resultId,jobKey:j.key,jobName:j.name,workPath:root?.path||null};
       if(await workspace.switchWorkspace('edit'))return openProjectDirectory(dir,{outfit:link});
       return;
+    }
+    if(key==='size'){
+      if(loading||queue.busy||!p||p.issue||!api.ready(p))return;
+      await queue.setSize(p,p.data.imageSize===data?.size?'':data?.size);return;
+    }
+    if(key==='regroup'){
+      if(loading||queue.busy||!p||p.issue||!api.ready(p)||!p.data.jobs.length)return;
+      const confirmed=await confirmRegroup(p.data.jobs.length,p.data.imageSize);
+      if(!confirmed.ok)return;
+      await ensureProjectRoot();
+      if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
+      notice='';manualSaved.delete(p.data.id);rememberedKey='';
+      await queue.run([p],{only:null,redoAll:true,priority:true,redrawPrompt:confirmed.prompt});
+      hi=-1;view=job()?.output||job()?.result?'result':job()?.candidate?'candidate':'refs';render();return;
     }
     if(key==='single'){
       if(loading||!p||!j||!api.ready(p)||queue.isWorking(p,j))return;
