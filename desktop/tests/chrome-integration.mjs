@@ -1747,6 +1747,19 @@ async function exerciseOutfitBusyUi() {
       host.querySelector('[data-job].active')?.dataset.status==='整图生成');
     const activeButtonDisabled=host.querySelector('[data-action="single"]').disabled;
     clickJob('界面审查.png');
+    const regroupButton=host.querySelector('[data-action="regroup"]');
+    regroupButton.click();
+    await until(()=>$('#modalBackdrop').classList.contains('open')&&!!$('#confirmRegroupBtn'));
+    const busyRegroupOpens=!regroupButton.disabled&&
+      $('#modal').textContent.includes('立即插队加入生图队列');
+    $('#cancelRegroupBtn').click();
+    const sizeButton=host.querySelector('[data-action="size"][data-size="2K"]');
+    const sizeSelectedBefore=sizeButton.classList.contains('selected');
+    sizeButton.click();
+    await until(()=>$('#toast').textContent.includes('再修改生成档位'));
+    const busySizeBlocked=!sizeButton.disabled&&
+      $('#toast').textContent.includes('再修改生成档位')&&
+      sizeButton.classList.contains('selected')===sizeSelectedBefore;
     const reviewLabel=host.querySelector('[data-job].active .batch-thumb-status').textContent;
     const approveButton=host.querySelector('[data-action="approve"]'),openButton=host.querySelector('[data-action="open"]');
     const reviewEnabled=!approveButton&&!!openButton&&!openButton.disabled;
@@ -1760,13 +1773,228 @@ async function exerciseOutfitBusyUi() {
     const recoverButton=host.querySelector('[data-action="single"]');
     const recoverEnabled=recoverButton.textContent.trim()==='继续查询此图'&&!recoverButton.disabled&&
       host.querySelector('[data-job].active .batch-thumb-status').textContent==='结果待确认';
-    return {initialLabel,started,activeButtonDisabled,reviewLabel,reviewEnabled,approved,stillBusyAfterApprove,
-      retryEnabled,recoverEnabled,posts,polls};
+    return {initialLabel,started,activeButtonDisabled,busyRegroupOpens,busySizeBlocked,
+      reviewLabel,reviewEnabled,approved,
+      stillBusyAfterApprove,retryEnabled,recoverEnabled,posts,polls};
   }finally{
     releasePoll();
     await until(()=>!host.querySelector('.workspace-task-actions [data-action="pause"]'),5000);
     window.fetch=originalFetch;
     loadConfig=originalConfig;
+  }
+}
+
+async function exerciseOutfitRegroupWhileBusy() {
+  const api=AIPhotoOutfit,core=AIPhotoBatchEdit,host=$('#outfitWorkspace');
+  const dir=(root,name)=>root.getDirectoryHandle(name,{create:true});
+  const root=await dir(folderRoot,'排队整组重生成-'+Date.now()),a=await dir(root,'A'),b=await dir(root,'B');
+  const canvas=mk(100,120),ctx=canvas.getContext('2d');
+  ctx.fillStyle='#295';ctx.fillRect(0,0,100,120);
+  ctx.fillStyle='#c56';ctx.fillRect(20,10,60,85);
+  const png=await core.canvasBlob(canvas);
+  await putProjectFile(a,'参考裙装.png',png);
+  await putProjectFile(b,'底图甲.png',png);
+  await putProjectFile(b,'底图乙.png',png);
+  const until=async(test,timeout=12000)=>{
+    const end=Date.now()+timeout;
+    while(Date.now()<end){if(await test())return true;await new Promise(resolve=>setTimeout(resolve,25))}
+    return false;
+  };
+  const requests=[],originalFetch=window.fetch,originalConfig=loadConfig;
+  const originalAnalyze=window.AIPhotoDesktop?.analyzeWithChatGpt,originalDifference=AIPhotoBatchSubject.subjectDifference;
+  AIPhotoBatchSubject.subjectDifference=originalDifference;
+  if(window.AIPhotoDesktop)window.AIPhotoDesktop.analyzeWithChatGpt=async(kind,payload)=>({
+    result:payload.stage==='locate'?
+      (payload.prompt.includes('只审查，图1原底图')?{warning:''}:{subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false}):
+      {description:'红色上衣',proportions:'',insufficient:false}
+  });
+  const apiUrl='https://grsai.dakka.com.cn/v1/api/generate';
+  const resultUrl='https://grsai.dakka.com.cn/v1/api/result?';
+  const out=mk(100,120),paint=out.getContext('2d');
+  paint.drawImage(canvas,0,0);
+  paint.fillStyle='#347';paint.fillRect(27,18,40,45);
+  const generatedBase64=out.toDataURL('image/png').split(',')[1];
+  let phase=1,seq=0,releasePoll;
+  const pollGate=new Promise(resolve=>{releasePoll=resolve});
+  loadConfig=()=>({analysisMode:'local',imageUrl:apiUrl,imageKey:'test-key',imageModel:'nano-banana-3',
+    serviceUrl:'http://127.0.0.1:9',backgroundGeneration:false});
+  window.fetch=(url,options)=>{
+    const text=String(url);
+    if(text.endsWith('/api/batch-analyze')){
+      const body=JSON.parse(options.body);
+      const result=body.stage==='locate'?
+        (body.prompt.includes('只审查，图1原底图')?{warning:''}:{subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false}):
+        {description:'红色上衣',proportions:'',insufficient:false};
+      return Promise.resolve(Response.json({result}));
+    }
+    if(text===apiUrl){
+      const body=JSON.parse(options.body);
+      requests.push({phase,size:body.imageSize});
+      return Promise.resolve(Response.json({id:'queue-task-'+(++seq),status:'queued'}));
+    }
+    if(text.startsWith(resultUrl)){
+      const ok=()=>Response.json({id:'queue-task',status:'succeeded',results:[{b64_json:generatedBase64}]});
+      return phase===2?pollGate.then(ok):Promise.resolve(ok());
+    }
+    return originalFetch(url,options);
+  };
+  const card=name=>[...host.querySelectorAll('[data-job]')].find(button=>button.querySelector('.batch-thumb-name').textContent===name);
+  try{
+    const [initial]=await api.scan(root);
+    await api.controller({}).run([initial]);
+    const first=await until(async()=>{
+      const [scan]=await api.scan(root);
+      return scan.data.jobs.every(j=>j.status==='done'&&j.version===1);
+    },4000);
+    phase=2;
+    await host.ondrop({preventDefault(){},stopPropagation(){},dataTransfer:{items:[{getAsFileSystemHandle:async()=>root}]}});
+    card('底图甲.png').click();
+    host.querySelector('[data-action="single"]').click();
+    const started=await until(()=>requests.length===3&&card('底图甲.png').dataset.status==='替换穿搭',5000);
+    host.querySelector('[data-action="regroup"]').click();
+    await until(()=>$('#modalBackdrop').classList.contains('open')&&!!$('#confirmRegroupBtn'));
+    const confirmText=$('#modal').textContent.includes('立即插队加入生图队列')&&
+      $('#modal').textContent.includes('正在生成的底图完成本轮后自动重生成');
+    $('#confirmRegroupBtn').click();
+    const queued=await until(()=>$('#toast').textContent.includes('已将 2 张底图加入生图队列')&&requests.length===4);
+    const [during]=await api.scan(root);
+    const duringFirst=during.data.jobs.find(j=>j.name==='底图甲.png');
+    const duringSecond=during.data.jobs.find(j=>j.name==='底图乙.png');
+    const enqueuedWhileBusy=queued&&duringFirst.status==='pending'&&duringFirst.version===2&&
+      duringSecond.status==='pending'&&duringSecond.version===2;
+    phase=3;releasePoll();
+    const finished=await until(async()=>{
+      const [scan]=await api.scan(root);
+      return scan.data.jobs.find(j=>j.name==='底图甲.png')?.status==='done'&&
+        scan.data.jobs.find(j=>j.name==='底图乙.png')?.status==='done'&&
+        scan.data.jobs.find(j=>j.name==='底图甲.png')?.version===3;
+    });
+    const [final]=await api.scan(root);
+    const f1=final.data.jobs.find(j=>j.name==='底图甲.png'),f2=final.data.jobs.find(j=>j.name==='底图乙.png');
+    const allRegenerated=finished&&requests.length===5&&f1.version===3&&f2.version===2&&
+      f1.history.length===2&&f2.history.length===1&&
+      !!(await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(final.c,f1.output)))&&
+      !!(await AIPhotoBatchWorkbench.exists(()=>projectFileHandle(final.c,f2.output)));
+    return {first,started,confirmText,enqueuedWhileBusy,allRegenerated,
+      requests:requests.map(r=>r.phase+':'+r.size).join()};
+  }finally{
+    releasePoll();
+    window.fetch=originalFetch;loadConfig=originalConfig;
+    AIPhotoBatchSubject.subjectDifference=originalDifference;
+    if(window.AIPhotoDesktop&&originalAnalyze)window.AIPhotoDesktop.analyzeWithChatGpt=originalAnalyze;
+  }
+}
+
+async function exerciseOutfitQueueManager() {
+  const api=AIPhotoOutfit,core=AIPhotoBatchEdit,host=$('#outfitWorkspace');
+  const dir=(root,name)=>root.getDirectoryHandle(name,{create:true});
+  const root=await dir(folderRoot,'队列管理-'+Date.now()),a=await dir(root,'A'),b=await dir(root,'B');
+  const canvas=mk(100,120),ctx=canvas.getContext('2d');
+  ctx.fillStyle='#295';ctx.fillRect(0,0,100,120);
+  ctx.fillStyle='#c56';ctx.fillRect(20,10,60,85);
+  const png=await core.canvasBlob(canvas);
+  await putProjectFile(a,'参考裙装.png',png);
+  for(const name of ['队列甲.png','队列乙.png','队列丙.png'])await putProjectFile(b,name,png);
+  const until=async(test,timeout=12000)=>{
+    const end=Date.now()+timeout;
+    while(Date.now()<end){if(await test())return true;await new Promise(resolve=>setTimeout(resolve,25))}
+    return false;
+  };
+  const requests=[],originalFetch=window.fetch,originalConfig=loadConfig;
+  const originalAnalyze=window.AIPhotoDesktop?.analyzeWithChatGpt,originalDifference=AIPhotoBatchSubject.subjectDifference;
+  AIPhotoBatchSubject.subjectDifference=originalDifference;
+  if(window.AIPhotoDesktop)window.AIPhotoDesktop.analyzeWithChatGpt=async(kind,payload)=>({
+    result:payload.stage==='locate'?
+      (payload.prompt.includes('只审查，图1原底图')?{warning:''}:{subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false}):
+      {description:'红色上衣',proportions:'',insufficient:false}
+  });
+  const apiUrl='https://grsai.dakka.com.cn/v1/api/generate';
+  const resultUrl='https://grsai.dakka.com.cn/v1/api/result?';
+  const out=mk(100,120),paint=out.getContext('2d');
+  paint.drawImage(canvas,0,0);
+  paint.fillStyle='#347';paint.fillRect(27,18,40,45);
+  const generatedBase64=out.toDataURL('image/png').split(',')[1];
+  let phase=1,seq=0,releasePoll;
+  const pollGate=new Promise(resolve=>{releasePoll=resolve});
+  loadConfig=()=>({analysisMode:'local',imageUrl:apiUrl,imageKey:'test-key',imageModel:'nano-banana-3',
+    serviceUrl:'http://127.0.0.1:9',backgroundGeneration:false});
+  window.fetch=(url,options)=>{
+    const text=String(url);
+    if(text.endsWith('/api/batch-analyze')){
+      const body=JSON.parse(options.body);
+      const result=body.stage==='locate'?
+        (body.prompt.includes('只审查，图1原底图')?{warning:''}:{subject:'人物',pose:'正面',box:[100,0,900,1000],uncertain:false}):
+        {description:'红色上衣',proportions:'',insufficient:false};
+      return Promise.resolve(Response.json({result}));
+    }
+    if(text===apiUrl){
+      requests.push({phase});
+      return Promise.resolve(Response.json({id:'queue-mgr-'+(++seq),status:'queued'}));
+    }
+    if(text.startsWith(resultUrl)){
+      const ok=()=>Response.json({id:'queue-mgr',status:'succeeded',results:[{b64_json:generatedBase64}]});
+      return phase===2?pollGate.then(ok):Promise.resolve(ok());
+    }
+    return originalFetch(url,options);
+  };
+  core.configureScheduler({initial:2,maxActive:4,intervalMs:25});
+  try{
+    const [initial]=await api.scan(root);
+    await api.controller({}).run([initial]);
+    const first=await until(async()=>{
+      const [scan]=await api.scan(root);
+      return scan.data.jobs.every(j=>j.status==='done'&&j.version===1);
+    },6000);
+    phase=2;
+    await host.ondrop({preventDefault(){},stopPropagation(){},dataTransfer:{items:[{getAsFileSystemHandle:async()=>root}]}});
+    host.querySelector('[data-action="regroup"]').click();
+    await until(()=>!!$('#confirmRegroupBtn'));
+    $('#confirmRegroupBtn').click();
+    const queued=await until(()=>core.schedulerState().queue.length===3&&core.schedulerState().waiting===1,6000);
+    host.querySelector('[data-action="queue"]').click();
+    await until(()=>!!$('#queueManagerBody'));
+    const bodyText=$('#queueManagerBody').textContent;
+    const shown=bodyText.includes('生图队列')||$('#modal').textContent.includes('生图队列');
+    const progress=bodyText.includes('进行中 2/4')&&bodyText.includes('排队 1')&&
+      bodyText.includes('当前队列（3）')&&bodyText.includes('最近记录');
+    const removeButtons=[...$('#queueManagerBody').querySelectorAll('[data-queue-remove]')];
+    const removeId=Number(removeButtons[0]?.dataset.queueRemove);
+    const removeRowText=removeButtons[0]?.closest('.queue-row')?.textContent||'';
+    const removeTargetName=removeRowText.match(/队列[甲乙丙]\.png/)?.[0]||'';
+    const removeTarget=removeButtons.length===1&&removeId>0&&!!removeTargetName;
+    $('#queueManagerBody [data-action="queueToggle"]').click();
+    const paused=core.schedulerState().paused&&core.schedulerState().waiting===1&&
+      $('#queueManagerBody').textContent.includes('已暂停')&&
+      !!host.querySelector('.workspace-task-actions [data-action="pause"]');
+    $('#queueManagerBody [data-queue-remove]').click();
+    const removed=await until(()=>core.schedulerState().waiting===0&&
+      core.schedulerState().queue.length===2&&
+      core.schedulerState().history.some(item=>item.id===removeId&&item.status==='removed'),4000);
+    const removedToast=$('#toast').textContent.includes('已从队列移除');
+    const [during]=await api.scan(root);
+    const removedJob=during.data.jobs.find(j=>j.name===removeTargetName);
+    const removedState=!!removedJob&&removedJob.status==='pending'&&removedJob.version===2&&!removedJob.output;
+    $('#queueManagerBody [data-action="queueToggle"]').click();
+    const resumed=!core.schedulerState().paused&&!core.schedulerState().queue.some(item=>item.id===removeId);
+    phase=3;releasePoll();
+    const finished=await until(async()=>{
+      const [scan]=await api.scan(root);
+      return scan.data.jobs.filter(j=>j.status==='done'&&j.version===2).length===2;
+    },8000);
+    const [final]=await api.scan(root);
+    const c=final.data.jobs.find(j=>j.name===removeTargetName);
+    const noRegenerate=requests.length===5&&c.status==='pending'&&c.version===2&&
+      $('#queueManagerBody').textContent.includes('已移除');
+    closeModal();
+    return {first,queued,shown,progress,removeTarget,paused,removed,removedToast,removedState,
+      resumed,finished,noRegenerate,requests:requests.length};
+  }finally{
+    releasePoll();
+    window.fetch=originalFetch;loadConfig=originalConfig;
+    AIPhotoBatchSubject.subjectDifference=originalDifference;
+    if(window.AIPhotoDesktop&&originalAnalyze)window.AIPhotoDesktop.analyzeWithChatGpt=originalAnalyze;
+    core.resumeScheduler();
+    closeModal();
   }
 }
 
@@ -3441,9 +3669,20 @@ async function main() {
       parallel.recovered&&parallel.approved&&parallel.synced&&parallel.persisted&&parallel.editedSaved&&parallel.once,
       '生图等待期间可并行重试失败图、恢复待确认任务，自动输出到 C 及单图保存另存新版本回写清单，后台任务不重复且不覆盖 revision',parallel);
     const busyUi=await cdp.evaluate('('+exerciseOutfitBusyUi.toString()+')()');
-    check(busyUi.initialLabel==='仅生成此图'&&busyUi.started&&busyUi.activeButtonDisabled&&busyUi.reviewLabel==='已完成'&&
-      busyUi.reviewEnabled&&busyUi.approved&&busyUi.stillBusyAfterApprove&&busyUi.retryEnabled&&busyUi.recoverEnabled,
-      '生图进行中仍可查看已完成任务（旧待审查记录自动输出 C 并标记已完成、无手动通过按钮），重试失败与继续查询按钮可用，当前生成任务按钮保持禁用',busyUi);
+    check(busyUi.initialLabel==='仅生成此图'&&busyUi.started&&busyUi.activeButtonDisabled&&busyUi.busyRegroupOpens&&
+      busyUi.busySizeBlocked&&busyUi.reviewLabel==='已完成'&&busyUi.reviewEnabled&&busyUi.approved&&
+      busyUi.stillBusyAfterApprove&&busyUi.retryEnabled&&busyUi.recoverEnabled,
+      '生图进行中仍可查看已完成任务（旧待审查记录自动输出 C 并标记已完成、无手动通过按钮），重试失败与继续查询按钮可用，当前生成任务按钮保持禁用，批量重新生成该组可直接打开入队确认窗，修改档位给出明确等待提示',busyUi);
+    const regroupBusy=await cdp.evaluate('('+exerciseOutfitRegroupWhileBusy.toString()+')()');
+    check(regroupBusy.first&&regroupBusy.started&&regroupBusy.confirmText&&regroupBusy.enqueuedWhileBusy&&
+      regroupBusy.allRegenerated,
+      '生图进行中点击批量重新生成该组立即插队入队，在途底图本轮结束后自动重生成，全组旧版本保留且新成片输出到 C',regroupBusy);
+    const queueManager=await cdp.evaluate('('+exerciseOutfitQueueManager.toString()+')()');
+    check(queueManager.first&&queueManager.queued&&queueManager.shown&&queueManager.progress&&queueManager.removeTarget&&
+      queueManager.paused&&queueManager.removed&&queueManager.removedToast&&queueManager.removedState&&
+      queueManager.resumed&&queueManager.finished&&queueManager.noRegenerate,
+      '生图队列弹窗显示当前进度与任务记录，暂停队列保留排队任务，移除排队任务后恢复并执行其余任务，已移除任务不再生成',
+      queueManager);
     const reloaded=await cdp.evaluate('('+exerciseOutfitResumeAfterReload.toString()+')()');
     check(reloaded.resumed&&reloaded.finished&&reloaded.resumedExisting&&reloaded.continuedNextStage&&reloaded.uiRestored&&reloaded.flagsCleared,
       '页面重新加载后自动恢复换装工程，沿用已保存的后台任务 ID 取回结果，并接续刷新空档中的在途任务',reloaded);

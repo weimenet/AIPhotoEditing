@@ -621,7 +621,7 @@
   }
   function controller({analyze=work.analyzeVision,generate=work.generateEdit,update=()=>{}}={}){
     let activeRuns=0,paused=false,runSeq=0;
-    const activeJobs=new Set(),jobRuns=new Map();
+    const activeJobs=new Set(),jobRuns=new Map(),pendingRegroups=new Map();
     const jobToken=(p,j)=>p.data.id+'|'+j?.key+'|'+j?.name;
     const isWorking=(p,j)=>!!p&&!!j&&activeJobs.has(jobToken(p,j));
     async function candidateCanvas(src){
@@ -743,13 +743,29 @@
         return resultId;
       });
     }
+    function pause(){
+      paused=true;core.pauseScheduler();update();
+    }
+    function resume(){
+      paused=false;core.resumeScheduler();update();
+    }
+    function removeQueued(id){
+      const removed=core.cancelQueued(id);
+      if(removed)update();
+      return removed;
+    }
+    function queueSnapshot(){
+      return {...core.schedulerState(),controllerPaused:paused};
+    }
     async function run(projects,{only,analysisOnly=false,redo=false,redoAll=false,priority=false,redrawPrompt=''}={}){
+      if(paused&&core.schedulerState().queue.length){resume();return}
       if(analysisOnly&&activeRuns)return;
       if(only&&projects.some(p=>isWorking(p,only)))return;
       if(activeRuns&&!analysisOnly&&projects.some(p=>!p.data.analysis.trim()))return;
       const runId=++runSeq;
       projects.forEach(trackProject);
-      paused=false;activeRuns++;update();
+      if(!activeRuns){paused=false;core.resumeScheduler()}
+      activeRuns++;update();
       const tasks=[];
       const clearAutoResume=async()=>{
         for(const p of projects){
@@ -779,6 +795,12 @@
             }
             if(redoAll&&!only){
               for(const item of p.data.jobs){
+                const key=jobToken(p,item);
+                if(activeJobs.has(key)){
+                  // 正在调用生图接口的底图不打断；本轮完成后自动再排一次整组重生成。
+                  pendingRegroups.set(key,{p,j:item,redrawPrompt});
+                  continue;
+                }
                 if(item.status==='done'||item.status==='review')archiveJob(item);
                 resetJob(item,{assets:{},edit:null});
                 delete item.remote;
@@ -828,9 +850,31 @@
               delete j.autoResume;
               throw error
             }
-            finally{activeJobs.delete(key);update()}
+            finally{
+              activeJobs.delete(key);update();
+              const pending=pendingRegroups.get(key);
+              if(pending){
+                pendingRegroups.delete(key);
+                if(!paused){
+                  run([pending.p],{only:pending.j,redo:true,priority:true,redrawPrompt:pending.redrawPrompt})
+                    .catch(error=>{pending.p.error=error.message;update()});
+                }
+              }
+            }
           },{
             cancelled:()=>paused,priority,
+            key:({p,j})=>jobToken(p,j),
+            label:({p,j})=>p.path+' · '+j.name,
+            meta:({p,j})=>({projectPath:p.path,projectId:p.data.id,jobName:j.name,jobKey:j.key,stage:j.status}),
+            onCancel:({p,j})=>{
+              const key=jobToken(p,j);
+              if(jobRuns.get(key)===runId)jobRuns.delete(key);
+              delete j.autoResume;
+              if(j.status!=='done'&&j.status!=='review'&&j.status!=='error'&&j.status!=='unconfirmed'){
+                j.status='pending';j.error='';
+              }
+              persist(p).catch(()=>{}).finally(update);
+            },
             onError:({j},error)=>{j.status='error';j.error=error?.message||String(error);delete j.autoResume},
             changed:async({p})=>{try{await persist(p)}catch(e){p.error=e.message}update()}
           });
@@ -838,7 +882,7 @@
         if(paused)await clearAutoResume();
       }finally{
         activeRuns--;
-        if(!activeRuns)jobRuns.clear();
+        if(!activeRuns){jobRuns.clear();pendingRegroups.clear();core.resumeScheduler()}
         update();
       }
     }
@@ -854,7 +898,7 @@
       update();
       return value;
     }
-    return {run,pause(){paused=true;core.tickScheduler();update()},save,approve,rollback,setSize,isWorking,
+    return {run,pause,resume,removeQueued,queueSnapshot,save,approve,rollback,setSize,isWorking,
       get busy(){return activeRuns>0},get paused(){return paused}};
   }
   async function sameBytes(file,blob){

@@ -272,15 +272,22 @@
     let now = options.now || (() => Date.now());
     let active = 0, cap = initial, nextTick = now() + intervalMs;
     let timer = null, burstTimer = null, drainScheduled = false;
-    let paused = false, burstPending = true, burstUsed = 0;
-    const waiting = [];
+    let paused = false, burstPending = true, burstUsed = 0, entrySeq = 0;
+    const waiting = [], activeEntries = new Set(), history = [];
     const listeners = new Set();
+    const HISTORY_LIMIT = 150;
+    const archive = record => {
+      history.push(record);
+      if (history.length > HISTORY_LIMIT) history.splice(0, history.length - HISTORY_LIMIT);
+    };
     const resetBurst = () => {
       burstPending = true; burstUsed = 0; cap = initial; nextTick = now() + intervalMs;
       if (burstTimer) { clearTimeout(burstTimer); burstTimer = null; }
     };
     const state = () => ({active, waiting: waiting.length, cap, maxActive, initial, intervalMs,
-      paused, burstPending, nextTick, now: now(), enabled: active > 0 || waiting.length > 0});
+      paused, burstPending, nextTick, now: now(), enabled: active > 0 || waiting.length > 0,
+      queue: [...activeEntries, ...waiting].map(entry => entry.record),
+      history: history.slice().reverse()});
     const notify = () => listeners.forEach(fn => { try { fn(state()); } catch (error) {} });
     function scheduleTimer() {
       if (timer) { clearTimeout(timer); timer = null; }
@@ -291,7 +298,7 @@
       if (paused) return;
       // 等待中的任务若已被所属流程取消（暂停/中止），立即出队，不占用后续放行节拍。
       for (let i = waiting.length - 1; i >= 0; i--) {
-        if (waiting[i].cancelled && waiting[i].cancelled()) waiting.splice(i, 1)[0].cancel();
+        if (waiting[i].cancelled && waiting[i].cancelled()) waiting.splice(i, 1)[0].cancel('cancelled');
       }
       if (!burstPending && cap < maxActive && now() >= nextTick) {
         cap = Math.min(maxActive, cap + 1);
@@ -316,18 +323,37 @@
       scheduleTimer();
       notify();
     }
-    function submit(run, {priority = false, cancelled} = {}) {
+    function submit(run, {priority = false, cancelled, label = '生成任务', key = null, meta = null, onCancel} = {}) {
       return new Promise((resolve, reject) => {
+        const id = ++entrySeq;
+        const record = {id, label, key, priority: !!priority, status: 'queued',
+          submittedAt: now(), startedAt: null, finishedAt: null, meta, error: null};
         const entry = {
-          priority, cancelled,
+          id, priority, cancelled, record, onCancel,
           start: () => {
-            Promise.resolve().then(run).then(resolve, reject).finally(() => {
+            record.startedAt = now();
+            record.status = 'running';
+            activeEntries.add(entry);
+            notify();
+            Promise.resolve().then(run).then(
+              value => { record.status = 'done'; resolve(value); },
+              error => { record.status = 'failed'; record.error = error?.message || String(error); reject(error); }
+            ).finally(() => {
+              activeEntries.delete(entry);
+              record.finishedAt = now();
+              archive(record);
               active--;
               if (!active && !waiting.length) resetBurst();
               drain();
             });
           },
-          cancel: () => resolve()
+          cancel: status => {
+            record.status = status;
+            record.finishedAt = now();
+            archive(record);
+            if (onCancel) { try { onCancel(); } catch (error) {} }
+            resolve();
+          }
         };
         if (priority) {
           const firstNormal = waiting.findIndex(item => !item.priority);
@@ -348,12 +374,18 @@
         notify();
       });
     }
+    function cancelQueued(id) {
+      const index = waiting.findIndex(entry => entry.id === id);
+      if (index < 0) return false;
+      waiting.splice(index, 1)[0].cancel('removed');
+      scheduleTimer();
+      notify();
+      return true;
+    }
     function pause() {
       paused = true;
       if (timer) { clearTimeout(timer); timer = null; }
       if (burstTimer) { clearTimeout(burstTimer); burstTimer = null; }
-      while (waiting.length) waiting.shift().cancel();
-      if (!active) resetBurst();
       notify();
     }
     function resume() { paused = false; drain(); notify(); }
@@ -372,7 +404,7 @@
       drain();
       notify();
     }
-    return {submit, state, pause, resume, configure, subscribe: fn => {
+    return {submit, state, pause, resume, cancelQueued, configure, subscribe: fn => {
       listeners.add(fn);
       return () => listeners.delete(fn);
     }, tick: drain};
@@ -398,7 +430,8 @@
   }
 
   // Jobs are independent. A failure writes its checkpoint and leaves other jobs runnable.
-  async function runTasks(tasks, execute, {eligible, changed, onError, cancelled = () => false, priority = false} = {}) {
+  async function runTasks(tasks, execute, {eligible, changed, onError, cancelled = () => false, priority = false,
+    label, key, meta, onCancel} = {}) {
     const targets = eligible ? tasks.filter(item => eligible(item)) : tasks.slice();
     if (!targets.length) return;
     await Promise.all(targets.map(item => scheduler.submit(async () => {
@@ -412,7 +445,11 @@
         }
       }
       if (changed) await changed(item);
-    }, {priority, cancelled})));
+    }, {priority, cancelled,
+      label: typeof label === 'function' ? label(item) : label,
+      key: typeof key === 'function' ? key(item) : key,
+      meta: typeof meta === 'function' ? meta(item) : meta,
+      onCancel: typeof onCancel === 'function' ? () => onCancel(item) : onCancel})));
   }
   async function runQueue(items, eligible, execute, options = {}) {
     return runTasks(items, execute, {...options, eligible});
@@ -422,6 +459,8 @@
     createCanvas, loadImage, canvasBlob, preview, inspectPolygon, regionCrop,
     sampleReferenceColor, makePatch, patchLayer, applyPatch, exportReview, recolor,
     runQueue, runTasks, configureScheduler, schedulerState, schedulerSubscribe, mountSchedulerStatus,
+    pauseScheduler: () => scheduler.pause(), resumeScheduler: () => scheduler.resume(),
+    cancelQueued: id => scheduler.cancelQueued(id),
     tickScheduler: () => scheduler.tick()
   };
 }());

@@ -175,6 +175,21 @@ html, body { font-size: 15px; }
 .generation-task .generation-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .generation-task-error { color: #922635; }
 .generation-task-pending { color: var(--ink); }
+.queue-manager { display:grid; gap:12px; }
+.queue-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:9px 10px; border:1px solid var(--border); border-radius:6px; background:var(--panel-2); font-size:12.5px; }
+.queue-toolbar { display:flex; gap:var(--workbench-button-gap); margin-left:auto; }
+.queue-section h3 { margin:0 0 6px; font-size:13.5px; font-weight:600; }
+.queue-list { display:grid; gap:6px; max-height:34vh; overflow:auto; }
+.queue-row { display:flex; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--border); border-radius:5px; font-size:12.5px; }
+.queue-row-main { flex:1; min-width:0; display:grid; gap:2px; }
+.queue-row-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.queue-row-meta { color:var(--muted); font-size:11.5px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.queue-chip { flex:none; padding:1px 8px; border-radius:999px; background:var(--panel-2); color:var(--muted); font-size:11.5px; white-space:nowrap; }
+.queue-chip[data-status="running"] { background:var(--blue-soft); color:var(--ink); }
+.queue-chip[data-status="queued"] { background:#f4f0ff; color:#4b3a9b; }
+.queue-chip[data-status="done"] { background:#e1f4e8; color:#1d6038; }
+.queue-chip[data-status="failed"],.queue-chip[data-status="removed"],.queue-chip[data-status="cancelled"] { background:#fdecec; color:#922635; }
+.queue-empty { padding:10px; color:var(--muted); font-size:12.5px; border:1px dashed var(--border); border-radius:5px; }
 .generation-request { margin-top: 12.5px; }
 .generation-request pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7.5px 0; padding: 10px; background: var(--panel-2); font: inherit; }
 .generation-references { display: flex; flex-wrap: wrap; gap: 7.5px; }
@@ -3511,15 +3526,38 @@ function generationPendingError(taskId,cause,extra={}){
     name:'GenerationPendingError',code:'GENERATION_PENDING',resultPending:true,taskId:String(taskId??''),...(cause?{cause}:{})
   },extra)
 }
+const FLOW2API_ERROR_HINTS=[
+  [/browser captcha queue wait timeout|captcha queue wait timeout/i,'flow2api 浏览器打码队列超时：账号 Cookie 即将过期或打码浏览器未就绪；请在 flow2api 管理台刷新 Token/Cookie、检查代理或改用第三方打码服务，并临时把批量并行降为 1。'],
+  [/browser captcha|captcha.*(timeout|failed|error)/i,'flow2api 验证码处理失败：请在管理台检查打码方式与账号 Cookie 状态。'],
+  [/(no active token|token.*(expired|missing)|invalid.*token)/i,'flow2api 无可用账号 Token：请在管理台导入或刷新 Google/Flow Cookie。']
+];
 function generationFailureDetails(data){
   const messages=[data?.error?.message,data?.failure_reason,data?.reason,data?.msg,data?.message,data?.error];
-  return [...new Set(messages.map(value=>typeof value==='string'?value.trim():value&&!value.message?JSON.stringify(value):'').filter(Boolean))].join('\n')
+  if(Array.isArray(data?.detail)){
+    for(const item of data.detail){
+      if(typeof item==='string')messages.push(item);
+      else if(item?.msg)messages.push((item.loc?.length?'['+item.loc.join('.')+'] ':'')+item.msg)
+    }
+  }else if(typeof data?.detail==='string')messages.push(data.detail);
+  const text=[...new Set(messages.map(value=>typeof value==='string'?value.trim():value&&!value.message?JSON.stringify(value):'').filter(Boolean))].join('\n');
+  const hint=FLOW2API_ERROR_HINTS.find(([pattern])=>pattern.test(text))?.[1];
+  return [...new Set([text,hint])].filter(Boolean).join('\n')
 }
 function generationFailed(data){
   return data?.success===false||/^(failed|failure|error|violation|rejected|cancelled|canceled|timeout|timed_out|blocked)$/i.test(data?.status)
 }
 function generationImageValues(data){
-  const imageValue=value=>typeof value==='string'?value:value?.url||value?.b64_json;
+  const imageValue=value=>{
+    if(typeof value==='string')return value;
+    if(!value||typeof value!=='object')return '';
+    if(value.inlineData?.data)return 'data:'+(value.inlineData.mimeType||'image/png')+';base64,'+value.inlineData.data;
+    if(value.data&&!value.b64_json&&typeof value.data==='string')return 'data:'+(value.mimeType||'image/png')+';base64,'+value.data;
+    return value.url||value.b64_json||''
+  };
+  for(const candidate of data?.candidates||[]){
+    const values=(candidate?.content?.parts||[]).map(part=>imageValue(part)).filter(Boolean);
+    if(values.length)return values
+  }
   for(const list of [data?.data,data?.results,data?.data?.results,data?.output]){
     if(!Array.isArray(list))continue;
     const values=list.map(imageValue).filter(Boolean);
@@ -3529,6 +3567,31 @@ function generationImageValues(data){
 }
 function isGrsaiGenerateUrl(url){
   return /^https?:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com)\/v1\/api\/generate\/?$/i.test(url)
+}
+function isGeminiGenerateUrl(url){
+  return /^https?:\/\/[^/]+\/(?:v1beta\/)?models\/[^/:]+:(?:stream)?generateContent\/?$/i.test(url||'')
+}
+function geminiGenerateRequest(config,payload,{sourceWidth,sourceHeight}={}){
+  const rawUrl=String(config.imageUrl||'').trim();
+  const model=payload.model||config.imageModel||'';
+  const url=model?rawUrl.replace(/(models\/)[^/:]+(:(?:stream)?generateContent\/?$)/i,(_,a,b)=>a+encodeURIComponent(model)+b):rawUrl;
+  const parts=(payload.image||[]).map(src=>{
+    const match=/^data:([^;,]+);base64,([\s\S]*)$/.exec(src||'');
+    if(match)return {inlineData:{mimeType:match[1],data:match[2]}};
+    if(/^https?:\/\//i.test(src||''))return {fileData:{fileUri:src}};
+    return {inlineData:{mimeType:'image/png',data:String(src||'')}}
+  });
+  parts.push({text:payload.prompt||''});
+  const ratio=payload.aspectRatio||grsaiAspectRatio(sourceWidth,sourceHeight);
+  const imageConfig={imageSize:'2K'};
+  if(GRSAI_ASPECT_RATIOS.some(([w,h])=>w+':'+h===ratio))imageConfig.aspectRatio=ratio;
+  return {
+    url,
+    headers:{'x-goog-api-key':config.imageKey||''},
+    body:{contents:[{role:'user',parts}],generationConfig:{
+      responseModalities:['IMAGE'],thinkingConfig:{thinkingLevel:'HIGH'},imageConfig
+    }}
+  }
 }
 function supportsMultipleSplitLayers(config){
   return isGrsaiGenerateUrl(config.imageUrl)&&/^(?:gemini-)?nano-banana-3$/i.test(config.imageModel||'nano-banana-3')
@@ -3630,9 +3693,9 @@ async function postBackgroundImageGeneration(config,payload,request,expectedCoun
 }
 async function postImageGeneration(config,payload,request,expectedCount=1,{onTask,resumeTaskId,imageSize}={}){
   if(/\/responses\/?$/i.test(config.imageUrl))throw new Error('当前生图地址是 /v1/responses 文本接口。请在 API 设置中配置 Banana 3 生图地址。');
-  const asyncGrsai=isGrsaiGenerateUrl(config.imageUrl);
+  const asyncGrsai=isGrsaiGenerateUrl(config.imageUrl),gemini=isGeminiGenerateUrl(config.imageUrl);
   let outputImageSize='1K',sourceWidth=null,sourceHeight=null,sourceAspectRatio='';
-  if(asyncGrsai){
+  if(asyncGrsai||gemini){
     try{
       const img=await loadImage(payload.image[0]);
       sourceWidth=img.naturalWidth;sourceHeight=img.naturalHeight;
@@ -3647,13 +3710,14 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
   if(asyncGrsai&&!resumeTaskId&&await backgroundGenerationReady(config))
     return postBackgroundImageGeneration(config,payload,request,expectedCount,{onTask,resumeTaskId,outputImageSize,sourceWidth,sourceHeight});
   const submitSignal=AbortSignal.timeout(300000);
-  const headers={'Authorization':'Bearer '+config.imageKey};
+  const headers=gemini?{'x-goog-api-key':config.imageKey||''}:{'Authorization':'Bearer '+config.imageKey};
   const send=async()=>{
-    const body=asyncGrsai?{
+    const geminiRequest=gemini?geminiGenerateRequest(config,payload,{sourceWidth,sourceHeight}):null;
+    const body=gemini?geminiRequest.body:asyncGrsai?{
       model:payload.model,prompt:payload.prompt,images:payload.image,
       aspectRatio:payload.aspectRatio||sourceAspectRatio||'auto',imageSize:outputImageSize,replyType:'async'
     }:payload.markup?{...payload,images:payload.image,image:undefined}:payload;
-    const response=await fetch(config.imageUrl,{
+    const response=await fetch(gemini?geminiRequest.url:config.imageUrl,{
       method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body),signal:submitSignal
     });
     return {response,data:await readGenerationResponse(response)}
@@ -3669,7 +3733,7 @@ async function postImageGeneration(config,payload,request,expectedCount=1,{onTas
   }else{
     let response;
     ({response,data}=await send());
-    if(response.status===400&&/model\s*not\s*found|model.*not.*exist|unknown model|unsupported model/i.test(generationFailureDetails(data))){
+    if(!gemini&&response.status===400&&/model\s*not\s*found|model.*not.*exist|unknown model|unsupported model/i.test(generationFailureDetails(data))){
       const isGrsai=/^https?:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com)\//i.test(config.imageUrl);
       const list=isGrsai?grsaiImageModelList():await localServiceRequest('/api/image-models',{url:config.imageUrl,key:config.imageKey,force:true},submitSignal);
       const models=list.models||[];
@@ -5045,6 +5109,56 @@ function modelPriceTitle(model){
   return parts.join(' · ')
 }
 function grsaiImageModelList(){const ids=['nano-banana-3','nano-banana-2.1','nano-banana-2','nano-banana-2-lite','nano-banana-2-cl','nano-banana-2-2k-cl','nano-banana-2-4k-cl','nano-banana-pro','nano-banana-pro-vt','nano-banana-pro-cl','nano-banana-pro-vip','nano-banana-pro-4k-vip','nano-banana-fast','nano-banana','gpt-image-2.6','gpt-image-2.6-flare','gpt-image-2.6-sunburst','gpt-image-2.5','gpt-image-2.5-flare','gpt-image-2.5-sunburst','gpt-image-2','gpt-image-2-vip'];return {models:ids.map(id=>({id,name:id,cost:grsaiModelCosts[id]??null})),defaultModel:'nano-banana-3'}}
+async function fetchFlow2ApiImageModels(raw,key,signal){
+  const base=new URL(raw).origin;
+  const urlModel=decodeURIComponent((raw.match(/models\/([^/:]+):(?:stream)?generateContent/i)||[])[1]||'');
+  const response=await fetch(base+'/v1/models',{headers:{'x-goog-api-key':key||''},signal:signal||AbortSignal.timeout(10000)});
+  if(!response.ok)throw new Error('模型列表请求失败（HTTP '+response.status+'）');
+  const data=await response.json().catch(()=>({}));
+  const ids=(Array.isArray(data?.data)?data.data:[]).map(m=>m?.id).filter(id=>typeof id==='string'&&!/^(omni-|veo-)|video/i.test(id));
+  if(urlModel&&!ids.includes(urlModel))ids.unshift(urlModel);
+  if(!ids.length)throw new Error('生图接口没有返回可用图像模型');
+  const defaultModel=ids.includes(urlModel)?urlModel:(ids.includes('nano-banana-3')?'nano-banana-3':ids[0]);
+  return {models:ids.map(id=>({id,name:id})),defaultModel}
+}
+async function testImageConnection(){
+  const raw=($('#cfgImageUrl')?.value||'').trim(),key=($('#cfgImageKey')?.value||'').trim();
+  if(!raw){toast('请先填写生图接口地址');return}
+  if(!isGeminiGenerateUrl(raw)){await fetchImageModels(true);return}
+  const btn=$('#testImageConnection'),status=$('#imageConnStatus');
+  btn.disabled=true;btn.textContent='测试中…';
+  if(status){status.hidden=false;status.textContent='正在连接…'}
+  try{
+    const base=new URL(raw).origin,signal=AbortSignal.timeout(10000);
+    const healthRes=await fetch(base+'/health',{signal});
+    if(!healthRes.ok)throw new Error('健康检查失败（HTTP '+healthRes.status+'）');
+    const health=await healthRes.json().catch(()=>({}));
+    const result=await fetchFlow2ApiImageModels(raw,key,signal);
+    const input=$('#cfgImageModel');
+    if(input){
+      result.selectedModel=input.dataset.preferred||'';
+      input.dataset.cacheKind='image';input.dataset.cacheUrl=raw;
+      writeModelCache('image',raw,result);
+      fillModelSelect(input,result)
+    }
+    const parts=['服务运行中',`可用账号 ${health.active_tokens??0}/${health.total_tokens??0}`];
+    if(health.captcha_method)parts.push('打码方式 '+health.captcha_method);
+    if(health.tokens_expiring_within_1h>0)parts.push(health.tokens_expiring_within_1h+' 个账号 1 小时内过期');
+    if(health.banned_429_tokens>0)parts.push(health.banned_429_tokens+' 个账号 429 禁用');
+    const warnings=[];
+    if(health.tokens_expiring_within_1h>0)warnings.push('Token 即将过期，生图可能触发 Cookie 续期打码');
+    if(health.captcha_method==='browser')warnings.push('当前为浏览器打码，建议降低批量并行并留意打码队列超时');
+    if(health.banned_429_tokens>0)warnings.push('存在 429 禁用账号');
+    if(status){
+      status.textContent=parts.join(' · ')+' · 已拉取 '+result.models.length+' 个图像模型';
+      if(warnings.length)status.textContent+='\n'+warnings.join('；')+'。管理台：'+base+'/manage'
+    }
+    toast('连接成功，已拉取 '+result.models.length+' 个图像模型')
+  }catch(error){
+    if(status)status.textContent='连接失败：'+(error?.message||String(error));
+    toast('生图服务连接失败')
+  }finally{if(btn.isConnected){btn.disabled=false;btn.textContent='测试连接'}}
+}
 async function fetchImageModels(force=false){
   const btn=$('#fetchImageModels'),input=$('#cfgImageModel');if(!btn||!input)return;
   const raw=($('#cfgImageUrl')?.value||'').trim();
@@ -5057,6 +5171,9 @@ async function fetchImageModels(force=false){
     if(/^https?:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com)\/v1\/api\/generate\/?$/i.test(raw)){
       result=grsaiImageModelList();
       toast('已载入 Grsai 生图模型清单')
+    }else if(isGeminiGenerateUrl(raw)){
+      result=await fetchFlow2ApiImageModels(raw,($('#cfgImageKey')?.value||'').trim());
+      toast('已获取 '+result.models.length+' 个图像模型')
     }else{
       const key=($('#cfgImageKey')?.value||'').trim();
       const data=await localServiceRequest('/api/image-models',{url:raw,key,force});
@@ -5118,7 +5235,7 @@ function bindDesktopChatGptSettings(){
   refresh.onclick=readStatus;
   readStatus();
 }
-function openSettings(){const c=loadConfig();const local=c.analysisMode==='local',desktop=window.AIPhotoDesktop;openModal(`<h2>设置</h2><div class="settings-section"><div class="modal-row"><label>项目文件夹</label><div style="display:flex;gap:8px;flex:1;align-items:center"><span class="small" id="cfgFolderStatus" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(folderLabel(folderRoot))}</span><button class="btn" id="cfgProjectFolder" type="button">选择文件夹</button></div></div></div><div class="settings-divider"></div><div class="settings-section"><label class="settings-label">GPT 接入方式</label><div class="segmented"><button class="btn ${local?'selected':''}" data-auth-mode="local">账号授权</button><button class="btn ${!local?'selected':''}" data-auth-mode="key">API Key</button></div></div><div id="localAuthBox" style="display:${local?'block':'none'}"><div class="auth-status"><span class="status-dot" id="authDot" style="background:${c.authLoggedIn?'var(--green)':'var(--muted)'}"></span><span id="authStatus">${c.authLoggedIn?(desktop?'Codex 已登录':'Codex 已授权'):'尚未授权'}</span></div><div class="modal-row" style="display:${desktop?'none':''}"><label>本机授权服务</label><input id="cfgServiceUrl" value="${escapeHtml(c.serviceUrl||'http://127.0.0.1:8766')}"></div><div class="auth-actions"><button class="btn" id="browserAuth">浏览器授权</button>${desktop?'':'<button class="btn" id="codexAuth">Codex 授权</button><button class="btn" id="reloginAuth">重新授权</button>'}<button class="btn" id="refreshAuth">刷新状态</button></div><div class="small" id="authDetail">${escapeHtml(c.authDetail||(desktop?'在默认浏览器中登录工作台的 Codex。':'浏览器授权会打开 Codex 官方登录页；Codex 授权复用本机已登录状态。'))}</div></div><div id="keyAuthBox" style="display:${local?'none':'block'}"><div class="modal-row"><label>GPT 识别接口地址</label><input id="cfgAnalysisUrl" value="${escapeHtml(c.analysisUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>GPT API Key</label><input id="cfgAnalysisKey" type="password" value="${escapeHtml(c.analysisKey||'')}"></div></div><div class="modal-row"><label>GPT 模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgAnalysisModel"><option value="">请获取模型</option></select><button class="btn" id="fetchModels" type="button">获取模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>生图接口地址</label><input id="cfgImageUrl" value="${escapeHtml(c.imageUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>生图 API Key</label><input id="cfgImageKey" type="password" value="${escapeHtml(c.imageKey||'')}"></div><div class="modal-row"><label>生图模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgImageModel"><option value="">请获取模型</option></select><button class="btn" id="fetchImageModels" type="button">获取生图模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>批量并行</label><div style="display:flex;gap:6px;flex:1;align-items:center"><span>启动</span><input id="cfgBatchInitial" type="number" min="1" max="8" value="${c.batchInitial??2}" style="width:58px"><span>个，每</span><input id="cfgBatchIntervalMin" type="number" min="1" max="60" value="${c.batchIntervalMin??1}" style="width:58px"><span>分钟增 1 个，上限</span><input id="cfgBatchMaxActive" type="number" min="1" max="8" value="${c.batchMaxActive??4}" style="width:58px"><span>个</span></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="saveCfg">保存</button></div>`);$('#cfgProjectFolder').onclick=async()=>{await chooseProjectFolder();const status=$('#cfgFolderStatus');if(status)status.textContent=folderLabel(folderRoot)};const analysisInput=$('#cfgAnalysisModel'),imageInput=$('#cfgImageModel');analysisInput.dataset.preferred=c.analysisModel||'gpt-6.2-sol';imageInput.dataset.preferred=c.imageModel||'';const analysisCacheKind=local?'gpt-codex':'gpt-api';const analysisCacheUrl=local?(desktop?'desktop':(c.serviceUrl||'http://127.0.0.1:8766')):(c.analysisUrl||'').trim();const hasAnalysisCache=Boolean(analysisCacheUrl&&restoreCachedModelSelect(analysisInput,analysisCacheKind,analysisCacheUrl,c.analysisModel||''));if(!hasAnalysisCache&&(local?(!desktop||c.authLoggedIn):Boolean(c.analysisUrl&&c.analysisKey)))fetchCodexModels();$('#fetchModels').onclick=()=>fetchCodexModels(true);$('#fetchImageModels').onclick=()=>fetchImageModels(true);const imageUrl=($('#cfgImageUrl').value||'').trim();if(imageUrl&&!restoreCachedModelSelect(imageInput,'image',imageUrl,c.imageModel||''))fetchImageModels();let mode=local?'local':'key';const serviceUrl=()=>$('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766';const persistAuth=(loggedIn,detail)=>{const next=loadConfig();next.analysisMode=mode;next.serviceUrl=serviceUrl();next.authLoggedIn=loggedIn;next.authDetail=detail;saveConfig(next);$('#authDot').style.background=loggedIn?'var(--green)':'var(--muted)';$('#authStatus').textContent=loggedIn?'Codex 已授权':'尚未授权';$('#authDetail').textContent=detail};$$('[data-auth-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.authMode;$$('[data-auth-mode]').forEach(x=>x.classList.toggle('selected',x===b));$('#localAuthBox').style.display=mode==='local'?'block':'none';$('#keyAuthBox').style.display=mode==='local'?'none':'block';if(!desktop||mode==='key'||loadConfig().authLoggedIn)fetchCodexModels()});if(desktop)bindDesktopChatGptSettings();else{$('#browserAuth').onclick=async()=>{persistAuth(false,'正在检查浏览器授权…');try{const data=await localServiceRequest('/api/auth/browser');persistAuth(!!data.loggedIn,data.alreadyLoggedIn?data.message:data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#reloginAuth').onclick=async()=>{if(!confirm('重新授权会先备份当前 Codex 登录凭据，然后退出当前登录并打开浏览器授权。是否继续？'))return;persistAuth(false,'正在准备重新授权…');try{const data=await localServiceRequest('/api/auth/relogin',{confirm:true});persistAuth(false,data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#codexAuth').onclick=async()=>{persistAuth(false,'正在检查 Codex 登录状态…');try{const data=await localServiceRequest('/api/auth/codex');persistAuth(!!data.loggedIn,data.status||data.error||(data.loggedIn?'已复用 Codex 登录授权。':'Codex 尚未登录。'))}catch(e){persistAuth(false,e.message)}};$('#refreshAuth').onclick=()=>$('#codexAuth').click()}$('#saveCfg').onclick=()=>{saveConfig({...loadConfig(),analysisMode:mode,serviceUrl:serviceUrl(),authLoggedIn:mode==='local'?!!loadConfig().authLoggedIn:false,authDetail:loadConfig().authDetail||'',analysisUrl:$('#cfgAnalysisUrl').value.trim(),analysisKey:$('#cfgAnalysisKey').value.trim(),analysisModel:$('#cfgAnalysisModel').value.trim()||$('#cfgAnalysisModel').dataset.preferred||'',imageUrl:$('#cfgImageUrl').value.trim(),imageKey:$('#cfgImageKey').value.trim(),imageModel:$('#cfgImageModel').value.trim()||$('#cfgImageModel').dataset.preferred||'',batchInitial:Math.max(1,Math.min(8,Number($('#cfgBatchInitial').value)||2)),batchIntervalMin:Math.max(1,Math.min(60,Number($('#cfgBatchIntervalMin').value)||1)),batchMaxActive:Math.max(1,Math.min(8,Number($('#cfgBatchMaxActive').value)||4))});applyBatchSchedulerConfig();closeModal();toast('API 配置已保存')}}
+function openSettings(){const c=loadConfig();const local=c.analysisMode==='local',desktop=window.AIPhotoDesktop;openModal(`<h2>设置</h2><div class="settings-section"><div class="modal-row"><label>项目文件夹</label><div style="display:flex;gap:8px;flex:1;align-items:center"><span class="small" id="cfgFolderStatus" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(folderLabel(folderRoot))}</span><button class="btn" id="cfgProjectFolder" type="button">选择文件夹</button></div></div></div><div class="settings-divider"></div><div class="settings-section"><label class="settings-label">GPT 接入方式</label><div class="segmented"><button class="btn ${local?'selected':''}" data-auth-mode="local">账号授权</button><button class="btn ${!local?'selected':''}" data-auth-mode="key">API Key</button></div></div><div id="localAuthBox" style="display:${local?'block':'none'}"><div class="auth-status"><span class="status-dot" id="authDot" style="background:${c.authLoggedIn?'var(--green)':'var(--muted)'}"></span><span id="authStatus">${c.authLoggedIn?(desktop?'Codex 已登录':'Codex 已授权'):'尚未授权'}</span></div><div class="modal-row" style="display:${desktop?'none':''}"><label>本机授权服务</label><input id="cfgServiceUrl" value="${escapeHtml(c.serviceUrl||'http://127.0.0.1:8766')}"></div><div class="auth-actions"><button class="btn" id="browserAuth">浏览器授权</button>${desktop?'':'<button class="btn" id="codexAuth">Codex 授权</button><button class="btn" id="reloginAuth">重新授权</button>'}<button class="btn" id="refreshAuth">刷新状态</button></div><div class="small" id="authDetail">${escapeHtml(c.authDetail||(desktop?'在默认浏览器中登录工作台的 Codex。':'浏览器授权会打开 Codex 官方登录页；Codex 授权复用本机已登录状态。'))}</div></div><div id="keyAuthBox" style="display:${local?'none':'block'}"><div class="modal-row"><label>GPT 识别接口地址</label><input id="cfgAnalysisUrl" value="${escapeHtml(c.analysisUrl||'')}" placeholder="https://..."></div><div class="modal-row"><label>GPT API Key</label><input id="cfgAnalysisKey" type="password" value="${escapeHtml(c.analysisKey||'')}"></div></div><div class="modal-row"><label>GPT 模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgAnalysisModel"><option value="">请获取模型</option></select><button class="btn" id="fetchModels" type="button">获取模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>生图接口地址</label><div style="display:flex;gap:8px;flex:1"><input id="cfgImageUrl" value="${escapeHtml(c.imageUrl||'')}" placeholder="https://..."><button class="btn" id="testImageConnection" type="button">测试连接</button></div></div><div class="small" id="imageConnStatus" style="white-space:pre-line" hidden></div><div class="modal-row"><label>生图 API Key</label><input id="cfgImageKey" type="password" value="${escapeHtml(c.imageKey||'')}"></div><div class="modal-row"><label>生图模型</label><div style="display:flex;gap:8px;flex:1"><select id="cfgImageModel"><option value="">请获取模型</option></select><button class="btn" id="fetchImageModels" type="button">获取生图模型</button></div></div><div class="settings-divider"></div><div class="modal-row"><label>批量并行</label><div style="display:flex;gap:6px;flex:1;align-items:center"><span>启动</span><input id="cfgBatchInitial" type="number" min="1" max="8" value="${c.batchInitial??2}" style="width:58px"><span>个，每</span><input id="cfgBatchIntervalMin" type="number" min="1" max="60" value="${c.batchIntervalMin??1}" style="width:58px"><span>分钟增 1 个，上限</span><input id="cfgBatchMaxActive" type="number" min="1" max="8" value="${c.batchMaxActive??4}" style="width:58px"><span>个</span></div></div><div class="modal-actions"><button class="btn" data-close>取消</button><button class="btn primary" id="saveCfg">保存</button></div>`);$('#cfgProjectFolder').onclick=async()=>{await chooseProjectFolder();const status=$('#cfgFolderStatus');if(status)status.textContent=folderLabel(folderRoot)};const analysisInput=$('#cfgAnalysisModel'),imageInput=$('#cfgImageModel');analysisInput.dataset.preferred=c.analysisModel||'gpt-6.2-sol';imageInput.dataset.preferred=c.imageModel||'';const analysisCacheKind=local?'gpt-codex':'gpt-api';const analysisCacheUrl=local?(desktop?'desktop':(c.serviceUrl||'http://127.0.0.1:8766')):(c.analysisUrl||'').trim();const hasAnalysisCache=Boolean(analysisCacheUrl&&restoreCachedModelSelect(analysisInput,analysisCacheKind,analysisCacheUrl,c.analysisModel||''));if(!hasAnalysisCache&&(local?(!desktop||c.authLoggedIn):Boolean(c.analysisUrl&&c.analysisKey)))fetchCodexModels();$('#fetchModels').onclick=()=>fetchCodexModels(true);$('#fetchImageModels').onclick=()=>fetchImageModels(true);$('#testImageConnection').onclick=()=>testImageConnection();const imageUrl=($('#cfgImageUrl').value||'').trim();if(imageUrl&&!restoreCachedModelSelect(imageInput,'image',imageUrl,c.imageModel||''))fetchImageModels();let mode=local?'local':'key';const serviceUrl=()=>$('#cfgServiceUrl')?.value.trim()||'http://127.0.0.1:8766';const persistAuth=(loggedIn,detail)=>{const next=loadConfig();next.analysisMode=mode;next.serviceUrl=serviceUrl();next.authLoggedIn=loggedIn;next.authDetail=detail;saveConfig(next);$('#authDot').style.background=loggedIn?'var(--green)':'var(--muted)';$('#authStatus').textContent=loggedIn?'Codex 已授权':'尚未授权';$('#authDetail').textContent=detail};$$('[data-auth-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.authMode;$$('[data-auth-mode]').forEach(x=>x.classList.toggle('selected',x===b));$('#localAuthBox').style.display=mode==='local'?'block':'none';$('#keyAuthBox').style.display=mode==='local'?'none':'block';if(!desktop||mode==='key'||loadConfig().authLoggedIn)fetchCodexModels()});if(desktop)bindDesktopChatGptSettings();else{$('#browserAuth').onclick=async()=>{persistAuth(false,'正在检查浏览器授权…');try{const data=await localServiceRequest('/api/auth/browser');persistAuth(!!data.loggedIn,data.alreadyLoggedIn?data.message:data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#reloginAuth').onclick=async()=>{if(!confirm('重新授权会先备份当前 Codex 登录凭据，然后退出当前登录并打开浏览器授权。是否继续？'))return;persistAuth(false,'正在准备重新授权…');try{const data=await localServiceRequest('/api/auth/relogin',{confirm:true});persistAuth(false,data.message+' 完成登录后点击“刷新状态”。')}catch(e){persistAuth(false,e.message)}};$('#codexAuth').onclick=async()=>{persistAuth(false,'正在检查 Codex 登录状态…');try{const data=await localServiceRequest('/api/auth/codex');persistAuth(!!data.loggedIn,data.status||data.error||(data.loggedIn?'已复用 Codex 登录授权。':'Codex 尚未登录。'))}catch(e){persistAuth(false,e.message)}};$('#refreshAuth').onclick=()=>$('#codexAuth').click()}$('#saveCfg').onclick=()=>{saveConfig({...loadConfig(),analysisMode:mode,serviceUrl:serviceUrl(),authLoggedIn:mode==='local'?!!loadConfig().authLoggedIn:false,authDetail:loadConfig().authDetail||'',analysisUrl:$('#cfgAnalysisUrl').value.trim(),analysisKey:$('#cfgAnalysisKey').value.trim(),analysisModel:$('#cfgAnalysisModel').value.trim()||$('#cfgAnalysisModel').dataset.preferred||'',imageUrl:$('#cfgImageUrl').value.trim(),imageKey:$('#cfgImageKey').value.trim(),imageModel:$('#cfgImageModel').value.trim()||$('#cfgImageModel').dataset.preferred||'',batchInitial:Math.max(1,Math.min(8,Number($('#cfgBatchInitial').value)||2)),batchIntervalMin:Math.max(1,Math.min(60,Number($('#cfgBatchIntervalMin').value)||1)),batchMaxActive:Math.max(1,Math.min(8,Number($('#cfgBatchMaxActive').value)||4))});applyBatchSchedulerConfig();closeModal();toast('API 配置已保存')}}
 function download(blob,name){if(window.AIPhotoDesktop?.saveBlob)return window.AIPhotoDesktop.saveBlob(blob,name);const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return true}
 // Preview caches stay outside saved project data and undo snapshots.
 const maskPreviewCache=new WeakMap();

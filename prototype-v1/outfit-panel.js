@@ -5,6 +5,7 @@
   const OUTFIT_KEY='outfit-workspace';
   let host,root,projects=[],pi=0,ji=0,ri=0,hi=-1,view='refs',notice='',loading=false,rememberedKey='';
   const manualSaved=new Set();
+  let regrouping=false;
   const queue=api.controller({update:render});
   const labels={pending:'待生成',error:'失败',unconfirmed:'结果待确认',review:'需复核',done:'已完成'};
   const jobLabel=j=>labels[j.status]||j.status;
@@ -147,12 +148,13 @@
         ${historyHtml(j,jobOff||!api.ready(p))}
         ${j?.resultId?button('open','单图修改',jobOff||!api.ready(p)):''}
         ${button('single',j?.result||j?.output?'重新生成此图':j?.status==='unconfirmed'?'继续查询此图':j?.error?'重试此图':'仅生成此图',jobOff||!api.ready(p))}
-        ${button('regroup','批量重新生成该组',jobOff||!api.ready(p)||!p.data.jobs.length)}
+        ${button('regroup','批量重新生成该组',loading||!api.ready(p)||!p.data.jobs.length)}
       </section>`;
     right.querySelectorAll('[data-ref] img').forEach((img,i)=>thumbnail(img,p.a,data.refs[i].name));
-    host.querySelector('.workspace-task-actions').innerHTML=queue.busy?
-      button('pause',queue.paused?'当前步骤完成后暂停':'暂停',queue.paused):
-      button('run',queue.paused?'继续就绪项目':'运行全部就绪项目',loading,true)+button('tasks','生成记录');
+    host.querySelector('.workspace-task-actions').innerHTML=(queue.busy?
+      button('pause',queue.paused?'继续队列':'暂停队列',false,queue.paused):
+      button('run',queue.paused?'继续就绪项目':'运行全部就绪项目',loading,true))+
+      button('queue','生图队列')+button('tasks','生成记录');
     left.scrollTop=y;right.scrollTop=z;
     sync();preview();remember();
   }
@@ -169,7 +171,10 @@
     host.querySelector('#outfitHint').textContent=api.ready(p)?'':'请为未明确用途的图片填写标注';
     for(const key of ['learn','single','open','regroup']){
       const el=host.querySelector('[data-action="'+key+'"]');
-      if(el)el.disabled=loading||!api.ready(p)||(key==='learn'?queue.busy:queue.isWorking(p,job()));
+      if(!el)continue;
+      el.disabled=loading||!api.ready(p)||
+        (key==='learn'?queue.busy:key==='regroup'?false:queue.isWorking(p,job()))||
+        (key==='regroup'&&!p.data.jobs.length);
     }
     host.querySelectorAll('[data-action="size"]').forEach(el=>el.disabled=loading||!api.ready(p));
     host.querySelector('[data-project="'+pi+'"] .batch-thumb-status').textContent=status(p);
@@ -215,11 +220,12 @@
     }finally{loading=false;render()}
   }
   // 不用 window.confirm：浏览器可能屏蔽原生对话框并静默返回 false，导致按钮点了没反应。
-  function confirmRegroup(count,size){
+  function confirmRegroup(count,size,busy=false){
     return new Promise(resolve=>{
       openModal(`<h2>批量重新生成该组图片</h2><p>${size?
         `将按 ${esc(size)} 档位整图生成该组全部 ${count} 张底图，旧版本保留在生成历史中，新成片另存到 C。是否继续？`:
         `将回贴到原图重新生成该组全部 ${count} 张底图，保持原图尺寸，旧版本保留在生成历史中，新成片另存到 C。是否继续？`}</p>`+
+        (busy?'<p class="small">当前仍有任务在进行：未开始的底图将立即插队加入生图队列，正在生成的底图完成本轮后自动重生成。</p>':'')+
         (size?`<div class="modal-row"><label for="regroupPrompt">整图重绘提示词（可选，留空按原换装规则整图生成）</label><textarea id="regroupPrompt" placeholder="填写后按提示词整图重绘该组全部底图"></textarea></div>`:'')+
         `<div class="modal-actions"><button type="button" class="btn" id="cancelRegroupBtn">取消</button>`+
         `<button type="button" class="btn primary" id="confirmRegroupBtn">开始重新生成</button></div>`);
@@ -235,6 +241,59 @@
       $('#cancelRollbackBtn').onclick=()=>{closeModal();resolve(false)};
       $('#confirmRollbackBtn').onclick=()=>{closeModal();resolve(true)};
     });
+  }
+  const queueStatusText={running:'生成中',queued:'排队中',done:'已完成',failed:'失败',removed:'已移除',cancelled:'已取消'};
+  const queueTime=(value,now)=>value?new Date(value).toLocaleTimeString('zh-CN',{hour12:false}):'—';
+  const queueElapsed=(started,now)=>started?Math.max(0,Math.floor((now-started)/1000))+'s':'—';
+  function openQueueManager(){
+    openModal('<h2>生图队列</h2><div id="queueManagerBody" class="queue-manager"></div>'+
+      '<div class="modal-actions"><button type="button" class="btn" data-close>关闭</button></div>');
+    const body=$('#queueManagerBody');
+    const renderQueue=()=>{
+      if(!body||!body.isConnected)return;
+      const s=queue.queueSnapshot(),now=s.now||Date.now();
+      const remaining=Math.max(0,Math.ceil((s.nextTick-now)/1000));
+      const next=!s.paused&&s.waiting&&!s.burstPending&&s.cap<s.maxActive?
+        ' · 下个扩容 '+Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0'):'';
+      const row=(item,index)=>{
+        const meta=item.meta||{},status=queueStatusText[item.status]||item.status;
+        const detail=[meta.jobName?meta.jobName:'',meta.stage||'',item.priority?'插队':'',
+          '提交 '+queueTime(item.submittedAt,now),
+          item.startedAt?'开始 '+queueTime(item.startedAt,now)+' · 已用时 '+queueElapsed(item.startedAt,now):'等待中',
+          item.finishedAt?'结束 '+queueTime(item.finishedAt,now):'',item.error||''].filter(Boolean).join(' · ');
+        return `<div class="queue-row"><span class="queue-chip" data-status="${esc(item.status)}">${esc(status)}</span>
+          <div class="queue-row-main"><div class="queue-row-name">#${item.id} ${esc(item.label||'生成任务')}</div>
+          <div class="queue-row-meta">${esc(detail)}</div></div>
+          ${item.status==='queued'?`<button type="button" class="btn" data-queue-remove="${item.id}">移除</button>`:''}</div>`;
+      };
+      body.innerHTML=`<div class="queue-summary"><span>进行中 ${s.active}/${s.maxActive} · 排队 ${s.waiting}${next}</span>
+        ${s.paused?'<span class="queue-chip" data-status="queued">已暂停</span>':''}
+        <span class="queue-toolbar">${button('queueToggle',s.paused?'继续队列':'暂停队列',!s.enabled,!!s.paused)}</span></div>
+        <section class="queue-section"><h3>当前队列（${s.queue.length}）</h3>
+          <div class="queue-list">${s.queue.length?s.queue.map(row).join(''):'<div class="queue-empty">当前没有进行中或排队中的生图任务</div>'}</div></section>
+        <section class="queue-section"><h3>最近记录（${s.history.length}）</h3>
+          <div class="queue-list">${s.history.length?s.history.slice(0,30).map(row).join(''):'<div class="queue-empty">暂无已完成或已移除的记录</div>'}</div></section>`;
+    };
+    $('#modal').onclick=e=>{
+      const remove=e.target.closest('[data-queue-remove]');
+      if(remove){
+        const id=Number(remove.dataset.queueRemove);
+        const item=queue.queueSnapshot().queue.find(x=>x.id===id);
+        if(queue.removeQueued(id)){
+          toast('已从队列移除：'+(item?.label||'#'+id));
+          render();renderQueue();
+        }else toast('该任务已开始生成，无法移除');
+        return;
+      }
+      if(e.target.closest('[data-action="queueToggle"]')){
+        if(queue.paused)queue.resume();else queue.pause();
+        render();renderQueue();
+      }
+    };
+    renderQueue();
+    const off=AIPhotoBatchEdit.schedulerSubscribe(renderQueue);
+    const timer=setInterval(renderQueue,1000);
+    modalCleanup=()=>{off();clearInterval(timer)};
   }
   async function action(key,data){
     const p=current(),j=job();
@@ -252,7 +311,8 @@
       await queue.save(p);p.dirty=false;rememberedKey='';remember('manual');
       toast('工程已保存到项目文件夹');render();return;
     }
-    if(key==='pause')return queue.pause();
+    if(key==='pause')return queue.paused?queue.resume():queue.pause();
+    if(key==='queue')return openQueueManager();
     if(key==='tasks')return openGenerationTasks();
     if(key==='rollback'){
       if(loading||queue.busy||!j||queue.isWorking(p,j))throw Error('正在生成，完成后再回退');
@@ -275,18 +335,32 @@
       return;
     }
     if(key==='size'){
-      if(loading||queue.busy||!p||p.issue||!api.ready(p))return;
+      if(loading)throw Error('正在加载作业文件夹，请稍候');
+      if(queue.busy){toast('正在生成，请等待当前任务完成后再修改生成档位');throw Error('正在生成，请等待当前任务完成后再修改生成档位')}
+      if(!p||p.issue)throw Error('请先加载有效的换装工程');
+      if(!api.ready(p))throw Error('请先完成参考图用途标注');
       await queue.setSize(p,p.data.imageSize===data?.size?'':data?.size);return;
     }
     if(key==='regroup'){
-      if(loading||queue.busy||!p||p.issue||!api.ready(p)||!p.data.jobs.length)return;
-      const confirmed=await confirmRegroup(p.data.jobs.length,p.data.imageSize);
-      if(!confirmed.ok)return;
-      await ensureProjectRoot();
-      if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
-      notice='';manualSaved.delete(p.data.id);rememberedKey='';
-      await queue.run([p],{only:null,redoAll:true,priority:true,redrawPrompt:confirmed.prompt});
-      hi=-1;view=job()?.output||job()?.result?'result':job()?.candidate?'candidate':'refs';render();return;
+      if(loading)throw Error('正在加载作业文件夹，请稍候');
+      if(queue.busy&&queue.paused){toast('当前已暂停，请先点击「继续就绪项目」再批量重新生成该组');throw Error('当前已暂停，请先继续运行再批量重新生成该组')}
+      if(!p||p.issue)throw Error('请先加载有效的换装工程');
+      if(!api.ready(p))throw Error('请先完成参考图用途标注');
+      if(!p.data.jobs.length)throw Error('当前项目没有底图');
+      if(queue.busy&&!p.data.analysis.trim()){toast('请先分析参考图');throw Error('请先分析参考图，再批量重新生成该组')}
+      if(regrouping)return;
+      regrouping=true;
+      try{
+        const confirmed=await confirmRegroup(p.data.jobs.length,p.data.imageSize,queue.busy);
+        if(!confirmed.ok)return;
+        await ensureProjectRoot();
+        if(root.requestPermission&&await root.requestPermission({mode:'readwrite'})!=='granted')throw Error('需允许写入作业文件夹的 C 目录，可点击作业区重新选择目录');
+        notice='';manualSaved.delete(p.data.id);rememberedKey='';
+        queue.run([p],{only:null,redoAll:true,priority:true,redrawPrompt:confirmed.prompt}).catch(fail);
+        toast('已将 '+p.data.jobs.length+' 张底图加入生图队列');
+        hi=-1;view=job()?.output||job()?.result?'result':job()?.candidate?'candidate':'refs';render();
+      }finally{regrouping=false}
+      return;
     }
     if(key==='single'){
       if(loading||!p||!j||!api.ready(p)||queue.isWorking(p,j))return;
